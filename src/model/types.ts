@@ -122,6 +122,8 @@ export interface Room {
   wallThickness: number
   color: string
   ceiling?: Ceiling
+  /** The paint on its ceiling: its gypsum board, and the slab where that shows (ceiling white, CEILING_WHITE, if left out). */
+  ceilingColor?: string
   /** Walls (edge indices) with a shadow gap: a recessed groove where the wall meets the ceiling. */
   shadowGaps?: number[]
   /** The floor's finish (tiles, planks…); without one, it's plain in the room's color. */
@@ -349,9 +351,10 @@ export interface PlanSymbol {
   /**
    * A wall-hung toilet (its tank on a ledge or in the wall): a cabinet on the wall over it, its bottom `bottom` above the
    * floor, `height` tall or up to the ceiling; `width` wide (as wide as the toilet if left out) and `depth` deep (as its
-   * box, if left out); an open shelf in its bottom, lit from above while `led` is on (see toiletCabinet); in a finish.
+   * box, if left out); an open shelf in its bottom, lit from above while `led` is on (see toiletCabinet); mirrors on its
+   * doors (a mirror cabinet); in a finish.
    */
-  toiletCabinet?: { bottom: number; height: number; toCeiling?: boolean; width?: number; depth?: number; shelf?: boolean; color?: string }
+  toiletCabinet?: { bottom: number; height: number; toCeiling?: boolean; width?: number; depth?: number; shelf?: boolean; mirror?: boolean; color?: string }
   /** Shower benches (built-in or across a corner): held on the wall, clear of the floor. */
   floating?: boolean
   /** Frame / trim color (hex) for items that come in several finishes: spots, tracks, aluminium doors. */
@@ -373,6 +376,11 @@ export interface PlanSymbol {
    * `height` kept for when they're not).
    */
   toCeiling?: boolean
+  /**
+   * Upper cabinets: a cabinet up at the ceiling, over the upper cabinet (from its top up to the ceiling) or there alone,
+   * `height` tall, no upper cabinet under it (see upperCabinets).
+   */
+  ceilingCabinet?: 'over' | 'only'
   /** Washer cabinets: a dryer stacked on the washing machine. */
   dryer?: boolean
   /** Washer cabinets: the machines in an open bay, no doors over them. */

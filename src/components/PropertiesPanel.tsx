@@ -91,7 +91,7 @@ import { SLATTED_DOORS, slatsSummary } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
 import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
 import { ToiletCabinet } from './ToiletCabinet'
-import { builtHeight, TO_CEILING } from '@/model/stacking'
+import { CEILING_CABINET, upperCabinets } from '@/model/stacking'
 import type { FrameColor } from '@/model/symbols'
 import { formatArea, formatLength } from '@/model/units'
 import { PERSON, PERSON_PRESETS, personLook, personSupport, POSE_NAMES } from '@/model/people'
@@ -143,7 +143,7 @@ import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControl
 import { Choice } from './Choice'
 import { doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, startsLeft, wayIn } from '@/model/shower'
 import type { WallPlace, WallPoint } from '@/model/shower'
-import { FloorSection, WallsSection } from './FinishProps'
+import { CeilingColor, FloorSection, WallsSection } from './FinishProps'
 
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId()
@@ -539,8 +539,19 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
 
       {!balcony && (
         <>
-          <Panel id="room-ceiling" icon={PanelTop} title={t('Gypsum ceiling')} summary={c ? `${t(CEILING_STYLES[c.style].name)} · ${t('{drop} drop', { drop: formatLength(c.drop, units) })}` : t('None')}>
+          <Panel
+            id="room-ceiling"
+            icon={PanelTop}
+            title={t('Gypsum ceiling')}
+            summary={[
+              c ? `${t(CEILING_STYLES[c.style].name)} · ${t('{drop} drop', { drop: formatLength(c.drop, units) })}` : t('None'),
+              room.ceilingColor ? t(FINISHES.paint.colors.find((x) => x.hex.toLowerCase() === room.ceilingColor!.toLowerCase())?.name ?? 'Custom color') : undefined,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          >
             <CeilingSection room={room} units={units} part="style" />
+            <CeilingColor room={room} />
           </Panel>
           <Panel id="room-strip" icon={Lightbulb} title={t('Hidden LED strip')} summary={cove ? t('On') : t('None')}>
             <CeilingSection room={room} units={units} part="strip" />
@@ -2559,6 +2570,29 @@ const lightSummary = (sym: PlanSymbol) => `${t(kelvinName(kelvinOf(sym.light)))}
 /** What's said of a choice: the label of the option it's set to. */
 const said = (options: [string, string][], value: string) => t(options.find(([v]) => v === value)?.[1] ?? value)
 
+/**
+ * An upper cabinet's run (see upperCabinets): just it, it up to the ceiling, it and another over it up to the ceiling,
+ * or just a cabinet at the ceiling.
+ */
+type UpperKind = 'upper' | 'tall' | 'both' | 'top'
+const upperKind = (s: PlanSymbol): UpperKind =>
+  s.type !== 'wall-cabinet' ? 'upper' : s.ceilingCabinet === 'only' ? 'top' : s.ceilingCabinet === 'over' ? 'both' : s.toCeiling ? 'tall' : 'upper'
+
+/**
+ * Make an upper cabinet's run so. One alone at the ceiling is made as tall as one there usually is; an upper cabinet
+ * from that, as tall as one usually is.
+ */
+function setUpperKind(s: PlanSymbol, v: UpperKind) {
+  const was = upperKind(s)
+  delete s.toCeiling
+  delete s.ceilingCabinet
+  if (v === 'tall') s.toCeiling = true
+  if (v === 'both') s.ceilingCabinet = 'over'
+  if (v === 'top') s.ceilingCabinet = 'only'
+  if (v === 'top' && was !== 'top') s.height = CEILING_CABINET
+  if (v !== 'top' && was === 'top') s.height = SYMBOL_MAP.get(s.type)?.height ?? s.height
+}
+
 /** Duplicate and delete, in the header. */
 function ItemActions() {
   return (
@@ -2639,8 +2673,21 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const isBacked = !!backed && Math.abs(backed.x - sym.x) < 0.5 && Math.abs(backed.y - sym.y) < 0.5 && Math.abs(backed.rotation - sym.rotation) < 0.5
   const fmt = (v?: number) => (v === undefined ? '–' : formatLength(v, units))
 
-  // Its size: what it has (a column's height is the room's, a wall-hung toilet's its box's…).
-  const toCeiling = !!sym.toCeiling && TO_CEILING.has(sym.type)
+  // Its size: what it has (a column's height is the room's, a wall-hung toilet's its box's…). An upper cabinet's up to
+  // the ceiling has none; its height is the upper's, or (alone at the ceiling) the one up there's.
+  const upper = upperKind(sym)
+  const toCeiling = upper === 'tall'
+  const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : []
+  const upperRun =
+    upper === 'tall'
+      ? t('{height} tall: from where it’s hung up to the ceiling over it (a gypsum one, where there is).', { height: formatLength(run[0].y1 - run[0].y0, units) })
+      : upper === 'both'
+        ? run[1]
+          ? t('The one over it: {height}, up to the ceiling.', { height: formatLength(run[1].y1 - run[1].y0, units) })
+          : t('There’s no room for one over it under the ceiling.')
+        : upper === 'top'
+          ? t('Up at the ceiling, from {height} off the floor.', { height: formatLength(run[0].y0, units) })
+          : undefined
   const dims = (
     [
       ['width', isRound(sym.type) ? t('Diameter') : beam || partition ? t('Length') : t('Width'), true],
@@ -2672,6 +2719,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     dims.map(([d]) => formatLength(sym[d], units)).join(' × '),
     def?.fullHeight ? t('floor to ceiling') : undefined,
     toCeiling ? t('up to the ceiling') : undefined,
+    upper === 'top' ? t('at the ceiling') : undefined,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -2770,6 +2818,37 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     })
   }
   if (sym.type === 'wall-cabinet') {
+    const kinds: [UpperKind, string, string][] = [
+      ['upper', 'Upper cabinet', 'As tall as it’s made, where it’s hung'],
+      ['tall', 'Up to the ceiling', 'The upper cabinet itself, up to the ceiling'],
+      ['both', 'And one over it', 'Another cabinet over it, from its top up to the ceiling'],
+      ['top', 'At the ceiling only', 'Just a cabinet up at the ceiling, none under it'],
+    ]
+    options.push({
+      key: 'cabinets',
+      said: said(
+        kinds.map(([v, label]) => [v, label]),
+        upper,
+      ),
+      node: (
+        <Choice
+          label={t('Cabinets')}
+          value={upper}
+          onChange={(v) => updateSymbol(sym.id, (s) => setUpperKind(s, v))}
+          options={kinds.map(([value, label, title]) => ({ value, label: t(label), title: t(title) }))}
+        >
+          <p className="text-xs text-muted-foreground">
+            {upper === 'both'
+              ? t('Two cabinets, one over the other: the upper where it’s hung, and over it one up to the ceiling (a gypsum one, where there is).')
+              : upper === 'top'
+                ? t('A cabinet up at the ceiling (a gypsum one, where there is), as tall as it’s made; nothing under it.')
+                : upper === 'tall'
+                  ? t('The upper cabinet goes on up to the ceiling (a gypsum one, where there is).')
+                  : t('Or up to the ceiling, with another over it, or just one up at the ceiling.')}
+          </p>
+        </Choice>
+      ),
+    })
     const opts: [string, string][] = [
       ['doors', 'Doors'],
       ['glass', 'Glass doors'],
@@ -2968,19 +3047,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             )
           })}
           {def?.fullHeight && <p className="text-xs text-muted-foreground">{t("Floor to ceiling, whatever the room's height.")}</p>}
-          {TO_CEILING.has(sym.type) && (
-            <>
-              <label className="flex items-center justify-between gap-2 text-sm">
-                <span>{t('Up to the ceiling')}</span>
-                <Switch size="sm" checked={toCeiling} onCheckedChange={(on) => updateSymbol(sym.id, (s) => void (on ? (s.toCeiling = true) : delete s.toCeiling))} />
-              </label>
-              {toCeiling && (
-                <p className="-mt-2 text-xs text-muted-foreground">
-                  {t('{height} tall: from where it’s hung up to the ceiling over it (a gypsum one, where there is).', { height: formatLength(builtHeight(sym, floor), units) })}
-                </p>
-              )}
-            </>
-          )}
+          {upperRun && <p className="text-xs text-muted-foreground">{upperRun}</p>}
         </Panel>
       )}
 
@@ -3248,7 +3315,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             {(id) => <LengthInput id={id} value={sym.elevation ?? def.sill ?? 0} units={units} min={0} onChange={(v) => updateSymbol(sym.id, (s) => void (s.elevation = v))} />}
           </Field>
         )}
-        {def?.elevation !== undefined && !def.fixture && (!def.wallMount || ['ac-split', 'towel-rail', 'towel-radiator', 'wall-cabinet', 'range-hood'].includes(sym.type)) && (
+        {/* (A cabinet alone at the ceiling hangs from it.) */}
+        {def?.elevation !== undefined && !def.fixture && (!def.wallMount || ['ac-split', 'towel-rail', 'towel-radiator', 'wall-cabinet', 'range-hood'].includes(sym.type)) && upper !== 'top' && (
           <Field label={t('Above the floor')}>
             {(id) => <LengthInput id={id} value={sym.elevation ?? def.elevation ?? 0} units={units} min={0} onChange={(v) => updateSymbol(sym.id, (s) => void (s.elevation = v))} />}
           </Field>

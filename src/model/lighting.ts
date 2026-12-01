@@ -429,6 +429,18 @@ export function ceilingDropAt(croom: Room, p: Point): number {
   return drop
 }
 
+/** A ceiling's paint when none's chosen: white, as gypsum board's finished. */
+export const CEILING_WHITE = '#f5f5f4'
+
+/** The paint on a room's ceiling (its gypsum board, and the slab where it shows): as chosen, or white. */
+export const ceilingColor = (room: Pick<Room, 'ceilingColor'> | undefined) => room?.ceilingColor ?? CEILING_WHITE
+
+/**
+ * The paint on the ceiling over a point: the color of the room it's in (white outside them all). For gypsum boxes and
+ * beams painted like the ceiling.
+ */
+export const ceilingColorAt = (floor: Floor, p: Point) => ceilingColor(floor.rooms.find((r) => !r.kind && r.points.length >= 3 && pointInPolygon(p, r.points)))
+
 /** Ceiling height (cm above the floor) at a point, taking gypsum ceilings and boxes into account. */
 export function ceilingHeightAt(floor: Floor, p: Point): number {
   let h = floor.height

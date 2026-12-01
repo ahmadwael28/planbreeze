@@ -1919,8 +1919,8 @@ function washerCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number)
 }
 
 /**
- * A cabinet hung on the wall over a wall-hung toilet (see toiletCabinet), its back on the wall at z `wall`: plain doors
- * with no handles, over the open shelf in its bottom if it has one.
+ * A cabinet hung on the wall over a wall-hung toilet (see toiletCabinet), its back on the wall at z `wall`: doors with
+ * no handles, plain or faced with mirrors, over the open shelf in its bottom if it has one.
  */
 function toiletCabinetModel(k: Kit, c: NonNullable<ReturnType<typeof toiletCabinet>>, wall: number) {
   const g = new THREE.Group()
@@ -1939,7 +1939,15 @@ function toiletCabinetModel(k: Kit, c: NonNullable<ReturnType<typeof toiletCabin
   if (c.open) g.add(box(inner, t, cd, 0, body, zc, mat))
   const n = c.w >= 60 ? 2 : 1
   const y0 = c.open ? body : c.y0 + 0.2
-  for (let i = 0; i < n; i++) front(k, g, c.w / n - 0.4, c.y1 - 0.2 - y0, -c.w / 2 + (c.w / n) * (i + 0.5), y0, face + 0.9, c.color, 'none')
+  for (let i = 0; i < n; i++) {
+    const [dw, dh, x] = [c.w / n - 0.4, c.y1 - 0.2 - y0, -c.w / 2 + (c.w / n) * (i + 0.5)]
+    if (!c.mirror) front(k, g, dw, dh, x, y0, face + 0.9, c.color, 'none')
+    else {
+      // A mirror on each door, to a hair of its edges.
+      g.add(rbox(dw, dh, 1.4, 0.5, x, y0, face + 0.7, mat))
+      g.add(rbox(dw - 0.3, dh - 0.3, 0.4, 0.15, x, y0 + 0.15, face + 1.6, k.mirror()))
+    }
+  }
   return g
 }
 

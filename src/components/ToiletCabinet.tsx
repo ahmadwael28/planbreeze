@@ -90,6 +90,15 @@ export function ToiletCabinet({ sym, floor, units }: { sym: PlanSymbol; floor: F
       </Choice>
       {c && (
         <>
+          <Choice
+            label={t('Doors')}
+            value={c.mirror ? 'mirror' : 'plain'}
+            onChange={(v) => setCabinet(sym.id, (x) => void (v === 'mirror' ? (x.mirror = true) : delete x.mirror))}
+            options={[
+              { value: 'plain', label: t('Plain') },
+              { value: 'mirror', label: t('Mirror'), title: t('A mirror cabinet: mirrors on its doors') },
+            ]}
+          />
           <Row label={t('Height from floor')}>
             {(id) => <LengthInput id={id} value={built?.y0 ?? c.bottom} units={units} min={0} onChange={(v) => setCabinet(sym.id, (x) => void (x.bottom = Math.max(0, v)))} />}
           </Row>

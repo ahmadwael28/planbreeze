@@ -97,6 +97,22 @@ describe('takeoff', () => {
     })
   })
 
+  it('paints a ceiling in its room’s color: the gypsum, the slab where it shows, and a gypsum box', () => {
+    const paint = (color?: string) => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      f.rooms[0].ceiling = { style: 'tray', drop: 25, band: 20 }
+      if (color) f.rooms[0].ceilingColor = color
+      f.symbols.push({ ...newSymbol('gypsum-box', 150, 100), width: 60, depth: 40, height: 40 })
+      return takeoff(f).filter((p) => p.place === 'ceiling')
+    }
+    const navy = paint('#2f3d55')
+    expect(new Set(navy.map((p) => p.surface?.color))).toEqual(new Set(['#2f3d55']))
+    expect(new Set(paint().map((p) => p.surface?.color))).toEqual(new Set(['#f5f5f4']))
+    // As much of it either way.
+    const sum = (parts: { area: number }[]) => parts.reduce((t, p) => t + p.area, 0)
+    expect(sum(navy)).toBe(sum(paint()))
+  })
+
   it('runs skirting round the walls but in doorways', () => {
     const f = floorOf(rectPoints(0, 0, 300, 200))
     expect(skirting(f).get(f.rooms[0].id)).toBe(1000)

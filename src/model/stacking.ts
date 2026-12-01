@@ -51,7 +51,12 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     // Always over what they sit or lie on (a bed's headboard may stand higher than someone lying in it).
     return { top: on ? Math.max(top, heightsOf(on.item, floor).top + 0.5) : top, bottom: seat }
   }
-  let top = bottom + builtHeight(sym, floor)
+  // Upper cabinets: from the lowest to the top of the highest (one at the ceiling).
+  if (sym.type === 'wall-cabinet') {
+    const run = upperCabinets(sym, floor)
+    return { top: run[run.length - 1].y1, bottom: run[0].y0 }
+  }
+  let top = bottom + sym.height
   // What stands above a vanity or dressing table: its mirror cabinet or mirror.
   if (sym.type === 'bath-vanity') top = Math.max(top, ...vanityMirrors(sym, vanityCeiling(sym, floor)).map((m) => m.y + m.h))
   if (sym.type === 'dressing-table') {
@@ -61,17 +66,31 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   return { top, bottom }
 }
 
-/** Items that can be made up to the ceiling (see PlanSymbol.toCeiling). */
-export const TO_CEILING = new Set(['wall-cabinet'])
+/** How tall a cabinet up at the ceiling (over an upper cabinet, or on its own) is first made (cm). */
+export const CEILING_CABINET = 40
+/** How short a cabinet over an upper cabinet can be: any less room up to the ceiling, and there's none (cm). */
+const SHORTEST = 15
+
+/** A cabinet in an upper cabinet's run, from y0 to y1 up from the floor; `top`, the one up at the ceiling. */
+export interface UpperCabinet {
+  y0: number
+  y1: number
+  top: boolean
+}
 
 /**
- * How tall an item is as it's built: as made; or, made up to the ceiling, from its bottom up to the lowest the ceiling
- * comes over it (a gypsum ceiling, box or beam), 0.5 cm under it.
+ * An upper cabinet as it's built, under the lowest the ceiling comes over it (a gypsum ceiling, box or beam), 0.5 cm
+ * under that: the upper cabinet as made, or up to the ceiling; or that and a cabinet over it, from its top up to the
+ * ceiling (if there's room); or just a cabinet at the ceiling, as tall as it's made. Bottom up.
  */
-export function builtHeight(sym: PlanSymbol, floor: Floor): number {
-  if (!sym.toCeiling || !TO_CEILING.has(sym.type)) return sym.height
+export function upperCabinets(sym: PlanSymbol, floor: Floor): UpperCabinet[] {
   const bottom = sym.elevation ?? SYMBOL_MAP.get(sym.type)?.elevation ?? 0
-  return Math.max(10, ceilingOver(floor, sym, sym.width, sym.depth) - 0.5 - bottom)
+  const upper = { y0: bottom, y1: bottom + sym.height, top: false }
+  if (sym.type !== 'wall-cabinet' || (!sym.toCeiling && !sym.ceilingCabinet)) return [upper]
+  const ceiling = ceilingOver(floor, sym, sym.width, sym.depth) - 0.5
+  if (sym.ceilingCabinet === 'only') return [{ y0: Math.max(0, ceiling - sym.height), y1: ceiling, top: true }]
+  if (sym.ceilingCabinet === 'over') return ceiling - upper.y1 >= SHORTEST ? [upper, { y0: upper.y1, y1: ceiling, top: true }] : [upper]
+  return [{ ...upper, y1: Math.max(bottom + 10, ceiling) }]
 }
 
 /**

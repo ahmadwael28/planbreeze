@@ -23,6 +23,8 @@ import { finishOf, FINISHES, startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt
 import { add, area, bbox, dist, inwardNormal, mul, overlapArea, pointInPolygon, projectOnSegment, signedArea } from './geometry'
 import {
   bandEdge,
+  ceilingColor,
+  ceilingColorAt,
   ceilingDropAt,
   ceilingOutline,
   ceilingRoom,
@@ -70,8 +72,8 @@ export interface TakeoffPart {
 /** The light stone the shelves on toilets' boxes and half walls are made of (see the 3D view's LEDGE_STONE). */
 export const SHELF_STONE = 'shelf'
 
-/** Ceilings are painted white, the slab and gypsum alike. */
-export const CEILING_PAINT: Surface = { finish: 'paint', color: '#f5f5f4' }
+/** A ceiling's paint, the slab and gypsum alike: a room's ceiling color (white, if none's chosen). */
+const ceilingPaint = (color: string): Surface => ({ finish: 'paint', color })
 /** Walls with no finish chosen: plain white paint (as the 3D view shows them). */
 const PLAIN_WALL: WallSurface = { finish: 'paint', color: WALL_WHITE }
 
@@ -309,7 +311,7 @@ function ceilingParts(ctx: Ctx, plain: Room) {
   const room = ceilingRoom(plain, ctx.floor)
   const id = plain.id
   const push = (what: string, a: number, board = false) => {
-    if (a > 0.5) ctx.out.push({ room: id, place: 'ceiling', what, surface: CEILING_PAINT, area: a, ...(board && { board }) })
+    if (a > 0.5) ctx.out.push({ room: id, place: 'ceiling', what, surface: ceilingPaint(ceilingColor(plain)), area: a, ...(board && { board }) })
   }
   const slab = area(room.points)
   const c = room.ceiling
@@ -358,7 +360,7 @@ function ceilingParts(ctx: Ctx, plain: Room) {
 /** Something under the ceiling at `p` covering it (`a` cm² of it): taken off the slab, or the gypsum there. */
 function underCeiling(ctx: Ctx, room: Room, p: Point, a: number, from: string) {
   const gypsum = !!room.ceiling && ceilingDropAt(ceilingRoom(room, ctx.floor), p) > 0.5
-  ctx.out.push({ room: room.id, place: 'ceiling', what: 'Covered by what hangs or stands there', surface: CEILING_PAINT, area: -a, from, ...(gypsum && { board: true }) })
+  ctx.out.push({ room: room.id, place: 'ceiling', what: 'Covered by what hangs or stands there', surface: ceilingPaint(ceilingColor(room)), area: -a, from, ...(gypsum && { board: true }) })
 }
 
 /** Something standing on the floor covering it (`a` cm²). */
@@ -542,7 +544,7 @@ const hanging: Rule = (sym, ctx, pose) => {
   const d = sym.depth
   const sides = boxSides(ctx, room, framed(pose), { x0: -w / 2, x1: w / 2, y0: -d / 2, y1: d / 2 })
   const a = w * d + sides.reduce((t, f) => t + (f.shows ? f.length : 0), 0) * below
-  ctx.out.push({ room: room.id, place: 'ceiling', what: 'Gypsum box', surface: CEILING_PAINT, area: a, from: sym.id, board: true })
+  ctx.out.push({ room: room.id, place: 'ceiling', what: 'Gypsum box', surface: ceilingPaint(ceilingColor(room)), area: a, from: sym.id, board: true })
   underCeiling(ctx, room, pose, w * d, sym.id)
   // Against a wall, the top of each wall it's against hidden (as high as that wall shows).
   const top = ctx.H - drop
@@ -617,12 +619,12 @@ const beam: Rule = (sym, ctx, pose) => {
   for (const [r, list] of sideParts) {
     for (const st of list) {
       if (s) clad(ctx, { room: r.id, what: 'Beams', from: sym.id }, s, st.length, bottom, bottom + st.below)
-      else ctx.out.push({ room: r.id, place: 'ceiling', what: 'Beams', surface: CEILING_PAINT, area: st.length * st.below, from: sym.id })
+      else ctx.out.push({ room: r.id, place: 'ceiling', what: 'Beams', surface: ceilingPaint(ceilingColorAt(ctx.floor, pose)), area: st.length * st.below, from: sym.id })
     }
   }
   for (const [r, a] of under) {
     if (s) cladFlat(ctx, { room: r.id, what: 'Beams', from: sym.id }, s, a, bottom)
-    else ctx.out.push({ room: r.id, place: 'ceiling', what: 'Beams', surface: CEILING_PAINT, area: a, from: sym.id })
+    else ctx.out.push({ room: r.id, place: 'ceiling', what: 'Beams', surface: ceilingPaint(ceilingColorAt(ctx.floor, pose)), area: a, from: sym.id })
     underCeiling(ctx, r, pose, a, sym.id)
   }
 }
@@ -639,11 +641,11 @@ const stairs: Rule = (sym, ctx) => {
     if (a < 0.5) continue
     const c = room.ceiling ? ceilingRoom(room, ctx.floor) : null
     const board = c ? Math.min(a, openingUnderGypsum(c, hole)) : 0
-    if (board > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening', surface: CEILING_PAINT, area: -board, from: sym.id, board: true })
-    if (a - board > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening', surface: CEILING_PAINT, area: -(a - board), from: sym.id })
+    if (board > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening', surface: ceilingPaint(ceilingColor(room)), area: -board, from: sym.id, board: true })
+    if (a - board > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening', surface: ceilingPaint(ceilingColor(room)), area: -(a - board), from: sym.id })
     // Round the hole, the gypsum's upright faces up to the slab (as the 3D view builds them).
     const sides = c ? openingSides(c, hole).reduce((s, e) => s + dist(e.a, e.b) * e.drop, 0) : 0
-    if (sides > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening sides', surface: CEILING_PAINT, area: sides, from: sym.id, board: true })
+    if (sides > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening sides', surface: ceilingPaint(ceilingColor(room)), area: sides, from: sym.id, board: true })
   }
 }
 

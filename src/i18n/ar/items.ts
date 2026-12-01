@@ -228,6 +228,32 @@ export default {
   // An upper cabinet up to the ceiling
   '{height} tall: from where it’s hung up to the ceiling over it (a gypsum one, where there is).': 'بارتفاع {height}: من حيث تُعلَّق حتى السقف فوقها (الجبس، إن وُجد).',
 
+  // Upper cabinets: another over them, or one alone at the ceiling
+  Cabinets: 'الوحدات',
+  'And one over it': 'وأخرى فوقها',
+  'At the ceiling only': 'عند السقف فقط',
+  'As tall as it’s made, where it’s hung': 'بارتفاعها كما صُنعت، حيث عُلِّقت',
+  'The upper cabinet itself, up to the ceiling': 'الوحدة العلوية نفسها، حتى السقف',
+  'Another cabinet over it, from its top up to the ceiling': 'وحدة أخرى فوقها، من أعلاها حتى السقف',
+  'Just a cabinet up at the ceiling, none under it': 'وحدة عند السقف فقط، ولا شيء تحتها',
+  'Two cabinets, one over the other: the upper where it’s hung, and over it one up to the ceiling (a gypsum one, where there is).':
+    'وحدتان، إحداهما فوق الأخرى: العلوية حيث عُلِّقت، وفوقها وحدة حتى السقف (الجبس، إن وُجد).',
+  'A cabinet up at the ceiling (a gypsum one, where there is), as tall as it’s made; nothing under it.': 'وحدة عند السقف (الجبس، إن وُجد)، بارتفاعها كما صُنعت؛ ولا شيء تحتها.',
+  'The upper cabinet goes on up to the ceiling (a gypsum one, where there is).': 'تمتد الوحدة العلوية حتى السقف (الجبس، إن وُجد).',
+  'Or up to the ceiling, with another over it, or just one up at the ceiling.': 'أو حتى السقف، أو مع وحدة أخرى فوقها، أو وحدة عند السقف فقط.',
+  'The one over it: {height}, up to the ceiling.': 'الوحدة فوقها: {height}، حتى السقف.',
+  'There’s no room for one over it under the ceiling.': 'لا مكان لوحدة فوقها تحت السقف.',
+  'Up at the ceiling, from {height} off the floor.': 'عند السقف، من {height} فوق الأرضية.',
+  'at the ceiling': 'عند السقف',
+
+  // A mirror cabinet over a toilet
+  'A mirror cabinet: mirrors on its doors': 'خزانة بمرايا: مرايا على أبوابها',
+  'mirror doors': 'أبواب بمرايا',
+
+  // A ceiling's color
+  'Ceiling color': 'لون السقف',
+  'The gypsum board, and the ceiling where it shows between.': 'ألواح الجبس، والسقف حيث يظهر بينها.',
+
   // A washer cabinet
   'In it': 'بداخلها',
   'Washer and dryer': 'غسالة ومجفف',

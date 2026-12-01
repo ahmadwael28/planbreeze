@@ -8,7 +8,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cutOut, inwardNormal, offsetEdges, pointInPolygon, projectOnSegment, signedArea } from '@/model/geometry'
-import { bandEdge, ceilingDropAt, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
+import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
 import type { FixtureKind } from '@/model/symbols'
@@ -42,7 +42,8 @@ export interface SwitchHandle {
 // ---------------------------------------------------------------------------
 // Ceilings
 
-const gypsum = () => new THREE.MeshStandardMaterial({ color: '#f5f5f4', roughness: 0.95 })
+/** Gypsum board (or the slab), painted: white, or a room's ceiling color. */
+const gypsum = (color = CEILING_WHITE) => new THREE.MeshStandardMaterial({ color, roughness: 0.95 })
 
 /** Downward-facing plane (visible from below only) covering `outer` minus `inner`, at height y. */
 function ceilingPlane(outer: Point[], holes: Point[][], y: number): THREE.BufferGeometry {
@@ -82,7 +83,8 @@ function band(poly: Point[], y0: number, y1: number, facing: 'in' | 'out', keep?
 
 export function buildCeilings(floor: Floor, base: number, openings: Point[][] = []): THREE.Object3D[] {
   const H = base + floor.height
-  const geos: THREE.BufferGeometry[] = []
+  // Each room's ceiling in its color: the pieces of each color, merged into one mesh.
+  const painted = new Map<string, THREE.BufferGeometry[]>()
   const gapGeos: THREE.BufferGeometry[] = []
   // A level of ceiling, less the stairs going up through it (`openings`).
   const level = (outer: Point[], holes: Point[][], y: number) => cutOut(outer, holes, openings).map((p) => ceilingPlane(p.outer, p.holes, y))
@@ -92,6 +94,9 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     // Around the columns in its walls.
     const room = ceilingRoom(plain, floor)
     const c = room.ceiling
+    const color = ceilingColor(plain)
+    if (!painted.has(color)) painted.set(color, [])
+    const geos = painted.get(color)!
     // Shadow gaps: the ceiling that meets the wall stops short of it, leaving a dark groove. Curtain pockets: it stops
     // further short, leaving a pocket up to the slab for the curtain track.
     const gaps = room.shadowGaps?.filter((i) => i < room.points.length) ?? []
@@ -170,12 +175,13 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     gapGeos.forEach((g) => g.dispose())
     if (merged) out.push(new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 1 })))
   }
-  if (geos.length) {
+  for (const [color, geos] of painted) {
+    if (!geos.length) continue
     const merged = mergeGeometries(geos.map((g) => g.toNonIndexed()))
     geos.forEach((g) => g.dispose())
     if (merged) {
       merged.computeVertexNormals()
-      const m = new THREE.Mesh(merged, gypsum())
+      const m = new THREE.Mesh(merged, gypsum(color))
       m.receiveShadow = true
       out.push(m)
     }
@@ -186,7 +192,7 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     if (s.type !== 'gypsum-box' && s.type !== 'beam') continue
     const drop = s.height || 30
     const hidden = new THREE.MeshBasicMaterial({ visible: false })
-    const mat = gypsum()
+    const mat = gypsum(ceilingColorAt(floor, s))
     const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, drop, s.depth), [mat, mat, hidden, mat, mat, mat])
     box.position.set(s.x, H - drop / 2, s.y)
     box.rotation.y = (-s.rotation * Math.PI) / 180

@@ -43,6 +43,7 @@ export function toiletCabinet(sym: PlanSymbol, ceilingH: number) {
     w: toiletCabinetWidth(sym),
     d: c.depth ?? (tankBoxDepth(sym) || TOILET_CABINET.depth),
     open: c.shelf ? Math.min(TOILET_CABINET.open, (y1 - y0) / 2) : 0,
+    mirror: !!c.mirror,
     color: c.color ?? VANITY_FINISHES[0].hex,
   }
 }
@@ -54,7 +55,10 @@ export function toiletCabinetSummary(sym: PlanSymbol, ceilingH: number, units: U
   const built = toiletCabinet(sym, ceilingH)
   return [
     c.shelf ? (sym.led ? t('With a lit shelf') : t('With a shelf')) : t('Cabinet'),
+    c.mirror ? t('mirror doors') : undefined,
     c.toCeiling ? t('up to the ceiling') : formatLength(c.height, units),
     built ? t('from {height}', { height: formatLength(built.y0, units) }) : t('no room for it'),
-  ].join(' · ')
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }

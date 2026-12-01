@@ -5,7 +5,7 @@ import { isSelected } from '@/model/items'
 import { isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, SYMBOL_MAP } from '@/model/symbols'
-import { builtHeight, vanityCeiling } from '@/model/stacking'
+import { upperCabinets, vanityCeiling } from '@/model/stacking'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { DOOR_SLAT, doorSlats, SLAT_BACKING, SLAT_DEPTH, slatsAlong } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
@@ -468,24 +468,24 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       const on = sym.type === 'person' ? personSupport(sym, floor.symbols) : null
       // A vanity's mirror goes on the wall behind it, however far its back is from it.
       const wallGap = sym.type === 'bath-vanity' ? gapToWall(sym, pose, floor.rooms) : 0
-      // An upper cabinet up to the ceiling: as tall as that leaves it.
-      const tall = builtHeight(sym, floor)
-      const obj =
-        sym.type === 'person'
-          ? personModel(sym, mats, hl, on ? { height: on.height, type: on.item.type } : undefined)
-          : symbolModel(
-              tall === sym.height ? sym : { ...sym, height: tall },
-              mats,
-              hl,
-              pose.wallThickness ?? sym.depth,
-              floor.height,
-              !!def,
-              floor.rooms,
-              hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height,
-              sym.type === 'curtain' ? washFor(pose) : undefined,
-              floor.symbols,
-              wallGap,
-            )
+      const model = (s: PlanSymbol) =>
+        symbolModel(
+          s,
+          mats,
+          hl,
+          pose.wallThickness ?? sym.depth,
+          floor.height,
+          !!def,
+          floor.rooms,
+          hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height,
+          sym.type === 'curtain' ? washFor(pose) : undefined,
+          floor.symbols,
+          wallGap,
+        )
+      // An upper cabinet as it's built: up to the ceiling, or one up there alone (another over it comes after).
+      const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : null
+      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym
+      const obj = sym.type === 'person' ? personModel(sym, mats, hl, on ? { height: on.height, type: on.item.type } : undefined) : model(made)
       if (!obj.children.length) continue
       const up = new THREE.Vector3(0, 1, 0)
       const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
@@ -721,7 +721,7 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           for (const geo of lining) obj.add(mesh(geo, mat))
         }
       }
-      let elevation = def?.wall ? (sym.elevation ?? def.sill ?? 0) : (sym.elevation ?? 0)
+      let elevation = def?.wall ? (sym.elevation ?? def.sill ?? 0) : (made.elevation ?? 0)
       // A wall split air conditioner stays a hand's width under the ceiling there (a gypsum one may be lower).
       if (sym.type === 'ac-split') elevation = Math.max(0, Math.min(elevation, ceilingHeightAt(floor, pose) - sym.height - 10))
       // A range hood stays under the ceiling.
@@ -736,6 +736,18 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       const pick: PickInfo = { floorId: floor.id, kind: 'symbol', id: sym.id }
       obj.traverse((o) => (o.userData.pick = pick))
       group.add(obj)
+      // The cabinet over an upper cabinet, from its top up to the ceiling: doors (whatever the upper's fronts), built
+      // and placed as it is.
+      const over = run?.[1]
+      if (over) {
+        const o = model({ ...sym, height: over.y1 - over.y0, elevation: over.y0, fronts: undefined, led: undefined })
+        o.position.set(pose.x, floorBase + over.y0, pose.y)
+        o.rotation.copy(obj.rotation)
+        o.scale.copy(obj.scale)
+        roomUVs(o)
+        o.traverse((x) => (x.userData.pick = pick))
+        group.add(o)
+      }
       // Cabinets with LEDs inside: their lights, placed like the cabinet.
       const ledsUnder =
         sym.type === 'alcove-niche' || sym.type === 'toilet' ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : undefined

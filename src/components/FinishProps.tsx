@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils'
 import { FINISHES, finishOf, FLOOR_GROUPS, GLOSS, PATTERN_NAMES, WALL_GROUPS, WALL_WHITE, wallSurfaceAt } from '@/model/finishes'
 import type { Place } from '@/model/finishes'
 import { bbox, dist, polygonPath } from '@/model/geometry'
+import { CEILING_WHITE, ceilingColor } from '@/model/lighting'
 import { uid } from '@/model/project'
 import { formatLength } from '@/model/units'
 import type { Finish, FloorFinish, FloorPattern, Gloss, Project, ProjectImage, Room, Surface, Units, WallFinish, WallSurface } from '@/model/types'
@@ -473,6 +474,46 @@ function PartWay({ surface, units, set }: { surface: WallSurface; units: Units; 
         </>
       )}
     </>
+  )
+}
+
+/** The colors a ceiling's painted in: ceiling white (as when none's chosen), and the paints a wall can be. */
+const CEILING_COLORS = [{ name: 'Ceiling white', hex: CEILING_WHITE }, ...FINISHES.paint.colors.filter((c) => c.name !== 'White')]
+
+/**
+ * The paint on a room's ceiling, its gypsum board and the slab where that shows: ceiling white, a paint's color, any
+ * color, or one the plan keeps.
+ */
+export function CeilingColor({ room }: { room: Room }) {
+  const color = ceilingColor(room)
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const named = CEILING_COLORS.some((c) => same(c.hex, color))
+  /** Paint it (white: as when none's chosen); `live`, while a color's dragged round the picker, not another undo step. */
+  const set = (hex: string, live?: boolean) => {
+    const recipe = (d: Project) => {
+      const r = draftFloor(d).rooms.find((x) => x.id === room.id)
+      if (!r) return
+      if (same(hex, CEILING_WHITE)) delete r.ceilingColor
+      else r.ceilingColor = hex
+    }
+    const st = useEditor.getState()
+    if (live) st.mutate(recipe)
+    else st.commit(recipe)
+  }
+  return (
+    <div data-field className="grid grid-cols-[104px_1fr] items-start gap-2">
+      <Label className="pt-1.5 font-normal text-muted-foreground">{t('Ceiling color')}</Label>
+      <div className="space-y-1.5 py-1">
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Ceiling color')}>
+          {CEILING_COLORS.map((c) => (
+            <Swatch key={c.hex} color={c.hex} name={c.name} on={same(c.hex, color)} onClick={() => set(c.hex)} />
+          ))}
+          <CustomColor value={color} on={!named} onChange={(c, first) => set(c, !first)} onPicked={(c) => keepColor(c, true)} />
+        </div>
+        <KeptColors current={color} keep={color} onPick={(hex) => set(hex)} />
+        <p className="text-xs text-muted-foreground">{t('The gypsum board, and the ceiling where it shows between.')}</p>
+      </div>
+    </div>
   )
 }
 

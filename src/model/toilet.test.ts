@@ -15,7 +15,8 @@ const cabinet = (sym: PlanSymbol, more: Partial<NonNullable<PlanSymbol['toiletCa
 describe('a cabinet over a wall-hung toilet', () => {
   it('first goes 30 cm over its box’s shelf, as wide and deep as the box', () => {
     const t = toilet()
-    expect(toiletCabinet({ ...t, toiletCabinet: cabinet(t) }, 250)).toEqual({ y0: 142, y1: 202, w: 60, d: 20, open: 0, color: '#f4f3ef' })
+    expect(toiletCabinet({ ...t, toiletCabinet: cabinet(t) }, 250)).toEqual({ y0: 142, y1: 202, w: 60, d: 20, open: 0, mirror: false, color: '#f4f3ef' })
+    expect(toiletCabinet({ ...t, toiletCabinet: cabinet(t, { mirror: true }) }, 250)?.mirror).toBe(true)
   })
 
   it('with a shelf, has it open in its bottom, 24 cm high', () => {
