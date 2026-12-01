@@ -8,7 +8,7 @@ import { FINISHES } from './finishes'
 import { pointInPolygon, projectOnSegment } from './geometry'
 import { ceilingHeightAt } from './lighting'
 import { symbolPose } from './project'
-import { NICHES, SYMBOL_MAP } from './symbols'
+import { NICHES, styleOf, SYMBOL_MAP } from './symbols'
 import type { Floor, PlanSymbol, Room, Units, WallSurface } from './types'
 import { formatLength } from './units'
 
@@ -58,11 +58,66 @@ export interface SlatSide {
   surface: WallSurface
 }
 
-/** How far a door's or window's frame comes round its opening on the wall (cm): a wooden door's architrave. */
-const frameOf = (type: string) => (type === 'door' || type === 'door-double' ? 6 : 1)
+/** Wooden doors, hinged: the ones made in a style (see DOOR_STYLES). */
+export const WOOD_DOORS = new Set(['door', 'door-double'])
+
+/**
+ * How a wooden door's fitted, by its style: in a frame with architraves round it; flush to a slim frame, its leaf level
+ * with it; or flush to the wall, frameless (its leaf painted like the wall, or integrated: clad like it).
+ */
+export type DoorFit = 'architrave' | 'frame' | 'wall'
+export function doorFit(sym: PlanSymbol): DoorFit {
+  if (!WOOD_DOORS.has(sym.type)) return 'architrave'
+  const style = styleOf(sym)
+  return style === 'flush-frame' ? 'frame' : style === 'flush-wall' || style === 'integrated' ? 'wall' : 'architrave'
+}
+
+/** A door flush to the wall: its leaf, 1 cm in from the sides of the opening, from 1 cm off the floor to 0.5 under its head. */
+export const HIDDEN_LEAF = { side: 1, bottom: 1, top: 0.5 }
+
+/** How much of a door flush to the wall its leaves cover (cm): across, and up. */
+export const hiddenLeaf = (sym: PlanSymbol) => ({ w: sym.width - 2 * HIDDEN_LEAF.side, h: sym.height - HIDDEN_LEAF.bottom - HIDDEN_LEAF.top })
+
+/**
+ * How far a door's or window's frame comes round its opening on the wall (cm): a wooden door's architrave, or its slim
+ * frame flush to it; none round one flush to the wall.
+ */
+export const frameRound = (sym: PlanSymbol) => (WOOD_DOORS.has(sym.type) ? { architrave: 6, frame: 1, wall: 0 }[doorFit(sym)] : 1)
+const frameOf = frameRound
 
 /** Which faces of its wall a door's slats are on: 1 its own room's, -1 the other. */
 const facesOf = (s: NonNullable<PlanSymbol['slats']>): (1 | -1)[] => (s.side === 'both' ? [1, -1] : s.side === 'other' ? [-1] : [1])
+
+/** A door's slats as a wall finish (for the takeoff): fluted, in their wood. */
+export const slatSurface = (s: NonNullable<PlanSymbol['slats']>): WallSurface => ({ finish: 'slats', color: s.color ?? FINISHES.slats.colors[0].hex, size: DOOR_SLAT })
+
+/** Whether a door has slats on that face of its wall (1 its own room's, -1 the other). */
+export const slatsOnFace = (sym: PlanSymbol, face: 1 | -1) => !!sym.slats && SLATTED_DOORS.has(sym.type) && facesOf(sym.slats).includes(face)
+
+/**
+ * The two faces of a door's wall: the room on each side (none outside), and its wall there (the door's own, on its
+ * side; the one in line with it, the other).
+ */
+export function wallFaces(sym: PlanSymbol, floor: Floor): { face: 1 | -1; room?: Room; edge?: number }[] {
+  const home = floor.rooms.find((r) => r.id === sym.wall?.roomId)
+  if (!home || !sym.wall) return []
+  const pose = symbolPose(sym, floor.rooms)
+  const t = pose.wallThickness ?? home.wallThickness
+  const r = (pose.rotation * Math.PI) / 180
+  const yAxis = { x: -Math.sin(r), y: Math.cos(r) }
+  return ([1, -1] as const).map((face) => {
+    if (face === 1) return { face, room: home, edge: sym.wall!.edge }
+    const probe = { x: pose.x + yAxis.x * face * (t / 2 + 15), y: pose.y + yAxis.y * face * (t / 2 + 15) }
+    const room = floor.rooms.find((x) => x.id !== home.id && pointInPolygon(probe, x.points))
+    if (!room) return { face }
+    let [best, edge] = [Infinity, -1]
+    room.points.forEach((a, i) => {
+      const gap = projectOnSegment(pose, a, room.points[(i + 1) % room.points.length]).dist
+      if (gap < best) [best, edge] = [gap, i]
+    })
+    return best > t ? { face } : { face, room, edge }
+  })
+}
 
 /** Something else in a door's wall: how far along the wall its middle is from the door's, and whether it faces the same way. */
 interface InWall {
@@ -108,7 +163,7 @@ function stopsBeside(others: InWall[], face: 1 | -1, e: number, reach: number, o
   return others.map(({ o, at, same }) => {
     const side = at < 0 ? -1 : 1
     // The edge of its frame on this door's side, and how far from that edge this door's slats would go.
-    const theirs = side * (at - side * (o.width / 2 + frameOf(o.type)))
+    const theirs = side * (at - side * (o.width / 2 + frameOf(o)))
     const ours = e + reach
     const slatted = slatsOn(o, same, face)
     const past = slatted ? Math.max(0, o.slats!.width) : 0
@@ -187,11 +242,11 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
   const r = (pose.rotation * Math.PI) / 180
   const xAxis = { x: Math.cos(r), y: Math.sin(r) }
   const yAxis = { x: -Math.sin(r), y: Math.cos(r) }
-  const e = sym.width / 2 + frameOf(sym.type)
-  const doorTop = sym.height + frameOf(sym.type)
+  const e = sym.width / 2 + frameOf(sym)
+  const doorTop = sym.height + frameOf(sym)
   const style = slatStyle(s)
   const faces = facesOf(s)
-  const surface: WallSurface = { finish: 'slats', color: s.color ?? FINISHES.slats.colors[0].hex, size: DOOR_SLAT }
+  const surface = slatSurface(s)
   return faces.map((face) => {
     // Just off that face of the wall: the room there, its ceiling, and its wall (the door's own, on its side).
     const probe = { x: pose.x + yAxis.x * face * (t / 2 + 15), y: pose.y + yAxis.y * face * (t / 2 + 15) }
@@ -215,7 +270,7 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
     const side = { face, room: room && edge !== undefined ? room : undefined, edge: room ? edge : undefined, surface }
     // What else is in that wall, and whether one of those doors has slats over the whole of it (the first one's, if
     // this one has too): this door's are those.
-    const others = inWall(sym, floor, pose, t, face).filter(({ o, at }) => Math.abs(at - (lo + hi) / 2) < (hi - lo) / 2 + o.width / 2 + frameOf(o.type))
+    const others = inWall(sym, floor, pose, t, face).filter(({ o, at }) => Math.abs(at - (lo + hi) / 2) < (hi - lo) / 2 + o.width / 2 + frameOf(o))
     const mine = floor.symbols.indexOf(sym)
     const whole = others.find(({ o, same }) => slatsOn(o, same, face) && slatStyle(o.slats!) === 'wall' && (style !== 'wall' || floor.symbols.indexOf(o) < mine))
     if (whole) return { ...side, pieces: [], stopped: false, covered: true }
@@ -225,7 +280,7 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
       // From end to end, round the frames of what's in it: under a window and over it, over a door.
       const holes = [{ x0: -e, x1: e, y0: 0, y1: doorTop }]
       for (const { o, at } of others) {
-        const f = frameOf(o.type)
+        const f = frameOf(o)
         const sill = o.elevation ?? SYMBOL_MAP.get(o.type)?.sill ?? 0
         holes.push({ x0: at - o.width / 2 - f, x1: at + o.width / 2 + f, y0: Math.max(0, sill - f), y1: sill + o.height + f })
       }

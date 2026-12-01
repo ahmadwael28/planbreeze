@@ -42,7 +42,7 @@ import { isOpen, isOutdoor, roomOuter, stairOpenings, symbolPose } from './proje
 import type { ResolvedPose } from './project'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
 import { vanityBasin } from './vanity'
-import { doorSlats, SLATTED_DOORS } from './doors'
+import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatsOnFace, slatSurface, wallFaces } from './doors'
 import type { Ceiling, CeilingStyle, Floor, PlanSymbol, Point, Room, Surface, WallSurface } from './types'
 import { aroundCuts, cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings } from './walls'
 import type { Opening } from './walls'
@@ -456,6 +456,29 @@ const doorSlatsRule: Rule = (sym, ctx) => {
     ] as const) {
       for (const { x0, x1, bottom, top } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, top, sign)
     }
+  }
+  hiddenLeaves(sym, ctx)
+}
+
+/**
+ * A door flush to the wall: its leaves' two faces finished like the wall on each side (as the 3D view does, see
+ * buildScene). Painted as the wall is (white where it isn't painted); integrated, in the wall's finish at each height, or
+ * the door's slats where it has them on that side.
+ */
+function hiddenLeaves(sym: PlanSymbol, ctx: Ctx) {
+  if (doorFit(sym) !== 'wall') return
+  const integrated = styleOf(sym) === 'integrated'
+  const leaf = hiddenLeaf(sym)
+  const [y0, y1] = [HIDDEN_LEAF.bottom, HIDDEN_LEAF.bottom + leaf.h]
+  for (const f of wallFaces(sym, ctx.floor)) {
+    if (!f.room || f.edge === undefined) continue
+    const part = { room: f.room.id, what: 'Door leaves finished like the wall', from: sym.id }
+    const wall = wallOf(f.room, f.edge)
+    if (!integrated) {
+      const paint = wallBands(wall, ctx.H).find((b) => b.surface.finish === 'paint')?.surface as WallSurface | undefined
+      clad(ctx, part, paint ?? PLAIN_WALL, leaf.w, y0, y1)
+    } else if (sym.slats && slatsOnFace(sym, f.face)) clad(ctx, { ...part, what: 'Wood slats round doors' }, slatSurface(sym.slats), leaf.w, y0, y1)
+    else clad(ctx, part, wall, leaf.w, y0, y1)
   }
 }
 

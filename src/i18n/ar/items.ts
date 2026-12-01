@@ -246,6 +246,25 @@ export default {
   'Up at the ceiling, from {height} off the floor.': 'عند السقف، من {height} فوق الأرضية.',
   'at the ceiling': 'عند السقف',
 
+  // Wooden doors' styles
+  'Raised panels': 'حشوات بارزة',
+  'Recessed panels': 'حشوات غائرة',
+  Flush: 'مسطح',
+  Glazed: 'بزجاج',
+  'Flush to its frame': 'مستوٍ مع حلقه',
+  'Flush to the wall': 'مستوٍ مع الحائط',
+  'Integrated panel': 'مدمج في كسوة الحائط',
+  'Two raised panels on each face, in a frame with architraves round it.': 'حشوتان بارزتان على كل وجه، في حلق بفرم حوله.',
+  'Panels sunk between its stiles and rails, in a frame with architraves round it.': 'حشوات غائرة بين قوائمه وعوارضه، في حلق بفرم حوله.',
+  'A plain flat leaf, in a frame with architraves round it.': 'ضلفة مسطحة سادة، في حلق بفرم حوله.',
+  'Glass in a wooden frame, in a frame with architraves round it.': 'زجاج في إطار خشبي، في حلق بفرم حوله.',
+  'A flat leaf level with a slim frame in its finish, no architraves round it.': 'ضلفة مسطحة مستوية مع حلق رفيع من نفس تشطيبها، بلا فرم حوله.',
+  'Frameless and hidden: its leaf level with the wall, painted like it on each side.': 'مخفي بلا حلق ظاهر: ضلفته مستوية مع الحائط، ومدهونة مثله على كل جانب.',
+  'Frameless and hidden: its leaf clad like the wall on each side (its tiles, wallpaper or paint), or in the door’s wood slats where it has them.':
+    'مخفي بلا حلق ظاهر: ضلفته مكسوة مثل الحائط على كل جانب (بلاطه أو ورق حائطه أو دهانه)، أو بشرائح الباب الخشبية حيث توجد.',
+  'finished like the wall': 'مشطب مثل الحائط',
+  'Door leaves finished like the wall': 'ضلف أبواب مشطبة مثل الحائط',
+
   // An upper cabinet into a corner
   Corner: 'ركنية',
   'An L into the corner, as the corner base unit is: its width along the wall at its back, its depth along the one at its side. Flip it for the other corner.':

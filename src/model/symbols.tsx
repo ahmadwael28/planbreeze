@@ -377,8 +377,34 @@ export const BENCH_STYLES: ItemStyle[] = [
   { id: 'fold-down', name: 'Fold-down seat', kind: 'Classic' },
 ]
 
+/**
+ * Wooden doors' styles: the leaf (raised or recessed panels, flush, glazed) in a frame with architraves; flush to a
+ * slim frame; or frameless, flush to the wall: painted like it, or integrated, clad like it (see doorFit).
+ */
+const DOOR_STYLES: ItemStyle[] = [
+  { id: 'panels', name: 'Raised panels', kind: 'Classic' },
+  { id: 'recessed', name: 'Recessed panels', kind: 'Classic' },
+  { id: 'flush', name: 'Flush', kind: 'Modern' },
+  { id: 'glazed', name: 'Glazed', kind: 'Modern' },
+  { id: 'flush-frame', name: 'Flush to its frame', kind: 'Modern' },
+  { id: 'flush-wall', name: 'Flush to the wall', kind: 'Modern' },
+  { id: 'integrated', name: 'Integrated panel', kind: 'Modern' },
+]
+
+/** Wooden doors' finishes: the light oak they've always been, painted or stained. */
+const DOOR_FINISHES: FrameColor[] = [
+  { name: 'Light oak', hex: '#d6c3a5' },
+  { name: 'White', hex: '#f4f3ef' },
+  { name: 'Oak', hex: '#c19a6b' },
+  { name: 'Walnut', hex: '#6e4b33' },
+  { name: 'Grey', hex: '#8d8f91' },
+  { name: 'Black', hex: '#2c2c2e' },
+]
+
 /** Items that come in styles, and theirs (the first is the default). */
 export const STYLES: Record<string, ItemStyle[]> = {
+  door: DOOR_STYLES,
+  'door-double': DOOR_STYLES,
   pendant: PENDANT_STYLES,
   chandelier: CHANDELIER_STYLES,
   'coffee-corner': COFFEE_STYLES,
@@ -988,6 +1014,8 @@ export const SYMBOLS: SymbolDef[] = [
     depth: 10,
     height: 210,
     wall: true,
+    frames: DOOR_FINISHES,
+    frameLabel: 'Finish',
     render: (w, d, t) => {
       const k = kit(t)
       return (
@@ -1007,6 +1035,8 @@ export const SYMBOLS: SymbolDef[] = [
     depth: 10,
     height: 210,
     wall: true,
+    frames: DOOR_FINISHES,
+    frameLabel: 'Finish',
     render: (w, d, t) => {
       const k = kit(t)
       return (

@@ -121,6 +121,59 @@ describe('takeoff', () => {
     expect(skirting(g).get(g.rooms[0].id)).toBe(1000 - 90)
   })
 
+  describe('a door flush to the wall', () => {
+    /** Area of a room's parts that are something (cm²). */
+    const what = (f: Floor, room: Room, w: string) =>
+      takeoff(f)
+        .filter((p) => p.room === room.id && p.what === w)
+        .reduce((a, p) => a + p.area, 0)
+    /** A 90 × 210 cm door between two rooms side by side, in a style. */
+    const between = (style: string, more: Partial<PlanSymbol> = {}) => {
+      const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200))
+      f.symbols.push({ ...onWall('door', f.rooms[0], 1, 100), width: 90, height: 210, style, ...more })
+      return f
+    }
+
+    it('has its leaf painted like the wall on each side', () => {
+      const f = between('flush-wall')
+      // Its leaf 1 cm in from each side and 1 cm off the floor to 0.5 cm under its head: 88 × 208.5 = 18348 on each face.
+      expect(what(f, f.rooms[0], 'Door leaves finished like the wall')).toBe(18348)
+      expect(what(f, f.rooms[1], 'Door leaves finished like the wall')).toBe(18348)
+      // The opening off the walls as any door's, the leaf back on: 25 − 1.89 + 1.8348.
+      expect(surfaces(f, f.rooms[0]).walls).toBe(24.9448)
+    })
+
+    it('in a frame with architraves, or flush to its frame, has nothing finished like the wall', () => {
+      expect(what(between('flush'), between('flush').rooms[0], 'Door leaves finished like the wall')).toBe(0)
+      const g = between('flush-frame')
+      expect(what(g, g.rooms[0], 'Door leaves finished like the wall')).toBe(0)
+    })
+
+    it('integrated, is clad in its slats where it has them, the slats over it from the opening up', () => {
+      const f = between('integrated', { slats: { width: 0, style: 'over' } })
+      // No frame round it: over it 90 cm across from 210 up to 250 (3600), and its leaf (18348): 21948.
+      expect(what(f, f.rooms[0], 'Wood slats round doors')).toBe(21948)
+      expect(what(f, f.rooms[0], 'Door leaves finished like the wall')).toBe(0)
+      // The other side, with no slats, clad like its wall (plain paint).
+      expect(what(f, f.rooms[1], 'Door leaves finished like the wall')).toBe(18348)
+    })
+
+    it('lets another door’s slats come right up to its opening', () => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      f.symbols.push(
+        { ...onWall('door', f.rooms[0], 0, 150), width: 90, height: 210, slats: { width: 40 } },
+        { ...onWall('door', f.rooms[0], 0, 50), width: 70, height: 210, style: 'flush-wall' },
+      )
+      // Its opening 100 − 35 = 65 cm from the other's middle, that one's frame to 51: 14 cm beside it there, 40 the other
+      // side. 54 × 250 + 3468 over its door = 16968.
+      expect(
+        takeoff(f)
+          .filter((p) => p.what === 'Wood slats round doors')
+          .reduce((a, p) => a + p.area, 0),
+      ).toBe(16968)
+    })
+  })
+
   describe('wood slats round a door', () => {
     /** Area of a room's parts that are slats round doors (cm²). */
     const slatted = (f: Floor, room: Room) =>

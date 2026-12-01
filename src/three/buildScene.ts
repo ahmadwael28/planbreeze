@@ -4,21 +4,21 @@ import { add, bbox, cutOut, dist, dot, inwardNormal, labelPoint, mul, normalize,
 import { isSelected } from '@/model/items'
 import { isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
-import { CEILING_AC, NICHES, partitionTop, SYMBOL_MAP } from '@/model/symbols'
+import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/symbols'
 import { upperCabinets, vanityCeiling } from '@/model/stacking'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
-import { DOOR_SLAT, doorSlats, SLAT_BACKING, SLAT_DEPTH, slatsAlong } from '@/model/doors'
+import { DOOR_SLAT, doorFit, doorSlats, HIDDEN_LEAF, SLAT_BACKING, SLAT_DEPTH, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
 import type { Floor, PlanSymbol, Point, Project, Room, Selection, Surface, WallSurface } from '@/model/types'
-import { startsAtFloor, wallBands, wallSurfaceAt } from '@/model/finishes'
+import { startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt } from '@/model/finishes'
 import { cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings, wallPatches } from '@/model/walls'
 import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
 import { cabinetLeds, COLORS, Materials, personModel, railingModel, symbolModel } from './furniture'
 import { personSupport } from '@/model/people'
-import type { CurtainWash } from './furniture'
+import type { CurtainWash, LeafFace } from './furniture'
 import { ceilingHeightAt, ceilingLight, ceilingRoom, coveRuns, lightHex, pocketWidth } from '@/model/lighting'
 import { floorMaterial, wallMaterial } from './finishTextures'
 import type { Photos } from './finishTextures'
@@ -550,6 +550,64 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
             }
           }
           if (startsAtFloor(s)) obj.children.filter((o) => o.userData.skirt).forEach((o) => obj.remove(o))
+        }
+      }
+      // A door flush to the wall: its hidden frame and its leaf's two faces finished like the wall on each side. Painted
+      // as the wall is (white where it isn't painted); or, integrated, clad like it: its tiles, wallpaper or paint at
+      // each height, or the door's slats where it has them on that side (on the same grid as the wall's, so they run on).
+      if (sym.wall && doorFit(sym) === 'wall') {
+        const integrated = styleOf(sym) === 'integrated'
+        const faces = wallFaces(sym, floor)
+        const flipZ = sym.flipY ? -1 : 1
+        const surfaceOf = (face: 1 | -1): WallSurface => {
+          const f = faces.find((x) => x.face === face)
+          return (f?.room && f.edge !== undefined && wallSurfaceAt(f.room, f.edge)) || { finish: 'paint', color: WALL_WHITE }
+        }
+        const paintOf = (face: 1 | -1): Surface => {
+          const paint = wallBands(surfaceOf(face), floor.height).find((b) => b.surface.finish === 'paint')?.surface
+          return paint ?? { finish: 'paint', color: WALL_WHITE }
+        }
+        const plates: THREE.Mesh[] = []
+        obj.traverse((o) => {
+          if (o.userData.wallLining) (o as THREE.Mesh).material = wallMat(paintOf(flipZ as 1 | -1))
+          if (o.userData.wallFace) plates.push(o as THREE.Mesh)
+        })
+        const [slat, gap] = DOOR_SLAT
+        const sx = sym.flipX ? -1 : 1
+        for (const plate of plates) {
+          const lf = plate.userData.wallFace as LeafFace
+          const face = (lf.face * flipZ) as 1 | -1
+          if (!integrated) {
+            plate.material = wallMat(paintOf(face))
+            continue
+          }
+          const parent = plate.parent!
+          // Seen from outside it, left to right; just off the plate.
+          const along = v3(0, 0, -lf.out)
+          const at = (y: number) => v3(lf.x + lf.out * 0.02, y, lf.out < 0 ? lf.z0 : lf.z1)
+          if (slatsOnFace(sym, face)) {
+            // The door's slats on it: a dark backing, and slats where the wall's grid (across the door, seen) crosses it.
+            const geo = (x0: number, x1: number, z0: number, z1: number) =>
+              new THREE.BoxGeometry(Math.abs(x1 - x0), lf.y1 - lf.y0, z1 - z0).translate((x0 + x1) / 2, (lf.y0 + lf.y1) / 2, (z0 + z1) / 2)
+            const xb = lf.x + lf.out * SLAT_BACKING
+            parent.add(new THREE.Mesh(geo(lf.x, xb, lf.z0, lf.z1), mats.get('#1d1c1b', hl, 'matte')))
+            // Where the leaf is across the door, shut: its hinge (z 0) at hx, reaching `side` (out = -side on its own room's face).
+            const side = lf.face === 1 ? -lf.out : lf.out
+            const hx = sym.type === 'door' || side > 0 ? -sym.width / 2 + HIDDEN_LEAF.side : sym.width / 2 - HIDDEN_LEAF.side
+            const wood: THREE.BufferGeometry[] = []
+            for (let k = Math.ceil(-sym.width / 2 / (slat + gap)); k * (slat + gap) <= sym.width / 2; k++) {
+              const z = side * (sx * k * (slat + gap) - hx)
+              if (z - slat / 2 >= lf.z0 && z + slat / 2 <= lf.z1) wood.push(geo(xb, xb + lf.out * SLAT_DEPTH, z - slat / 2, z + slat / 2))
+            }
+            if (wood.length) parent.add(new THREE.Mesh(mergeGeometries(wood), mats.get(sym.slats?.color ?? '#c09466', hl, 'wood')))
+          } else {
+            for (const band of wallBands(surfaceOf(face), floor.height)) {
+              const y0 = Math.max(band.z0, lf.y0)
+              const y1 = Math.min(band.z1, lf.y1)
+              if (y1 - y0 >= 0.5) parent.add(mesh(rectGeo(at(y0), along, up, lf.z1 - lf.z0, y1 - y0, 0, y0), wallMat(band.surface)))
+            }
+          }
+          plate.visible = false
         }
       }
       // Wood slats round a door, on the faces of its wall they're on: standing out on a dark backing, beside it from the

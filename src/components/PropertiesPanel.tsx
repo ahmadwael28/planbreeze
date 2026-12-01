@@ -88,7 +88,7 @@ import { beamSpan } from '@/model/beams'
 import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import type { Worktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
-import { SLATTED_DOORS, slatsSummary } from '@/model/doors'
+import { doorFit, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
 import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
 import { ToiletCabinet } from './ToiletCabinet'
@@ -1011,6 +1011,22 @@ function ToiletMount({ sym }: { sym: PlanSymbol }) {
     </>
   )
 }
+
+/** What each of a wooden door's styles is (see DOOR_STYLES), under its choice. */
+const doorStyleHint = (style: string | undefined) =>
+  style === 'recessed'
+    ? t('Panels sunk between its stiles and rails, in a frame with architraves round it.')
+    : style === 'flush'
+      ? t('A plain flat leaf, in a frame with architraves round it.')
+      : style === 'glazed'
+        ? t('Glass in a wooden frame, in a frame with architraves round it.')
+        : style === 'flush-frame'
+          ? t('A flat leaf level with a slim frame in its finish, no architraves round it.')
+          : style === 'flush-wall'
+            ? t('Frameless and hidden: its leaf level with the wall, painted like it on each side.')
+            : style === 'integrated'
+              ? t('Frameless and hidden: its leaf clad like the wall on each side (its tiles, wallpaper or paint), or in the door’s wood slats where it has them.')
+              : t('Two raised panels on each face, in a frame with architraves round it.')
 
 /** What can be in a washer cabinet, and where. */
 const WASHER_MACHINES: [string, string][] = [
@@ -3010,9 +3026,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const look = !!STYLES[sym.type] || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam
   // A beam: finished like the walls round it (their tiles) or plain like the ceiling, as chosen or by itself.
   const beamClad = beam ? (beamFinish(sym, floor) ? 'walls' : 'ceiling') : undefined
+  // A door flush to the wall is finished like it, in no finish of its own.
+  const hiddenDoor = WOOD_DOORS.has(sym.type) && doorFit(sym) === 'wall'
   const lookSummary = [
     STYLES[sym.type] ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
-    def?.frames ? t(frameOf(sym)?.name ?? '') : undefined,
+    hiddenDoor ? t('finished like the wall') : def?.frames ? t(frameOf(sym)?.name ?? '') : undefined,
     hasWorktop(sym) ? t(worktopOf(sym).name) : undefined,
     beamClad === 'walls' ? t('Like the walls') : beamClad === 'ceiling' ? t('Like the ceiling') : undefined,
   ]
@@ -3310,7 +3328,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             </Field>
           )}
           {sym.type === 'range-hood' && styleOf(sym) !== 'built-in' && <p className="text-xs text-muted-foreground">{t('Its chimney goes up to the ceiling.')}</p>}
-          {def?.frames && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
+          {WOOD_DOORS.has(sym.type) && <p className="text-xs text-muted-foreground">{doorStyleHint(styleOf(sym))}</p>}
+          {def?.frames && !hiddenDoor && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
           {hasWorktop(sym) && <WorktopPicker sym={sym} label={sym.type === 'shower-bench' ? t('Top') : undefined} />}
           {beamClad && (
             <Choice

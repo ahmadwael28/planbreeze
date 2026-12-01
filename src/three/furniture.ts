@@ -74,6 +74,7 @@ import {
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
 import { upperArm } from '@/model/cabinets'
+import { doorFit, HIDDEN_LEAF } from '@/model/doors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 export const COLORS = {
@@ -320,15 +321,26 @@ const CORNERS: [number, number][] = [
   [1, 1],
 ]
 
-/** Merge a model's meshes per material: the detail stays, the draw calls don't. */
+/**
+ * Merge a model's meshes per material: the detail stays, the draw calls don't. Parts to be finished like the wall later
+ * (a door's leaf faces and hidden frame, see buildScene) stay meshes of their own, marked as they were.
+ */
 export function compact(g: THREE.Group): THREE.Group {
   g.updateMatrixWorld(true)
   const byMat = new Map<Mat, THREE.BufferGeometry[]>()
+  const kept: THREE.Mesh[] = []
   g.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return
     const geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone()
     o.geometry.dispose()
     geo.applyMatrix4(o.matrixWorld)
+    if (o.userData.wallFace || o.userData.wallLining) {
+      const m = new THREE.Mesh(geo, o.material)
+      m.userData = { ...o.userData }
+      m.castShadow = m.receiveShadow = true
+      kept.push(m)
+      return
+    }
     for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') geo.deleteAttribute(k)
     geo.clearGroups()
     const list = byMat.get(o.material) ?? []
@@ -336,6 +348,7 @@ export function compact(g: THREE.Group): THREE.Group {
     byMat.set(o.material, list)
   })
   const out = new THREE.Group()
+  if (kept.length) out.add(...kept)
   for (const [mat, geos] of byMat) {
     const merged = mergeGeometries(geos)
     geos.forEach((x) => x.dispose())
@@ -3524,19 +3537,112 @@ function doorFrame(k: Kit, g: THREE.Group, w: number, h: number, wallT: number) 
 }
 
 /**
- * A leaf opened 90° into the room, hinged at `hx`; `side` = +1 when it extends toward +X from the hinge.
- * It turns shut into the frame at the room-side face of the wall.
+ * A slim frame round a door's opening, through the wall's thickness, with no architraves: in the door's finish, its
+ * leaf flush to it (`color`); or (null) the hidden one of a door flush to the wall, finished like the wall (its parts
+ * marked `wallLining`, see buildScene).
  */
-function doorLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number, h: number, wallT: number) {
-  g.add(hinged(hx, wallT / 2, (side * Math.PI) / 2, (p) => woodLeaf(k, p, hx, leaf, side, h, wallT)))
+function slimFrame(k: Kit, g: THREE.Group, w: number, h: number, wallT: number, color: string | null) {
+  const jamb = color ? 3 : HIDDEN_LEAF.side
+  const head = color ? 3 : HIDDEN_LEAF.top
+  const depth = color ? wallT + 0.4 : wallT
+  const mat = color ? k.q(color, woodFinish(color) ? 'wood' : 'satin') : k.q(COLORS.frame, 'satin')
+  const parts = [box(jamb, h, depth, -(w / 2 - jamb / 2), 0, 0, mat), box(jamb, h, depth, w / 2 - jamb / 2, 0, 0, mat), box(w - 2 * jamb, head, depth, 0, h - head, 0, mat)]
+  for (const p of parts) {
+    if (!color) p.userData.wallLining = true
+    g.add(p)
+  }
 }
 
-function woodLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number, h: number, wallT: number) {
+/** Wooden doors' styles (see DOOR_STYLES). */
+type DoorStyle = 'panels' | 'recessed' | 'flush' | 'glazed' | 'flush-frame' | 'flush-wall' | 'integrated'
+
+/**
+ * A door's leaf in its style, built open as woodLeaf's is (hinged at `hx`, `side` +1 when it reaches toward +x shut),
+ * from 1 cm off the floor up to `top`, 4 cm thick from its face on its own room's side: recessed panels between stiles
+ * and rails; flush; glazed; or, flush to the wall, its two faces left to be finished like the wall on each side (marked
+ * `wallFace`, see buildScene). Lever handles near its free edge (slim black ones on a door flush to the wall).
+ */
+function styledLeaf(k: Kit, g: THREE.Group, style: DoorStyle, hx: number, leaf: number, side: number, top: number, wallT: number, color: string) {
+  const T = 4
+  const y0 = 1
+  const z0 = wallT / 2
+  const zc = z0 + leaf / 2
+  const lh = top - y0
+  const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  /** Through it, from its face on its own room's side (0) to the other's (T). */
+  const fx = (d: number) => hx + side * d
+  const hidden = style === 'flush-wall' || style === 'integrated'
+  if (style === 'glazed') {
+    // A frame of stiles and rails the whole thickness, glass in it.
+    const stile = Math.min(12, leaf * 0.18)
+    const [rail, base] = [12, 22]
+    for (const z of [z0 + stile / 2, z0 + leaf - stile / 2]) g.add(box(T, lh, stile, fx(T / 2), y0, z, mat))
+    g.add(box(T, base, leaf - 2 * stile, fx(T / 2), y0, zc, mat))
+    g.add(box(T, rail, leaf - 2 * stile, fx(T / 2), top - rail, zc, mat))
+    g.add(box(0.8, lh - base - rail, leaf - 2 * stile, fx(T / 2), y0 + base, zc, k.glass()))
+  } else if (hidden) {
+    // Its core, and a face on each side to be finished like the wall there.
+    const plain = k.q(COLORS.frame, 'satin')
+    g.add(box(T - 0.2, lh, leaf, fx(T / 2), y0, zc, plain))
+    for (const [face, d] of [
+      [1, 0.05],
+      [-1, T - 0.05],
+    ] as const) {
+      const plate = box(0.1, lh, leaf, fx(d), y0, zc, plain)
+      // (About its hinge: once it's compacted, its parts are in the hinge's frame.)
+      plate.userData.wallFace = { face, x: fx(face === 1 ? 0 : T) - hx, out: face === 1 ? -side : side, z0: 0, z1: leaf, y0, y1: top } satisfies LeafFace
+      g.add(plate)
+    }
+  } else {
+    g.add(rbox(T, lh, leaf, 0.4, fx(T / 2), y0, zc, mat))
+    if (style === 'recessed') {
+      // Stiles and rails standing proud of it on each face, the panels between them sunk.
+      const s = Math.min(11, leaf * 0.16)
+      const proud = 0.6
+      for (const d of [-proud / 2, T + proud / 2]) {
+        for (const z of [z0 + s / 2, z0 + leaf - s / 2]) g.add(box(proud, lh, s, fx(d), y0, z, mat))
+        for (const [y, rh] of [
+          [y0, 20],
+          [y0 + lh * 0.45, 11],
+          [top - s, s],
+        ]) g.add(box(proud, rh, leaf - 2 * s, fx(d), y, zc, mat))
+      }
+    }
+  }
+  const metal = hidden ? k.q(COLORS.black, 'metal') : k.q(COLORS.chrome, 'chrome')
+  const hz = z0 + leaf - 7
+  for (const [rose, lever] of [
+    [-0.5, -2.2],
+    [T + 0.5, T + 2.2],
+  ]) {
+    const r = cylinder(2.6, 1, 0, 0, 0, metal)
+    r.rotation.z = Math.PI / 2
+    r.position.set(fx(rose), 100, hz)
+    g.add(r)
+    g.add(box(1.6, 1.8, 12, fx(lever), 99, hz - 5, metal))
+  }
+}
+
+/**
+ * A face of a door's leaf flush to the wall, to be finished like the wall on that side (1 its own room's, -1 the other),
+ * as it's built open, about its hinge: its outer surface at x, facing `out` along x, from z0 to z1 and y0 up to y1.
+ */
+export interface LeafFace {
+  face: 1 | -1
+  x: number
+  out: number
+  z0: number
+  z1: number
+  y0: number
+  y1: number
+}
+
+function woodLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number, h: number, wallT: number, color = COLORS.door) {
   const x = hx + side * 2
   const z0 = wallT / 2
-  g.add(rbox(4, h - 4, leaf, 0.6, x, 1, z0 + leaf / 2, k.q(COLORS.door, 'satin')))
+  g.add(rbox(4, h - 4, leaf, 0.6, x, 1, z0 + leaf / 2, k.q(color, 'satin')))
   // Two raised panels on each face.
-  const panel = k.q(COLORS.door, 'wood')
+  const panel = k.q(color, 'wood')
   for (const face of [-1, 1]) {
     g.add(box(0.6, (h - 4) * 0.42, leaf * 0.64, x + face * 2.2, (h - 4) * 0.52, z0 + leaf / 2, panel))
     g.add(box(0.6, (h - 4) * 0.3, leaf * 0.64, x + face * 2.2, 12, z0 + leaf / 2, panel))
@@ -3647,7 +3753,7 @@ function aluFrame(g: THREE.Group, w: number, h: number, wallT: number, alu: Mat)
   g.add(box(w, 5, fd, 0, h - 5, 0, alu))
 }
 
-/** A glazed aluminium leaf, hinged at `hx` like `doorLeaf`: slim frame, kick rail, a middle rail, glass above and below. */
+/** A glazed aluminium leaf, hinged at `hx` as a wooden one is (see woodLeaf): slim frame, kick rail, a middle rail, glass above and below. */
 function aluLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number, h: number, wallT: number, alu: Mat, glass: Mat) {
   const z0 = wallT / 2
   g.add(
@@ -3801,14 +3907,23 @@ export function symbolModel(
 
   switch (sym.type) {
     case 'door':
-      doorFrame(k, g, w, h, wallT)
-      doorLeaf(k, g, -w / 2 + 3, w - 6, 1, h - 3, wallT)
+    case 'door-double': {
+      // In its style (see DOOR_STYLES): the frame it's fitted in, and its leaf (or two) in its finish.
+      const fit = doorFit(sym)
+      const style = styleOf(sym) as DoorStyle
+      const color = frameOf(sym)?.hex ?? COLORS.door
+      if (fit === 'architrave') doorFrame(k, g, w, h, wallT)
+      else slimFrame(k, g, w, h, wallT, fit === 'frame' ? color : null)
+      const inset = fit === 'wall' ? HIDDEN_LEAF.side : 3
+      // Up to just under its head (a classic leaf, with panels, a little lower).
+      const top = fit === 'wall' ? h - HIDDEN_LEAF.top : h - 3.3
+      const leaves: [number, number, 1 | -1][] =
+        sym.type === 'door' ? [[-w / 2 + inset, w - 2 * inset, 1]] : [[-w / 2 + inset, w / 2 - inset, 1], [w / 2 - inset, w / 2 - inset, -1]]
+      for (const [hx, leaf, side] of leaves) {
+        g.add(hinged(hx, wallT / 2, (side * Math.PI) / 2, (p) => (style === 'panels' ? woodLeaf(k, p, hx, leaf, side, h - 3, wallT, color) : styledLeaf(k, p, style, hx, leaf, side, top, wallT, color))))
+      }
       break
-    case 'door-double':
-      doorFrame(k, g, w, h, wallT)
-      doorLeaf(k, g, -w / 2 + 3, w / 2 - 3, 1, h - 3, wallT)
-      doorLeaf(k, g, w / 2 - 3, w / 2 - 3, -1, h - 3, wallT)
-      break
+    }
     case 'door-sliding':
       g = slidingDoor(k, w, h, wallT, k.glass())
       break
