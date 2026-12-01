@@ -63,6 +63,7 @@ export default {
   'Dressing table': 'تسريحة',
   Nightstand: 'كومود',
   Desk: 'مكتب',
+  'L-shaped desk': 'مكتب على شكل L',
 
   // Kitchen
   Counter: 'وحدة مطبخ سفلية',

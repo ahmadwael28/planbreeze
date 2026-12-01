@@ -53,6 +53,8 @@ const RULES: Record<string, Rules> = {
   nightstand: { width: [30, 80], depth: [25, 60], height: [35, 80] },
   'dressing-table': { width: [70, 180], depth: [35, 60], height: [70, 82] },
   desk: { width: [60, 300], depth: [40, 100], height: [65, 110] },
+  // Along each wall.
+  'desk-corner': { width: [100, 260], depth: [100, 260], height: [65, 110] },
   // Kitchen
   counter: { width: [30, 1000], depth: [30, 150], height: [70, 110] },
   'kitchen-sink': { width: [40, 200], depth: [40, 120], height: [70, 110] },

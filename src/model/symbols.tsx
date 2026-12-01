@@ -20,7 +20,7 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
-import { upperArm } from './cabinets'
+import { deskArm, deskSeat, upperArm } from './cabinets'
 
 export type SymbolCategory =
   | 'Doors & Windows'
@@ -1845,6 +1845,32 @@ export const SYMBOLS: SymbolDef[] = [
         <>
           {k.chair(0, d / 2 + 5, 180)}
           {k.box(w, d)}
+        </>
+      )
+    },
+  },
+
+  {
+    // An L into a corner: its top along the wall behind it and down the one at its left (its right, flipped), drawers
+    // under the far end of its main run, the chair in the corner of the L.
+    type: 'desk-corner',
+    name: 'L-shaped desk',
+    keywords: 'l shaped desk corner desk office workstation study return',
+    category: 'Bedroom',
+    alsoIn: ['Living'],
+    width: 160,
+    depth: 140,
+    height: 75,
+    render: (w, d, t) => {
+      const k = kit(t)
+      const a = deskArm(w, d)
+      const [l, b] = [-w / 2, -d / 2]
+      const pw = Math.min(42, (w - a) * 0.4)
+      return (
+        <>
+          {k.chair(deskSeat(w, d, pw), b + a + 5, 180)}
+          <path d={`M${l},${b} H${w / 2} V${b + a} H${l + a} V${d / 2} H${l} Z`} {...k.s()} />
+          <rect x={w / 2 - pw} y={b + 2} width={pw - 2} height={a - 4} {...k.thin} fill="none" />
         </>
       )
     },

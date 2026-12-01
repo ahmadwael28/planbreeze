@@ -1,6 +1,6 @@
 /** Cabinets' shapes: an upper cabinet into a corner, and a washer cabinet up to the ceiling. */
 import { describe, expect, it } from 'vitest'
-import { setCorner, upperArm, washerCabinetHeight } from './cabinets'
+import { deskArm, deskSeat, setCorner, upperArm, washerCabinetHeight } from './cabinets'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import { resized, sizeRule } from './sizes'
 import { heightsOf } from './stacking'
@@ -47,5 +47,15 @@ describe('a washer cabinet up to the ceiling', () => {
     const g = room()
     g.rooms[0].ceiling = { style: 'flat', drop: 20, band: 0 }
     expect(washerCabinetHeight(s, g)).toBe(229.5)
+  })
+})
+
+describe('an L-shaped desk', () => {
+  it('is 60 cm deep each side, less where it’s small; its seat between the return and the drawers', () => {
+    expect(deskArm(160, 140)).toBe(60)
+    // 100 × 90: each side leaves 40 cm of the other free, 50 deep.
+    expect(deskArm(100, 90)).toBe(50)
+    // 160 wide, drawers 40 at its far end: from the return (−80 + 60 = −20) to 80 − 40 = 40, the middle at 10.
+    expect(deskSeat(160, 140, 40)).toBe(10)
   })
 })

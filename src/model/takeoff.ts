@@ -786,7 +786,7 @@ const UNTOUCHED = new Set([
   'curtain', 'blind',
   'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'tv-unit', 'display-cabinet', 'sideboard', 'coffee-corner',
   'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
-  'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'nightstand', 'desk',
+  'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'nightstand', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
   'ac-split', 'ac-floor', 'ac-outdoor',

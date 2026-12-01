@@ -38,6 +38,7 @@ export const BACK_TO_WALL = new Set([
   'dressing-table',
   'nightstand',
   'desk',
+  'desk-corner',
   'counter',
   'kitchen-sink',
   'stove',

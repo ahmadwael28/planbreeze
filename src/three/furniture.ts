@@ -73,7 +73,7 @@ import {
   worktopOf,
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
-import { upperArm } from '@/model/cabinets'
+import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
 import { doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
@@ -1695,6 +1695,44 @@ function desk(k: Kit, w: number, d: number, h: number) {
   g.add(rbox(42, 1.6, 13, 0.6, -4, h, z + 26, k.q(COLORS.fabric2, 'satin')))
   g.add(rbox(6, 2.4, 10, 1.2, 24, h, z + 27, k.q(COLORS.fabric2, 'satin')))
   g.add(chair(k, -6, d / 2 + 8, 180))
+  return g
+}
+
+/**
+ * An L-shaped desk into a corner (see deskArm): its wooden top along the wall behind it and down the one at its left,
+ * each side `a` deep; drawers under the far end of the main run, metal legs under the end of the return and in the back
+ * corner; a monitor, keyboard and mouse at the main run, its chair in the corner of the L.
+ */
+function deskCorner(k: Kit, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const top = 3
+  const a = deskArm(w, d)
+  const [L, B] = [-w / 2, -d / 2]
+  const wood = k.q(COLORS.wood, 'wood')
+  const metal = k.q(COLORS.dark, 'metal')
+  g.add(rbox(w, top, a, 1, 0, h - top, B + a / 2, wood))
+  g.add(rbox(a, top, d - a, 1, L + a / 2, h - top, B + a + (d - a) / 2, wood))
+  const pw = Math.min(42, (w - a) * 0.4)
+  const px = w / 2 - pw / 2 - 1
+  g.add(rbox(pw, h - top, a - 4, 0.8, px, 0, B + (a - 4) / 2, k.q(COLORS.white, 'satin')))
+  const dh = (h - top - 4) / 3
+  for (let i = 0; i < 3; i++) front(k, g, pw - 2, dh - 1, px, 2 + i * dh, B + a - 3.1, COLORS.white, 'bar', 'middle')
+  for (const [x, z] of [
+    [L + 4, d / 2 - 4],
+    [L + a - 4, d / 2 - 4],
+    [L + 4, B + 4],
+  ]) g.add(box(4, h - top, 4, x, 0, z, metal))
+  g.add(box(a - 8, 3, 3, L + a / 2, 8, d / 2 - 4, metal))
+  g.add(box(3, 3, d - 12, L + 4, 8, 0, metal))
+  const x = deskSeat(w, d, pw)
+  const z = B + 14
+  g.add(rbox(20, 1.5, 14, 0.7, x, h, z, metal))
+  g.add(box(3, 16, 2, x, h + 1.5, z - 2, metal))
+  g.add(rbox(56, 33, 2.5, 0.6, x, h + 12, z, k.q(COLORS.black, 'satin')))
+  g.add(box(54, 31, 0.3, x, h + 13, z + 1.3, k.q(COLORS.screen, 'gloss')))
+  g.add(rbox(42, 1.6, 13, 0.6, x - 4, h, z + 26, k.q(COLORS.fabric2, 'satin')))
+  g.add(rbox(6, 2.4, 10, 1.2, x + 24, h, z + 27, k.q(COLORS.fabric2, 'satin')))
+  g.add(chair(k, x - 2, B + a + 8, 180))
   return g
 }
 
@@ -4066,6 +4104,9 @@ export function symbolModel(
       break
     case 'desk':
       g = desk(k, w, d, h)
+      break
+    case 'desk-corner':
+      g = deskCorner(k, w, d, h)
       break
     case 'dining-table': {
       g = table(k, w, d, h)
