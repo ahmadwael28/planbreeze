@@ -89,6 +89,9 @@ import type { Worktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
 import { SLATTED_DOORS, slatsSummary } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
+import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
+import { ToiletCabinet } from './ToiletCabinet'
+import { builtHeight, TO_CEILING } from '@/model/stacking'
 import type { FrameColor } from '@/model/symbols'
 import { formatArea, formatLength } from '@/model/units'
 import { PERSON, PERSON_PRESETS, personLook, personSupport, POSE_NAMES } from '@/model/people'
@@ -2637,6 +2640,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const fmt = (v?: number) => (v === undefined ? '–' : formatLength(v, units))
 
   // Its size: what it has (a column's height is the room's, a wall-hung toilet's its box's…).
+  const toCeiling = !!sym.toCeiling && TO_CEILING.has(sym.type)
   const dims = (
     [
       ['width', isRound(sym.type) ? t('Diameter') : beam || partition ? t('Length') : t('Width'), true],
@@ -2657,7 +2661,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           !def?.fullHeight &&
           (!partition || !!sym.partial) &&
           !(sym.type === 'toilet' && sym.mount === 'wall') &&
-          !(sym.type === 'shower' && sym.glassToCeiling && sym.walkIn),
+          !(sym.type === 'shower' && sym.glassToCeiling && sym.walkIn) &&
+          !toCeiling,
       ],
     ] as [Dim, string, boolean][]
   ).filter(([, , shown]) => shown)
@@ -2666,6 +2671,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     sym.type === 'tv' ? `${tvInches(sym.width)}″` : undefined,
     dims.map(([d]) => formatLength(sym[d], units)).join(' × '),
     def?.fullHeight ? t('floor to ceiling') : undefined,
+    toCeiling ? t('up to the ceiling') : undefined,
   ]
     .filter(Boolean)
     .join(' · ')
@@ -2690,6 +2696,53 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         />
       ),
     })
+  }
+  if (sym.type === 'washer-cabinet') {
+    const machines: [string, string][] = [
+      ['washer', 'Washing machine'],
+      ['dryer', 'Washer and dryer'],
+    ]
+    const fronts: [string, string][] = [
+      ['doors', 'Behind doors'],
+      ['open', 'Open bay'],
+    ]
+    options.push(
+      {
+        key: 'machines',
+        said: said(machines, sym.dryer ? 'dryer' : 'washer'),
+        node: (
+          <Choice
+            label={t('In it')}
+            value={sym.dryer ? 'dryer' : 'washer'}
+            onChange={(v) =>
+              updateSymbol(sym.id, (s) => {
+                if (v === 'washer') return void delete s.dryer
+                s.dryer = true
+                // Tall enough for the dryer on the washer, and a cupboard over them.
+                if (s.height < 200) s.height = 220
+              })
+            }
+            options={machines.map(([value, label]) => ({ value, label: t(label) }))}
+          />
+        ),
+      },
+      {
+        key: 'bay',
+        said: said(fronts, sym.openBay ? 'open' : 'doors'),
+        node: (
+          <Choice
+            label={t('Machines')}
+            value={sym.openBay ? 'open' : 'doors'}
+            onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'open' ? (s.openBay = true) : delete s.openBay))}
+            options={fronts.map(([value, label]) => ({ value, label: t(label) }))}
+          >
+            <p className="text-xs text-muted-foreground">
+              {sym.openBay ? t('In a bay open at the front, a cupboard over them.') : t('Hidden behind the cabinet’s doors, a cupboard over them.')}
+            </p>
+          </Choice>
+        ),
+      },
+    )
   }
   if (sym.type === 'kitchen-island') {
     const opts: [string, string][] = [
@@ -2845,7 +2898,14 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
 
   // Its light: a fixture's, a switch's wiring, or the light built into it.
   const builtIn = BUILT_IN_LIGHT[sym.type]
-  const lightLabel = sym.type === 'dressing-table' && styleOf(sym) === 'hollywood' ? t('Bulbs lit') : builtIn && t(builtIn)
+  const lightLabel =
+    sym.type === 'dressing-table' && styleOf(sym) === 'hollywood'
+      ? t('Bulbs lit')
+      : hasToiletCabinet(sym)
+        ? sym.toiletCabinet?.shelf
+          ? t('Shelf light')
+          : t('Light under it')
+        : builtIn && t(builtIn)
 
   // Where it is: in a wall, or free (turned, against a wall, centered).
   const placeSummary = [
@@ -2908,6 +2968,19 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             )
           })}
           {def?.fullHeight && <p className="text-xs text-muted-foreground">{t("Floor to ceiling, whatever the room's height.")}</p>}
+          {TO_CEILING.has(sym.type) && (
+            <>
+              <label className="flex items-center justify-between gap-2 text-sm">
+                <span>{t('Up to the ceiling')}</span>
+                <Switch size="sm" checked={toCeiling} onCheckedChange={(on) => updateSymbol(sym.id, (s) => void (on ? (s.toCeiling = true) : delete s.toCeiling))} />
+              </label>
+              {toCeiling && (
+                <p className="-mt-2 text-xs text-muted-foreground">
+                  {t('{height} tall: from where it’s hung up to the ceiling over it (a gypsum one, where there is).', { height: formatLength(builtHeight(sym, floor), units) })}
+                </p>
+              )}
+            </>
+          )}
         </Panel>
       )}
 
@@ -2968,6 +3041,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           open
         >
           <ToiletMount sym={sym} />
+        </Panel>
+      )}
+      {sym.type === 'toilet' && sym.mount === 'wall' && sym.tankBox !== 'full' && (
+        <Panel id="toilet-cabinet" icon={PanelTop} title={t('Cabinet over it')} summary={toiletCabinetSummary(sym, ceilingHeightAt(floor, sym), units)}>
+          <ToiletCabinet sym={sym} floor={floor} units={units} />
         </Panel>
       )}
       {partition && (

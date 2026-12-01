@@ -451,6 +451,23 @@ export function ceilingHeightAt(floor: Floor, p: Point): number {
 }
 
 /**
+ * The lowest the ceiling comes anywhere over an item `w` × `d` round its pose (a gypsum ceiling, box or beam over any of
+ * it): at its front, middle and back, every 10 cm or so across it, 1 cm in from its edges.
+ */
+export function ceilingOver(floor: Floor, pose: { x: number; y: number; rotation: number }, w: number, d: number): number {
+  const r = (pose.rotation * Math.PI) / 180
+  const n = Math.max(2, Math.ceil((w - 2) / 10))
+  let h = floor.height
+  for (let i = 0; i <= n; i++) {
+    const lx = -(w - 2) / 2 + ((w - 2) * i) / n
+    for (const ly of [-(d - 2) / 2, 0, (d - 2) / 2]) {
+      h = Math.min(h, ceilingHeightAt(floor, { x: pose.x + lx * Math.cos(r) - ly * Math.sin(r), y: pose.y + lx * Math.sin(r) + ly * Math.cos(r) }))
+    }
+  }
+  return h
+}
+
+/**
  * How far below the ceiling slab a room's shadow gap LED sits (cm), and the gap's mouth: with a gypsum ceiling the
  * groove goes up from it; with none it's just a dark strip at the ceiling.
  */

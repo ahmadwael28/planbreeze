@@ -5,7 +5,7 @@ import { isSelected } from '@/model/items'
 import { isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, SYMBOL_MAP } from '@/model/symbols'
-import { vanityCeiling } from '@/model/stacking'
+import { builtHeight, vanityCeiling } from '@/model/stacking'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { DOOR_SLAT, doorSlats, SLAT_BACKING, SLAT_DEPTH, slatsAlong } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
@@ -468,11 +468,13 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       const on = sym.type === 'person' ? personSupport(sym, floor.symbols) : null
       // A vanity's mirror goes on the wall behind it, however far its back is from it.
       const wallGap = sym.type === 'bath-vanity' ? gapToWall(sym, pose, floor.rooms) : 0
+      // An upper cabinet up to the ceiling: as tall as that leaves it.
+      const tall = builtHeight(sym, floor)
       const obj =
         sym.type === 'person'
           ? personModel(sym, mats, hl, on ? { height: on.height, type: on.item.type } : undefined)
           : symbolModel(
-              sym,
+              tall === sym.height ? sym : { ...sym, height: tall },
               mats,
               hl,
               pose.wallThickness ?? sym.depth,
@@ -549,7 +551,8 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
         }
       }
       // Wood slats round a door, on the faces of its wall they're on: standing out on a dark backing, beside it from the
-      // floor, over its frame, or both, up to the ceiling (see doorSlats). Laid as seen, undoing its flips.
+      // floor, over its frame, both, or over the whole wall round what's in it, up to the ceiling (see doorSlats). Laid
+      // as seen, undoing its flips.
       if (sym.slats && sym.wall) {
         const sides = doorSlats(sym, floor)
         if (sides.length) {
@@ -563,10 +566,10 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
             const f = sd.face
             const wallZ = (f * t) / 2
             const zb = [wallZ, wallZ + f * SLAT_BACKING] as const
-            const back = sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, sd.top, ...zb))
+            const back = sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, p.top, ...zb))
             // Slats on a grid from the door's middle, so they're alike either side of it: over the door, only above it.
             const zs = [wallZ + f * SLAT_BACKING, wallZ + f * (SLAT_BACKING + SLAT_DEPTH)] as const
-            const wood = slatsAlong(sd).map(({ x, bottom }) => block(x - slat / 2, x + slat / 2, bottom, sd.top, ...zs))
+            const wood = slatsAlong(sd).map(({ x, bottom, top }) => block(x - slat / 2, x + slat / 2, bottom, top, ...zs))
             if (back.length) slats.add(new THREE.Mesh(mergeGeometries(back), mats.get('#1d1c1b', hl, 'matte')))
             if (wood.length) slats.add(new THREE.Mesh(mergeGeometries(wood), mats.get(sd.surface.color ?? '#c09466', hl, 'wood')))
           }
@@ -734,7 +737,8 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       obj.traverse((o) => (o.userData.pick = pick))
       group.add(obj)
       // Cabinets with LEDs inside: their lights, placed like the cabinet.
-      const ledsUnder = sym.type === 'alcove-niche' ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : undefined
+      const ledsUnder =
+        sym.type === 'alcove-niche' || sym.type === 'toilet' ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : undefined
       const leds = sym.led ? cabinetLeds(sym, wallGap, ledsUnder) : null
       if (leds) {
         const lit = cabinetLights(sym, leds, floor, floor.rooms.find((r) => pointInPolygon(pose, r.points))?.id, handles)

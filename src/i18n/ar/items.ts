@@ -75,6 +75,7 @@ export default {
   'Oven tower': 'وحدة فرن عمودية',
   'Kitchen island': 'جزيرة مطبخ',
   'Washing machine': 'غسالة ملابس',
+  'Washer cabinet': 'خزانة الغسالة',
   Fridge: 'ثلاجة',
 
   // Bathroom
@@ -200,6 +201,41 @@ export default {
   'They stop at what’s next to it in the wall, where there’s no wall to fix them to.': 'تتوقف عند ما بجانبه في الحائط، حيث لا يوجد حائط لتثبيتها عليه.',
   'Fluted wood on a dark backing, beside the door from the floor and over it, up to the ceiling.': 'خشب مضلّع على خلفية داكنة، بجانب الباب من الأرضية وفوقه، حتى السقف.',
   'Wood slats on the wall round the door, up to the ceiling.': 'شرائح خشبية على الحائط حول الباب، حتى السقف.',
+  'Whole wall': 'الحائط كله',
+  'The whole wall, round the door and what else is in it': 'الحائط كله، حول الباب وما فيه غيره',
+  'Fluted wood on a dark backing over the whole wall, from end to end and up to the ceiling, round the door and any window or niche in it.':
+    'خشب مضلّع على خلفية داكنة على الحائط كله، من طرفه إلى طرفه وحتى السقف، حول الباب وأي شباك أو نيش فيه.',
+  'Where another door in the wall has slats over the whole of it, those are this one’s too.': 'حيث يكسو باب آخر في الحائط الحائطَ كله بشرائحه، فهي شرائح هذا الباب أيضًا.',
+
+  // A cabinet over a wall-hung toilet
+  'Cabinet over it': 'خزانة فوقه',
+  Cabinet: 'خزانة',
+  'With a shelf': 'مع رف',
+  'With a lit shelf': 'مع رف مضاء',
+  'An open shelf in its bottom, lit from above': 'رف مفتوح في أسفلها، مضاء من أعلى',
+  'A cabinet hung on the wall over the toilet.': 'خزانة معلقة على الحائط فوق المرحاض.',
+  'Hung on the wall over the toilet, its doors over an open shelf lit by an LED strip under them.':
+    'معلقة على الحائط فوق المرحاض، وأبوابها فوق رف مفتوح يضيئه شريط LED أسفلها.',
+  'Hung on the wall over the toilet, its doors with no handles: they open with a push.': 'معلقة على الحائط فوق المرحاض، وأبوابها بلا مقابض: تُفتح بالضغط عليها.',
+  'There’s no room for it under the ceiling there.': 'لا مكان لها تحت السقف هناك.',
+  'Clear of the shelf on its box.': 'فوق رف صندوقه.',
+  'From {from} to {to} off the floor.': 'من {from} إلى {to} فوق الأرضية.',
+  'up to the ceiling': 'حتى السقف',
+  'from {height}': 'من {height}',
+  'no room for it': 'لا مكان لها',
+  'Shelf light': 'إضاءة الرف',
+
+  // An upper cabinet up to the ceiling
+  '{height} tall: from where it’s hung up to the ceiling over it (a gypsum one, where there is).': 'بارتفاع {height}: من حيث تُعلَّق حتى السقف فوقها (الجبس، إن وُجد).',
+
+  // A washer cabinet
+  'In it': 'بداخلها',
+  'Washer and dryer': 'غسالة ومجفف',
+  Machines: 'الأجهزة',
+  'Behind doors': 'خلف أبواب',
+  'Open bay': 'فتحة مكشوفة',
+  'In a bay open at the front, a cupboard over them.': 'في فتحة مكشوفة من الأمام، وفوقها دولاب.',
+  'Hidden behind the cabinet’s doors, a cupboard over them.': 'مخفية خلف أبواب الخزانة، وفوقها دولاب.',
   'Beside it': 'بجانبه',
   'Slats on': 'الشرائح على',
   'Up to the ceiling, as wide as the vanity': 'حتى السقف، بعرض الوحدة',

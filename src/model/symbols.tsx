@@ -19,6 +19,7 @@ import {
   wayIn,
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
+import { toiletCabinet } from './toilet'
 
 export type SymbolCategory =
   | 'Doors & Windows'
@@ -2018,6 +2019,30 @@ export const SYMBOLS: SymbolDef[] = [
     },
   },
   {
+    // A tall cabinet a washing machine stands in (a dryer on it), behind doors or in an open bay, cupboards over it up
+    // to its top: its doors along the front, the machine's drum (dashed, behind doors).
+    type: 'washer-cabinet',
+    name: 'Washer cabinet',
+    keywords: 'washing machine cabinet laundry tall unit washer dryer housing cupboard closet utility',
+    category: 'Bathroom',
+    alsoIn: ['Kitchen'],
+    width: 70,
+    depth: 65,
+    height: 220,
+    frames: VANITY_FINISHES,
+    frameLabel: 'Finish',
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      return (
+        <>
+          {k.box(w, d)}
+          <line x1={-w / 2} y1={d / 2 - 4} x2={w / 2} y2={d / 2 - 4} {...k.line} />
+          <circle cx={0} cy={0} r={Math.min(w - 10, d - 10) * 0.3} {...k.thin} fill="none" strokeDasharray={sym?.openBay ? undefined : '4 3'} />
+        </>
+      )
+    },
+  },
+  {
     type: 'fridge',
     name: 'Fridge',
     category: 'Kitchen',
@@ -2050,11 +2075,12 @@ export const SYMBOLS: SymbolDef[] = [
       const k = kit(t)
       if (sym?.mount === 'wall') {
         // Hung on the wall: its tank concealed in a box behind it (or in the wall), a flush plate on the front, and
-        // the bowl flat at the back, round at the front.
+        // the bowl flat at the back, round at the front; a cabinet over it, overhead, dashed.
         const box = tankBoxDepth(sym)
         const bw = Math.min(w, 38)
         const y0 = -d / 2 + box
         const len = d / 2 - y0
+        const cab = toiletCabinet(sym, Infinity)
         return (
           <>
             {box > 0 && <rect x={-w / 2} y={-d / 2} width={w} height={box} {...k.s(t.fill2)} />}
@@ -2064,6 +2090,7 @@ export const SYMBOLS: SymbolDef[] = [
               {...k.s()}
             />
             <ellipse cx={0} cy={y0 + len * 0.58} rx={bw * 0.27} ry={len * 0.3} {...k.thin} />
+            {cab && <rect x={-cab.w / 2} y={-d / 2} width={cab.w} height={cab.d} {...k.thin} fill="none" strokeDasharray="6 4" />}
           </>
         )
       }

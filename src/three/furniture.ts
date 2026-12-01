@@ -72,6 +72,7 @@ import {
   tankBoxDepth,
   worktopOf,
 } from '@/model/symbols'
+import { toiletCabinet } from '@/model/toilet'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 export const COLORS = {
@@ -1432,6 +1433,16 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     // Under it, along the front, lighting the counter.
     return { strips: [{ x: 0, y: -0.4, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [{ x: 0, y: -1, z: d / 2 - 8, angle: 1.3, intensity: 4 }] }
   }
+  if (sym.type === 'toilet') {
+    // Under the cabinet over a wall-hung toilet, along its front: in its open shelf, lighting that, or under it.
+    const c = toiletCabinet(sym, ceilingH)
+    if (!c) return null
+    const y = c.y0 + c.open
+    return {
+      strips: [{ x: 0, y: y - 0.4, z: -d / 2 + c.d - 4, len: c.w - 6, axis: 'x' }],
+      spots: [{ x: 0, y: y - 1, z: -d / 2 + c.d / 2, angle: 1.3, intensity: 2 }],
+    }
+  }
   if (sym.type === 'range-hood') {
     // Lamps under the canopy, lighting the hob.
     const xs = w >= 80 ? [-w / 4, w / 4] : [0]
@@ -1866,6 +1877,72 @@ function washingMachine(k: Kit, sym: PlanSymbol, w: number, d: number, h: number
   return g
 }
 
+/** Finishes that are wood, for cabinets that come in VANITY_FINISHES. */
+const woodFinish = (hex: string) => ['#c19a6b', '#6e4b33'].includes(hex.toLowerCase())
+
+/**
+ * A tall cabinet a washing machine stands in on the floor (a dryer stacked on it): behind doors or in an open bay, a
+ * shelf over them, and cupboards over that up to its top (if there's room for them).
+ */
+function washerCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const color = frameOf(sym)?.hex ?? '#f4f3ef'
+  const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  const t = 1.8
+  // The carcass from the wall to its front, its doors on that.
+  const back = -d / 2
+  const face = d / 2 - 4
+  const zc = (back + face) / 2
+  const machineH = sym.dryer ? 170 : 85
+  const bay = Math.min(machineH + 3, h - t)
+  const cupboard = h - bay - t >= 15
+  for (const sx of [-1, 1]) g.add(box(t, h, face - back, sx * (w / 2 - t / 2), 0, zc, mat))
+  g.add(box(w - 2 * t, t, face - back, 0, h - t, zc, mat))
+  g.add(box(w - 2 * t, h, 1, 0, 0, back + 0.5, mat))
+  if (cupboard) g.add(box(w - 2 * t, t, face - back, 0, bay, zc, mat))
+  // Doors, two side by side on a wide one, their handles toward the middle of the cabinet.
+  const fz = d / 2 - 3.1
+  const n = w >= 80 ? 2 : 1
+  const doors = (y0: number, y1: number, at: 'top' | 'bottom') => {
+    for (let i = 0; i < n; i++) front(k, g, w / n - 0.4, y1 - y0, -w / 2 + (w / n) * (i + 0.5), y0, fz, color, 'bar', at)
+  }
+  const split = cupboard ? bay + t / 2 : h
+  if (sym.openBay) {
+    const mw = Math.min(60, w - 2 * t - 1)
+    const md = Math.min(60, face - back - 2)
+    const m = washingMachine(k, { ...sym, type: 'washing-machine', style: sym.dryer ? 'stacked' : undefined, frame: undefined }, mw, md, Math.min(machineH, bay - 1))
+    m.position.z = face - 1.5 - md / 2
+    g.add(m)
+  } else doors(0.5, split - 0.2, 'top')
+  if (cupboard) doors(split + 0.2, h - 0.3, 'bottom')
+  return g
+}
+
+/**
+ * A cabinet hung on the wall over a wall-hung toilet (see toiletCabinet), its back on the wall at z `wall`: plain doors
+ * with no handles, over the open shelf in its bottom if it has one.
+ */
+function toiletCabinetModel(k: Kit, c: NonNullable<ReturnType<typeof toiletCabinet>>, wall: number) {
+  const g = new THREE.Group()
+  const mat = k.q(c.color, woodFinish(c.color) ? 'wood' : 'satin')
+  const t = 1.6
+  const face = wall + c.d - 1.8
+  const zc = (wall + face) / 2
+  const cd = face - wall
+  const inner = c.w - 2 * t
+  for (const sx of [-1, 1]) g.add(box(t, c.y1 - c.y0, cd, sx * (c.w / 2 - t / 2), c.y0, zc, mat))
+  g.add(box(inner, t, cd, 0, c.y1 - t, zc, mat))
+  g.add(box(inner, t, cd, 0, c.y0, zc, mat))
+  g.add(box(inner, c.y1 - c.y0, 0.8, 0, c.y0, wall + 0.4, mat))
+  // Over the open shelf, the cabinet's own bottom, its doors from there up.
+  const body = c.y0 + c.open
+  if (c.open) g.add(box(inner, t, cd, 0, body, zc, mat))
+  const n = c.w >= 60 ? 2 : 1
+  const y0 = c.open ? body : c.y0 + 0.2
+  for (let i = 0; i < n; i++) front(k, g, c.w / n - 0.4, c.y1 - 0.2 - y0, -c.w / 2 + (c.w / n) * (i + 0.5), y0, face + 0.9, c.color, 'none')
+  return g
+}
+
 /** A built-in oven's front, h tall from y: black glass with a window, its display and a bar handle. */
 function ovenFront(k: Kit, g: THREE.Group, w: number, y: number, h: number, z: number) {
   g.add(rbox(w, h, 1.8, 0.5, 0, y, z, k.q(COLORS.black, 'gloss')))
@@ -2097,6 +2174,9 @@ function wallHungToilet(k: Kit, sym: PlanSymbol, w: number, d: number, top: numb
   for (const x of [-5, 5]) g.add(rbox(8.5, 11, 0.6, 0.6, x, plateY + 2, back + 1.2, k.q(x < 0 ? '#e9e9e6' : '#dcdcd8', 'satin')))
   // The pan, from the box (or the wall) to its front.
   g.add(concealedPan(k, Math.min(w, 38), d / 2 - back, back, !!sym.panOnFloor))
+  // A cabinet on the wall over it.
+  const cab = toiletCabinet(sym, top)
+  if (cab) g.add(toiletCabinetModel(k, cab, -d / 2))
   return g
 }
 
@@ -3870,6 +3950,9 @@ export function symbolModel(
       break
     case 'washing-machine':
       g = washingMachine(k, sym, w, d, h)
+      break
+    case 'washer-cabinet':
+      g = washerCabinet(k, sym, w, d, h)
       break
     case 'oven-tower':
       g = ovenTower(k, sym, w, d, h)

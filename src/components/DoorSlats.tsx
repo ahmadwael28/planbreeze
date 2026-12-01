@@ -36,7 +36,7 @@ function chooseStyle(id: string, v: SlatStyle | 'none', was?: PlanSymbol['slats'
 
 /**
  * Wood slats round a door: none, or on the wall beside it (as far as chosen) and over it up to the ceiling, only over
- * it, or only beside it; on one face of its wall or both, in a wood.
+ * it, only beside it, or over the whole wall; on one face of its wall or both, in a wood.
  */
 export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; units: Units }) {
   const s = sym.slats
@@ -44,7 +44,9 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
   const names = slatSideNames(sym, floor)
   const color = s?.color ?? FINISHES.slats.colors[0].hex
   const ring = 'ring-2 ring-primary ring-offset-2 ring-offset-background'
-  const stopped = doorSlats(sym, floor).some((x) => x.stopped)
+  const sides = doorSlats(sym, floor)
+  const stopped = sides.some((x) => x.stopped)
+  const covered = sides.some((x) => x.covered)
   return (
     <>
       <Choice
@@ -56,6 +58,7 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
           { value: 'round', label: t('Round it'), title: t('Beside the door and over it') },
           { value: 'over', label: t('Over it'), title: t('Only over the door') },
           { value: 'beside', label: t('Either side'), title: t('Only beside the door') },
+          { value: 'wall', label: t('Whole wall'), title: t('The whole wall, round the door and what else is in it') },
         ]}
       >
         <p className="text-xs text-muted-foreground">
@@ -65,24 +68,29 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
               ? t('Fluted wood on a dark backing over the door, from its frame up to the ceiling.')
               : style === 'beside'
                 ? t('Fluted wood on a dark backing either side of the door, from the floor up to the ceiling.')
-                : t('Wood slats on the wall round the door, up to the ceiling.')}
+                : style === 'wall'
+                  ? t('Fluted wood on a dark backing over the whole wall, from end to end and up to the ceiling, round the door and any window or niche in it.')
+                  : t('Wood slats on the wall round the door, up to the ceiling.')}
           {stopped && ' ' + t('They stop at what’s next to it in the wall, where there’s no wall to fix them to.')}
+          {covered && ' ' + t('Where another door in the wall has slats over the whole of it, those are this one’s too.')}
         </p>
       </Choice>
       {s && (
         <>
-          <div data-field className="grid grid-cols-[104px_1fr] items-center gap-2">
-            <Label htmlFor={`${sym.id}-slats`} className="font-normal text-muted-foreground">
-              {style === 'over' ? t('Past it') : t('Beside it')}
-            </Label>
-            <LengthInput
-              id={`${sym.id}-slats`}
-              value={s.width}
-              units={units}
-              min={style === 'over' ? 0 : 5}
-              onChange={(v) => setSlats(sym.id, (x) => void (x.width = Math.min(400, v)))}
-            />
-          </div>
+          {style !== 'wall' && (
+            <div data-field className="grid grid-cols-[104px_1fr] items-center gap-2">
+              <Label htmlFor={`${sym.id}-slats`} className="font-normal text-muted-foreground">
+                {style === 'over' ? t('Past it') : t('Beside it')}
+              </Label>
+              <LengthInput
+                id={`${sym.id}-slats`}
+                value={s.width}
+                units={units}
+                min={style === 'over' ? 0 : 5}
+                onChange={(v) => setSlats(sym.id, (x) => void (x.width = Math.min(400, v)))}
+              />
+            </div>
+          )}
           <Choice
             label={t('Slats on')}
             value={s.side ?? 'home'}

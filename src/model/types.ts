@@ -346,6 +346,12 @@ export interface PlanSymbol {
   panOnFloor?: boolean
   /** A wall-hung toilet's tank box, a ledge: how high it comes up, under its shelf (cm; LEDGE_HEIGHT if left out). */
   tankHeight?: number
+  /**
+   * A wall-hung toilet (its tank on a ledge or in the wall): a cabinet on the wall over it, its bottom `bottom` above the
+   * floor, `height` tall or up to the ceiling; `width` wide (as wide as the toilet if left out) and `depth` deep (as its
+   * box, if left out); an open shelf in its bottom, lit from above while `led` is on (see toiletCabinet); in a finish.
+   */
+  toiletCabinet?: { bottom: number; height: number; toCeiling?: boolean; width?: number; depth?: number; shelf?: boolean; color?: string }
   /** Shower benches (built-in or across a corner): held on the wall, clear of the floor. */
   floating?: boolean
   /** Frame / trim color (hex) for items that come in several finishes: spots, tracks, aluminium doors. */
@@ -362,6 +368,15 @@ export interface PlanSymbol {
   islandTop?: 'hob' | 'sink'
   /** Oven towers: an oven alone or two ovens (an oven and a microwave if left out). */
   appliances?: 'oven' | 'two-ovens'
+  /**
+   * Upper cabinets: up to the ceiling from where they're hung, under a gypsum ceiling, box or beam over them (their
+   * `height` kept for when they're not).
+   */
+  toCeiling?: boolean
+  /** Washer cabinets: a dryer stacked on the washing machine. */
+  dryer?: boolean
+  /** Washer cabinets: the machines in an open bay, no doors over them. */
+  openBay?: boolean
   /** Towel rails: with a towel on them (unless false). */
   towel?: boolean
   /**
@@ -419,10 +434,11 @@ export interface PlanSymbol {
    */
   mirrorSize?: 'big' | 'tall' | 'ceiling'
   /**
-   * Doors: wood slats round them on the wall, `width` beside them each side and over them up to the ceiling; on the face
-   * of the wall in the room they're in (`side` left out), the other room's, or both; their wood (a slats color).
+   * Doors: wood slats round them on the wall, `width` beside them each side and over them up to the ceiling (or only
+   * over them, `width` past them; only beside them; or over the whole wall, round what's in it); on the face of the wall
+   * in the room they're in (`side` left out), the other room's, or both; their wood (a slats color).
    */
-  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' }
+  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall' }
   /** Kitchen upper cabinets: glass doors or open shelves instead of solid doors. */
   fronts?: 'glass' | 'open'
   /** People: standing (default), sitting or lying down (see model/people). */

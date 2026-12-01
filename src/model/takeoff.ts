@@ -438,8 +438,9 @@ function standing(sym: PlanSymbol, ctx: Ctx, pose: ResolvedPose, s: WallSurface,
 }
 
 /**
- * Wood slats round a door (see doorSlats): beside it from the floor, over it, or both, up to the ceiling, on each face of
- * the wall they're on, in place of the wall's finish there. Its opening comes off the walls as any door's (see roomParts).
+ * Wood slats round a door (see doorSlats): beside it from the floor, over it, both, or over the whole wall round what's
+ * in it, up to the ceiling, on each face of the wall they're on, in place of the wall's finish there. Its opening comes
+ * off the walls as any door's (see roomParts).
  */
 const doorSlatsRule: Rule = (sym, ctx) => {
   for (const side of doorSlats(sym, ctx.floor)) {
@@ -451,7 +452,7 @@ const doorSlatsRule: Rule = (sym, ctx) => {
       [part, side.surface, 1],
       [behind, wall, -1],
     ] as const) {
-      for (const { x0, x1, bottom } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, side.top, sign)
+      for (const { x0, x1, bottom, top } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, top, sign)
     }
   }
 }
@@ -748,7 +749,7 @@ const UNTOUCHED = new Set([
   'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'tv-unit', 'display-cabinet', 'sideboard', 'coffee-corner',
   'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
   'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'nightstand', 'desk',
-  'wall-cabinet', 'range-hood', 'oven-tower', 'fridge',
+  'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
   'ac-split', 'ac-floor', 'ac-outdoor',
   'outlet', 'switch', 'light', 'spot', 'led-profile', 'track', 'cove-light', 'gap-light', 'pocket-light',

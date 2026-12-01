@@ -187,6 +187,26 @@ describe('takeoff', () => {
       expect(slatted(g, g.rooms[0])).toBe(20218 + 4454)
     })
 
+    it('cover the whole wall, round the door and what else is in it', () => {
+      const whole = (more: (f: Floor) => PlanSymbol[]) => {
+        const f = floorOf(rectPoints(0, 0, 300, 200))
+        f.symbols.push(door(f.rooms[0], 0, 150, { slats: { width: 40, style: 'wall' } }), ...more(f))
+        return slatted(f, f.rooms[0])
+      }
+      // The wall, 300 × 250, less the door and its frame (102 × 216): 75000 − 22032 = 52968.
+      expect(whole(() => [])).toBe(52968)
+      // Less a 60 cm window 110 cm along and its frame, 62 × 122 (from 89 up to 211): 52968 − 7564 = 45404.
+      expect(whole((f) => [{ ...onWall('window', f.rooms[0], 0, 260), width: 60 }])).toBe(45404)
+    })
+
+    it('over the whole wall, take in another door’s slats on that face, round it', () => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      // A 70 cm door with slats round it (its frame 82 × 216), and a door with slats over the whole wall: the wall less
+      // both doors' frames, 75000 − 22032 − 17712 = 35256, and nothing more for the other's.
+      f.symbols.push({ ...door(f.rooms[0], 0, 60), width: 70 }, door(f.rooms[0], 0, 200, { slats: { width: 40, style: 'wall' } }))
+      expect(slatted(f, f.rooms[0])).toBe(35256)
+    })
+
     it('stop at a niche only on the face it’s cut into', () => {
       const two = (side?: 'other') => {
         const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200))

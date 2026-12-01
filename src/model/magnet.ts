@@ -44,6 +44,7 @@ export const BACK_TO_WALL = new Set([
   'dishwasher',
   'oven-tower',
   'washing-machine',
+  'washer-cabinet',
   'fridge',
   'toilet',
   'washbasin',

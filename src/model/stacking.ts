@@ -2,9 +2,10 @@
  * What's drawn over what in the plan. Seen from above, what reaches higher hides what's under it: a wall TV over the
  * TV unit below it, the upper of two switches over the lower one, a person over the sofa they sit on.
  */
-import { ceilingHeightAt } from './lighting'
+import { ceilingHeightAt, ceilingOver } from './lighting'
 import { personSupport } from './people'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
+import { toiletCabinet } from './toilet'
 import type { Floor, PlanSymbol } from './types'
 
 /** Items hung from the ceiling wherever they're placed. */
@@ -27,10 +28,11 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   // Labels are read over everything.
   if (sym.type === 'label') return { top: 1e6, bottom: 1e6 }
   if (HUNG.has(sym.type)) return { top: floor.height, bottom: floor.height - sym.height }
-  // A wall-hung toilet: its box up to the ceiling, or up to its shelf; in the wall, its seat.
+  // A wall-hung toilet: its box up to the ceiling, or up to its shelf; in the wall, its seat. A cabinet over it.
   if (sym.type === 'toilet' && sym.mount === 'wall') {
     const box = sym.tankBox ?? 'ledge'
-    return { top: box === 'full' ? floor.height : box === 'ledge' ? ledgeHeight(sym) + LEDGE_SHELF : 42, bottom: 0 }
+    const top = box === 'full' ? floor.height : box === 'ledge' ? ledgeHeight(sym) + LEDGE_SHELF : 42
+    return { top: Math.max(top, toiletCabinet(sym, ceilingHeightAt(floor, sym))?.y1 ?? 0), bottom: 0 }
   }
   // A wall standing on its own: up to the ceiling (or its glass is), or as high as it's made (with its shelf).
   if (sym.type === 'partition') return { top: sym.glassTop ? floor.height : partitionCrown(sym, floor.height), bottom: 0 }
@@ -49,7 +51,7 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     // Always over what they sit or lie on (a bed's headboard may stand higher than someone lying in it).
     return { top: on ? Math.max(top, heightsOf(on.item, floor).top + 0.5) : top, bottom: seat }
   }
-  let top = bottom + sym.height
+  let top = bottom + builtHeight(sym, floor)
   // What stands above a vanity or dressing table: its mirror cabinet or mirror.
   if (sym.type === 'bath-vanity') top = Math.max(top, ...vanityMirrors(sym, vanityCeiling(sym, floor)).map((m) => m.y + m.h))
   if (sym.type === 'dressing-table') {
@@ -57,6 +59,19 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     top += m.bottom + m.h
   }
   return { top, bottom }
+}
+
+/** Items that can be made up to the ceiling (see PlanSymbol.toCeiling). */
+export const TO_CEILING = new Set(['wall-cabinet'])
+
+/**
+ * How tall an item is as it's built: as made; or, made up to the ceiling, from its bottom up to the lowest the ceiling
+ * comes over it (a gypsum ceiling, box or beam), 0.5 cm under it.
+ */
+export function builtHeight(sym: PlanSymbol, floor: Floor): number {
+  if (!sym.toCeiling || !TO_CEILING.has(sym.type)) return sym.height
+  const bottom = sym.elevation ?? SYMBOL_MAP.get(sym.type)?.elevation ?? 0
+  return Math.max(10, ceilingOver(floor, sym, sym.width, sym.depth) - 0.5 - bottom)
 }
 
 /**

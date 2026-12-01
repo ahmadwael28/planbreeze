@@ -401,25 +401,26 @@ function DoorSlatStrips({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
           const edge = sd.face * (t / 2 + WALL_STRIP)
           const color = sd.surface.color ?? FINISHES.slats.colors[0].hex
           const beside = sd.pieces.filter((p) => p.bottom < 1).map((p) => [p.x0, p.x1])
-          const over = sd.pieces.filter((p) => p.bottom >= 1)
+          // Overhead only where there's none from the floor (over a window, there are under it).
+          const over = sd.pieces.filter((p) => p.bottom >= 1 && !beside.some(([a, b]) => a < p.x1 - 0.5 && b > p.x0 + 0.5))
           return (
             <g key={`${sym.id}${sd.face}`}>
-              {beside.map(([a, b]) => {
+              {beside.map(([a, b], i) => {
                 const [p, q] = [at(a, y), at(b, y)]
                 // Slats on a grid from the door's middle, as they're built (see buildScene).
                 const phase = (((a + slat / 2) % pitch) + pitch) % pitch
                 const [p1, q1] = [at(a, edge), at(b, edge)]
                 return (
-                  <g key={a}>
+                  <g key={i}>
                     <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#1d1c1b" strokeWidth={WALL_STRIP} />
                     <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={WALL_STRIP} strokeDasharray={`${slat} ${gap}`} strokeDashoffset={phase} />
                     <line x1={p1.x} y1={p1.y} x2={q1.x} y2={q1.y} stroke={theme.ink} strokeOpacity={0.45} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
                   </g>
                 )
               })}
-              {over.map((p) => (
+              {over.map((p, i) => (
                 <line
-                  key={p.x0}
+                  key={i}
                   x1={at(p.x0, y).x}
                   y1={at(p.x0, y).y}
                   x2={at(p.x1, y).x}
