@@ -73,6 +73,8 @@ const RULES: Record<string, Rules> = {
   'towel-rail': { width: [30, 120], depth: [6, 15], height: [3, 10] },
   'towel-radiator': { width: [35, 80], depth: [6, 15], height: [50, 180] },
   'wall-cabinet': { width: [30, 150], depth: [25, 45], height: [30, 110] },
+  // Into a corner: along each wall.
+  'wall-cabinet-corner': { width: [50, 150], depth: [50, 150], height: [30, 110] },
   dishwasher: { width: [45, 60], depth: [55, 65], height: [80, 95] },
   'kitchen-corner': { width: [80, 130], depth: [80, 130], height: [85, 95] },
   'washing-machine': { width: [55, 70], depth: [45, 70], height: [80, 200] },
@@ -110,9 +112,10 @@ const RULES: Record<string, Rules> = {
 }
 
 /** The limits on one size of an item (fixed: always its standard size), or null if it can be anything. */
-export function sizeRule(of: string | Pick<PlanSymbol, 'type' | 'mount'>, dim: Dim): { min: number; max: number; fixed: boolean } | null {
+export function sizeRule(of: string | Pick<PlanSymbol, 'type' | 'mount' | 'corner'>, dim: Dim): { min: number; max: number; fixed: boolean } | null {
   const type = typeof of === 'string' ? of : of.type
-  const r = RULES[typeof of !== 'string' && of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : type]?.[dim]
+  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : type
+  const r = RULES[variant]?.[dim]
   if (!r) return null
   if (r === 'fixed') {
     const v = SYMBOL_MAP.get(type)?.[dim] ?? 0

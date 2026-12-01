@@ -20,6 +20,7 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
+import { upperArm } from './cabinets'
 
 export type SymbolCategory =
   | 'Doors & Windows'
@@ -1833,6 +1834,17 @@ export const SYMBOLS: SymbolDef[] = [
     frameLabel: 'Finish',
     render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym?.corner) {
+        // Into a corner: an L, overhead, its fronts on the two faces into the room.
+        const a = upperArm(w, d)
+        const [l, b] = [-w / 2, -d / 2]
+        return (
+          <>
+            <path d={`M${l},${b} H${w / 2} V${b + a} H${l + a} V${d / 2} H${l} Z`} {...k.s()} fillOpacity={0.5} strokeDasharray="6 4" />
+            <line x1={l + a} y1={b + a} x2={l + a - 8} y2={b + a - 8} {...k.thin} strokeDasharray="3 2" />
+          </>
+        )
+      }
       const n = Math.max(1, Math.round(w / 50))
       return (
         <>

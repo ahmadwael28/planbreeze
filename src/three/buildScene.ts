@@ -6,6 +6,7 @@ import { isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolP
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, SYMBOL_MAP } from '@/model/symbols'
 import { upperCabinets, vanityCeiling } from '@/model/stacking'
+import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { DOOR_SLAT, doorSlats, SLAT_BACKING, SLAT_DEPTH, slatsAlong } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
@@ -482,9 +483,10 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           floor.symbols,
           wallGap,
         )
-      // An upper cabinet as it's built: up to the ceiling, or one up there alone (another over it comes after).
+      // An upper cabinet as it's built: up to the ceiling, or one up there alone (another over it comes after). A washer
+      // cabinet up to the ceiling.
       const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : null
-      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym
+      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym.toCeiling ? { ...sym, height: washerCabinetHeight(sym, floor) } : sym
       const obj = sym.type === 'person' ? personModel(sym, mats, hl, on ? { height: on.height, type: on.item.type } : undefined) : model(made)
       if (!obj.children.length) continue
       const up = new THREE.Vector3(0, 1, 0)

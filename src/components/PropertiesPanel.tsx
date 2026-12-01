@@ -57,6 +57,7 @@ import {
   Trash2,
   Ungroup,
   Video,
+  WashingMachine,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { arrange, arrangeable, layoutOf, spacingOf, wouldMove } from '@/model/arrange'
@@ -92,6 +93,7 @@ import { DoorSlats } from './DoorSlats'
 import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
 import { ToiletCabinet } from './ToiletCabinet'
 import { CEILING_CABINET, upperCabinets } from '@/model/stacking'
+import { setCorner, UPPER_CORNER, washerCabinetHeight } from '@/model/cabinets'
 import type { FrameColor } from '@/model/symbols'
 import { formatArea, formatLength } from '@/model/units'
 import { PERSON, PERSON_PRESETS, personLook, personSupport, POSE_NAMES } from '@/model/people'
@@ -1005,6 +1007,66 @@ function ToiletMount({ sym }: { sym: PlanSymbol }) {
             </>
           )}
         </>
+      )}
+    </>
+  )
+}
+
+/** What can be in a washer cabinet, and where. */
+const WASHER_MACHINES: [string, string][] = [
+  ['washer', 'Washing machine'],
+  ['dryer', 'Washer and dryer'],
+]
+const WASHER_BAYS: [string, string][] = [
+  ['open', 'In an open area'],
+  ['doors', 'Behind doors'],
+]
+
+/** A washer cabinet in a line (for its panel's summary): what's in it, in the open or not, up to the ceiling. */
+const washerSummary = (sym: PlanSymbol) =>
+  [said(WASHER_MACHINES, sym.dryer ? 'dryer' : 'washer'), said(WASHER_BAYS, sym.openBay ? 'open' : 'doors'), sym.toCeiling ? t('up to the ceiling') : undefined]
+    .filter(Boolean)
+    .join(' · ')
+
+/**
+ * A washer cabinet: what's in it (a washing machine, a dryer on it), whether they're in an open area at its front or
+ * behind its doors (a cupboard over them either way), and how tall it is: as made, or up to the ceiling.
+ */
+function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const floor = useFloor()
+  return (
+    <>
+      <Choice
+        label={t('In it')}
+        value={sym.dryer ? 'dryer' : 'washer'}
+        onChange={(v) =>
+          updateSymbol(sym.id, (s) => {
+            if (v === 'washer') return void delete s.dryer
+            s.dryer = true
+            // Tall enough for the dryer on the washer, and a cupboard over them.
+            if (s.height < 200) s.height = 220
+          })
+        }
+        options={WASHER_MACHINES.map(([value, label]) => ({ value, label: t(label) }))}
+      />
+      <Choice
+        label={t('Machines')}
+        value={sym.openBay ? 'open' : 'doors'}
+        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'open' ? (s.openBay = true) : delete s.openBay))}
+        options={WASHER_BAYS.map(([value, label]) => ({ value, label: t(label) }))}
+      >
+        <p className="text-xs text-muted-foreground">
+          {sym.openBay ? t('In a bay open at the front, a cupboard over them.') : t('Hidden behind the cabinet’s doors, a cupboard over them.')}
+        </p>
+      </Choice>
+      <label className="flex items-center justify-between gap-2 text-sm">
+        <span>{t('Up to the ceiling')}</span>
+        <Switch size="sm" checked={!!sym.toCeiling} onCheckedChange={(on) => updateSymbol(sym.id, (s) => void (on ? (s.toCeiling = true) : delete s.toCeiling))} />
+      </label>
+      {sym.toCeiling && (
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {t('{height} tall: from the floor up to the ceiling over it (a gypsum one, where there is).', { height: formatLength(washerCabinetHeight(sym, floor), units) })}
+        </p>
       )}
     </>
   )
@@ -2676,7 +2738,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   // Its size: what it has (a column's height is the room's, a wall-hung toilet's its box's…). An upper cabinet's up to
   // the ceiling has none; its height is the upper's, or (alone at the ceiling) the one up there's.
   const upper = upperKind(sym)
-  const toCeiling = upper === 'tall'
+  const toCeiling = upper === 'tall' || (sym.type === 'washer-cabinet' && !!sym.toCeiling)
   const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : []
   const upperRun =
     upper === 'tall'
@@ -2745,53 +2807,6 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
-  if (sym.type === 'washer-cabinet') {
-    const machines: [string, string][] = [
-      ['washer', 'Washing machine'],
-      ['dryer', 'Washer and dryer'],
-    ]
-    const fronts: [string, string][] = [
-      ['doors', 'Behind doors'],
-      ['open', 'Open bay'],
-    ]
-    options.push(
-      {
-        key: 'machines',
-        said: said(machines, sym.dryer ? 'dryer' : 'washer'),
-        node: (
-          <Choice
-            label={t('In it')}
-            value={sym.dryer ? 'dryer' : 'washer'}
-            onChange={(v) =>
-              updateSymbol(sym.id, (s) => {
-                if (v === 'washer') return void delete s.dryer
-                s.dryer = true
-                // Tall enough for the dryer on the washer, and a cupboard over them.
-                if (s.height < 200) s.height = 220
-              })
-            }
-            options={machines.map(([value, label]) => ({ value, label: t(label) }))}
-          />
-        ),
-      },
-      {
-        key: 'bay',
-        said: said(fronts, sym.openBay ? 'open' : 'doors'),
-        node: (
-          <Choice
-            label={t('Machines')}
-            value={sym.openBay ? 'open' : 'doors'}
-            onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'open' ? (s.openBay = true) : delete s.openBay))}
-            options={fronts.map(([value, label]) => ({ value, label: t(label) }))}
-          >
-            <p className="text-xs text-muted-foreground">
-              {sym.openBay ? t('In a bay open at the front, a cupboard over them.') : t('Hidden behind the cabinet’s doors, a cupboard over them.')}
-            </p>
-          </Choice>
-        ),
-      },
-    )
-  }
   if (sym.type === 'kitchen-island') {
     const opts: [string, string][] = [
       ['none', 'Nothing'],
@@ -2818,6 +2833,35 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     })
   }
   if (sym.type === 'wall-cabinet') {
+    const shapes: [string, string][] = [
+      ['straight', 'Straight'],
+      ['corner', 'Corner'],
+    ]
+    options.push({
+      key: 'shape',
+      said: sym.corner ? t('Corner') : undefined,
+      node: (
+        <Choice
+          label={t('Shape')}
+          value={sym.corner ? 'corner' : 'straight'}
+          onChange={(v) =>
+            updateSymbol(sym.id, (s) => {
+              // Its back kept on the wall it's on.
+              const usual = def?.depth ?? 35
+              keepBack(s, v === 'corner' ? UPPER_CORNER : usual)
+              setCorner(s, v === 'corner', usual)
+            })
+          }
+          options={shapes.map(([value, label]) => ({ value, label: t(label) }))}
+        >
+          {sym.corner && (
+            <p className="text-xs text-muted-foreground">
+              {t('An L into the corner, as the corner base unit is: its width along the wall at its back, its depth along the one at its side. Flip it for the other corner.')}
+            </p>
+          )}
+        </Choice>
+      ),
+    })
     const kinds: [UpperKind, string, string][] = [
       ['upper', 'Upper cabinet', 'As tall as it’s made, where it’s hung'],
       ['tall', 'Up to the ceiling', 'The upper cabinet itself, up to the ceiling'],
@@ -3108,6 +3152,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           open
         >
           <ToiletMount sym={sym} />
+        </Panel>
+      )}
+      {sym.type === 'washer-cabinet' && (
+        <Panel id="washer-cabinet" icon={WashingMachine} title={t('Machines and height')} summary={washerSummary(sym)} open>
+          <WasherCabinetOptions sym={sym} units={units} />
         </Panel>
       )}
       {sym.type === 'toilet' && sym.mount === 'wall' && sym.tankBox !== 'full' && (

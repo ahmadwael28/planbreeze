@@ -246,6 +246,16 @@ export default {
   'Up at the ceiling, from {height} off the floor.': 'عند السقف، من {height} فوق الأرضية.',
   'at the ceiling': 'عند السقف',
 
+  // An upper cabinet into a corner
+  Corner: 'ركنية',
+  'An L into the corner, as the corner base unit is: its width along the wall at its back, its depth along the one at its side. Flip it for the other corner.':
+    'على شكل L في الركن، كالوحدة الركنية السفلية: عرضها على الحائط خلفها، وعمقها على الحائط بجانبها. اعكسها للركن الآخر.',
+
+  // A washer cabinet's machines and height
+  'Machines and height': 'الأجهزة والارتفاع',
+  'In an open area': 'في فتحة مكشوفة',
+  '{height} tall: from the floor up to the ceiling over it (a gypsum one, where there is).': 'بارتفاع {height}: من الأرضية حتى السقف فوقها (الجبس، إن وُجد).',
+
   // A mirror cabinet over a toilet
   'A mirror cabinet: mirrors on its doors': 'خزانة بمرايا: مرايا على أبوابها',
   'mirror doors': 'أبواب بمرايا',

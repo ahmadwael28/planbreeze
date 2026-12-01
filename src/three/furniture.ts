@@ -73,6 +73,7 @@ import {
   worktopOf,
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
+import { upperArm } from '@/model/cabinets'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 export const COLORS = {
@@ -1367,7 +1368,7 @@ function coffeeCorner(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) 
 
 /** Where a cabinet's LEDs go, in its own frame: strips (lit lenses) and the spot lights they make. */
 export interface CabinetLeds {
-  strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' }[]
+  strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' | 'z' }[]
   spots: { x: number; y: number; z: number; angle: number; intensity: number }[]
   /** Glowing parts of other shapes (a band in a mirror's glass). */
   lenses?: THREE.BufferGeometry[]
@@ -1429,6 +1430,20 @@ function haloMap(shape: MirrorShape, w: number, h: number, spread: number) {
 
 export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): CabinetLeds | null {
   const { width: w, depth: d, height: h } = sym
+  if (sym.type === 'wall-cabinet' && sym.corner) {
+    // Under each side, along its front, lighting the counter in the corner.
+    const a = upperArm(w, d)
+    return {
+      strips: [
+        { x: (a - 2) / 2, y: -0.4, z: -d / 2 + a - 5, len: w - a - 4, axis: 'x' },
+        { x: -w / 2 + a - 5, y: -0.4, z: (a - 2) / 2, len: d - a - 4, axis: 'z' },
+      ],
+      spots: [
+        { x: (a - 2) / 2, y: -1, z: -d / 2 + a - 8, angle: 1.3, intensity: 2.5 },
+        { x: -w / 2 + a - 8, y: -1, z: (a - 2) / 2, angle: 1.3, intensity: 2.5 },
+      ],
+    }
+  }
   if (sym.type === 'wall-cabinet') {
     // Under it, along the front, lighting the counter.
     return { strips: [{ x: 0, y: -0.4, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [{ x: 0, y: -1, z: d / 2 - 8, angle: 1.3, intensity: 4 }] }
@@ -3269,6 +3284,7 @@ function towelRadiator(k: Kit, sym: PlanSymbol, w: number, d: number, h: number)
 
 /** A kitchen upper cabinet: solid doors with pulls along their bottom, or glass doors or open shelves with crockery. */
 function wallCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  if (sym.corner) return cornerWallCabinet(k, sym, w, d, h)
   const g = new THREE.Group()
   const color = frameOf(sym)?.hex ?? '#f4f3ef'
   const body = k.q(color, ['#c19a6b', '#6e4b33'].includes(color.toLowerCase()) ? 'wood' : 'satin')
@@ -3303,6 +3319,70 @@ function wallCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
       g.add(box(Math.min(fw * 0.5, 30), 1.2, 1.4, x, 5, z + 1.6, k.q(COLORS.chrome, 'chrome')))
     }
   }
+  return g
+}
+
+/**
+ * An upper cabinet into a corner, an L as the corner base unit is: `w` along the wall at its back and `d` along the one
+ * at its left, each side `a` deep; its doors on the two faces into the room (glass ones; or none, open shelves with
+ * what's kept on them).
+ */
+function cornerWallCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const color = frameOf(sym)?.hex ?? '#f4f3ef'
+  const body = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  const t = 1.8
+  const a = upperArm(w, d)
+  const L = -w / 2
+  const B = -d / 2
+  // Its two sides, to their faces (the doors on them): along the back, from its left; down the left, from its back.
+  const back = { x0: L, x1: w / 2, z0: B, z1: B + a - 2 }
+  const left = { x0: L, x1: L + a - 2, z0: B + a - 2, z1: d / 2 }
+  const block = (b: typeof back, y: number, bh: number) => box(b.x1 - b.x0, bh, b.z1 - b.z0, (b.x0 + b.x1) / 2, y, (b.z0 + b.z1) / 2, body)
+  if (!sym.fronts) {
+    g.add(block(back, 0, h))
+    g.add(block(left, 0, h))
+  } else {
+    // Open inside: on the walls, its ends, a bottom and top, and shelves between.
+    g.add(box(w, h, t, 0, 0, B + t / 2, body))
+    g.add(box(t, h, d - t, L + t / 2, 0, B + t + (d - t) / 2, body))
+    g.add(box(t, h, a - 2, w / 2 - t / 2, 0, B + (a - 2) / 2, body))
+    g.add(box(a - 2, h, t, L + (a - 2) / 2, 0, d / 2 - t / 2, body))
+    const levels = Math.max(1, Math.round((h - 2 * t) / 30))
+    const gap = (h - 2 * t) / levels
+    const rand = random(sym.id)
+    for (let i = 0; i <= levels; i++) {
+      const y = i === levels ? h - t : i * gap
+      g.add(block(back, y, t))
+      g.add(block(left, y, t))
+      if (i < levels) cupsAndJars(k, g, rand, L + a + 2, w / 2 - t - 12, y + t, B + (a - 2) / 2)
+    }
+  }
+  /** Doors (solid or glass) along one face, `len` long, its middle at x, its face at z: about 50 cm each. */
+  const doors = (parent: THREE.Group, len: number, x: number, z: number) => {
+    if (sym.fronts === 'open') return
+    const n = Math.max(1, Math.round(len / 50))
+    const dw = len / n
+    for (let i = 0; i < n; i++) {
+      const cx = x - len / 2 + dw * (i + 0.5)
+      const fw = dw - 0.6
+      if (!sym.fronts) {
+        front(k, parent, fw, h - 0.6, cx, 0.3, z + 0.9, color, 'bar', 'bottom')
+        continue
+      }
+      for (const s of [-1, 1]) parent.add(box(4, h - 0.6, 1.8, cx + s * (fw / 2 - 2), 0.3, z + 0.9, body))
+      for (const y of [0.3, h - 4.3]) parent.add(box(fw - 8, 4, 1.8, cx, y, z + 0.9, body))
+      parent.add(box(fw - 8, h - 8.6, 0.4, cx, 4.3, z + 0.9, k.glass()))
+      parent.add(box(Math.min(fw * 0.5, 30), 1.2, 1.4, cx, 5, z + 2.5, k.q(COLORS.chrome, 'chrome')))
+    }
+  }
+  doors(g, w / 2 - left.x1, (left.x1 + w / 2) / 2, back.z1)
+  // Down the left, turned to face the room (its +z the room's +x).
+  const side = new THREE.Group()
+  side.rotation.y = Math.PI / 2
+  side.position.set(left.x1, 0, (back.z1 + 1.8 + d / 2) / 2)
+  doors(side, d / 2 - back.z1 - 1.8, 0, 0)
+  g.add(side)
   return g
 }
 

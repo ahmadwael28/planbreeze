@@ -372,8 +372,8 @@ export interface PlanSymbol {
   /** Oven towers: an oven alone or two ovens (an oven and a microwave if left out). */
   appliances?: 'oven' | 'two-ovens'
   /**
-   * Upper cabinets: up to the ceiling from where they're hung, under a gypsum ceiling, box or beam over them (their
-   * `height` kept for when they're not).
+   * Upper cabinets: up to the ceiling from where they're hung; washer cabinets, from the floor. Under a gypsum ceiling,
+   * box or beam over them (their `height` kept for when they're not).
    */
   toCeiling?: boolean
   /**
@@ -449,6 +449,11 @@ export interface PlanSymbol {
   slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall' }
   /** Kitchen upper cabinets: glass doors or open shelves instead of solid doors. */
   fronts?: 'glass' | 'open'
+  /**
+   * Kitchen upper cabinets: an L into a corner of the room, as the corner base unit is: `width` along the wall at its back
+   * and `depth` along the one at its side (its left, or right flipped), each side UPPER_ARM deep.
+   */
+  corner?: boolean
   /** People: standing (default), sitting or lying down (see model/people). */
   pose?: 'stand' | 'sit' | 'lie'
 }

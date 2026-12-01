@@ -2,6 +2,7 @@
  * What's drawn over what in the plan. Seen from above, what reaches higher hides what's under it: a wall TV over the
  * TV unit below it, the upper of two switches over the lower one, a person over the sofa they sit on.
  */
+import { washerCabinetHeight } from './cabinets'
 import { ceilingHeightAt, ceilingOver } from './lighting'
 import { personSupport } from './people'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
@@ -56,7 +57,8 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     const run = upperCabinets(sym, floor)
     return { top: run[run.length - 1].y1, bottom: run[0].y0 }
   }
-  let top = bottom + sym.height
+  // (A washer cabinet may go up to the ceiling.)
+  let top = bottom + washerCabinetHeight(sym, floor)
   // What stands above a vanity or dressing table: its mirror cabinet or mirror.
   if (sym.type === 'bath-vanity') top = Math.max(top, ...vanityMirrors(sym, vanityCeiling(sym, floor)).map((m) => m.y + m.h))
   if (sym.type === 'dressing-table') {

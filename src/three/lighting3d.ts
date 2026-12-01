@@ -695,7 +695,7 @@ export function buildFixture(
 export function cabinetLights(
   sym: PlanSymbol,
   leds: {
-    strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' }[]
+    strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' | 'z' }[]
     spots: { x: number; y: number; z: number; angle: number; intensity: number }[]
     lenses?: THREE.BufferGeometry[]
     halos?: { geo: THREE.BufferGeometry; map: THREE.Texture }[]
@@ -709,7 +709,7 @@ export function cabinetLights(
   handles.lights.push(handle)
   const g = new THREE.Group()
   for (const s of leds.strips) {
-    const geo = s.axis === 'x' ? new THREE.BoxGeometry(s.len, 0.6, 1) : new THREE.BoxGeometry(1, s.len, 0.6)
+    const geo = s.axis === 'x' ? new THREE.BoxGeometry(s.len, 0.6, 1) : s.axis === 'z' ? new THREE.BoxGeometry(1, 0.6, s.len) : new THREE.BoxGeometry(1, s.len, 0.6)
     g.add(lens(ctx, geo).translateX(s.x).translateY(s.y).translateZ(s.z))
   }
   for (const geo of leds.lenses ?? []) g.add(lens(ctx, geo))
