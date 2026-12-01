@@ -88,7 +88,7 @@ import { beamSpan } from '@/model/beams'
 import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import type { Worktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
-import { doorFit, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
+import { doorFit, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
 import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
 import { ToiletCabinet } from './ToiletCabinet'
@@ -2823,6 +2823,47 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
+  if (sym.type === 'door-barn' || sym.type === 'door-pocket') {
+    const counts: [string, string][] = [
+      ['one', 'One'],
+      ['two', 'Two, parting'],
+    ]
+    const pocket = sym.type === 'door-pocket' ? pocketRoom(sym, floor) : null
+    options.push({
+      key: 'leaves',
+      said: sym.leaves === 2 ? t('two leaves, parting') : undefined,
+      node: (
+        <Choice
+          label={t('Leaves')}
+          value={sym.leaves === 2 ? 'two' : 'one'}
+          onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'two' ? (s.leaves = 2) : delete s.leaves))}
+          options={counts.map(([value, label]) => ({ value, label: t(label) }))}
+        >
+          <p className="text-xs text-muted-foreground">
+            {sym.leaves === 2
+              ? sym.type === 'door-pocket'
+                ? t('Two leaves meeting in the middle, each sliding into the wall on its side.')
+                : t('Two panels meeting in the middle, each sliding along the wall on its side.')
+              : sym.type === 'door-pocket'
+                ? sym.flipX
+                  ? t('It slides into the wall on its right; flip it for its left.')
+                  : t('It slides into the wall on its left; flip it for its right.')
+                : sym.flipX
+                  ? t('It slides along the wall to its right; flip it for its left.')
+                  : t('It slides along the wall to its left; flip it for its right.')}
+            {pocket && !pocket.thick && ' ' + t('A pocket door needs a wall about {t} thick for its cavity, or more.', { t: formatLength(POCKET_WALL, units) })}
+            {pocket &&
+              !pocket.long &&
+              ' ' +
+                t('There’s {room} of wall beside it for its leaf to slide into, of the {needs} it needs.', {
+                  room: formatLength(pocket.room, units),
+                  needs: formatLength(pocket.needs, units),
+                })}
+          </p>
+        </Choice>
+      ),
+    })
+  }
   if (sym.type === 'kitchen-island') {
     const opts: [string, string][] = [
       ['none', 'Nothing'],
@@ -3329,6 +3370,15 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           )}
           {sym.type === 'range-hood' && styleOf(sym) !== 'built-in' && <p className="text-xs text-muted-foreground">{t('Its chimney goes up to the ceiling.')}</p>}
           {WOOD_DOORS.has(sym.type) && <p className="text-xs text-muted-foreground">{doorStyleHint(styleOf(sym))}</p>}
+          {sym.type === 'door-barn' && (
+            <p className="text-xs text-muted-foreground">
+              {styleOf(sym) === 'concealed'
+                ? t('A flat panel close to the wall, its track hidden behind its top: no rail, no hangers to see.')
+                : styleOf(sym) === 'ceiling'
+                  ? t('Its track set into the ceiling (a gypsum one, where there is), its panel from the floor up to it.')
+                  : t('A boarded panel hung by straps and wheels from a steel rail on show.')}
+            </p>
+          )}
           {def?.frames && !hiddenDoor && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
           {hasWorktop(sym) && <WorktopPicker sym={sym} label={sym.type === 'shower-bench' ? t('Top') : undefined} />}
           {beamClad && (

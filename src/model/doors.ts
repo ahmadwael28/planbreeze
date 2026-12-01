@@ -72,6 +72,15 @@ export function doorFit(sym: PlanSymbol): DoorFit {
   return style === 'flush-frame' ? 'frame' : style === 'flush-wall' || style === 'integrated' ? 'wall' : 'architrave'
 }
 
+/**
+ * Which face of the wall a door flush to it is level with, as it's built: the side it opens into (1), or the other (-1)
+ * where it's integrated and only that side has its slats, so it's level with them there.
+ */
+export function flushSide(sym: PlanSymbol): 1 | -1 {
+  const swing = sym.flipY ? -1 : 1
+  return doorFit(sym) === 'wall' && styleOf(sym) === 'integrated' && slatsOnFace(sym, -swing as 1 | -1) && !slatsOnFace(sym, swing) ? -1 : 1
+}
+
 /** A door flush to the wall: its leaf, 1 cm in from the sides of the opening, from 1 cm off the floor to 0.5 under its head. */
 export const HIDDEN_LEAF = { side: 1, bottom: 1, top: 0.5 }
 
@@ -337,6 +346,39 @@ export function slatsAlong(side: SlatSide): { x: number; bottom: number; top: nu
     }
   }
   return out
+}
+
+/** How thick a wall has to be for a pocket door's leaves to slide into it (cm): its cavity frame, plastered both sides. */
+export const POCKET_WALL = 10
+
+/** How far a pocket door's leaf goes into the wall: as far as it's wide (less the pull left in reach), and a few cm more. */
+const pocketDepth = (sym: PlanSymbol) => (sym.leaves === 2 ? sym.width / 2 : sym.width) + 3
+
+/**
+ * Whether there's room in its wall for a pocket door's leaves to slide into: the wall's thick enough, and long enough
+ * beside the opening (on its left, or right flipped; both, with two leaves), clear of the wall's ends and of the doors,
+ * windows, openings and niches next to it. How much room there is (cm), on the side with least.
+ */
+export function pocketRoom(sym: PlanSymbol, floor: Floor): { thick: boolean; long: boolean; room: number; needs: number } {
+  const home = floor.rooms.find((r) => r.id === sym.wall?.roomId)
+  const needs = pocketDepth(sym)
+  if (!home || !sym.wall) return { thick: true, long: true, room: needs, needs }
+  const pose = symbolPose(sym, floor.rooms)
+  const t = pose.wallThickness ?? home.wallThickness
+  const r = (pose.rotation * Math.PI) / 180
+  const along = (p: { x: number; y: number }) => (p.x - pose.x) * Math.cos(r) + (p.y - pose.y) * Math.sin(r)
+  const a = home.points[sym.wall.edge]
+  const b = home.points[(sym.wall.edge + 1) % home.points.length]
+  const [lo, hi] = [along(a), along(b)].sort((p, q) => p - q)
+  const others = [...inWall(sym, floor, pose, t, 1), ...inWall(sym, floor, pose, t, -1)]
+  const free = (side: 1 | -1) => {
+    let room = side < 0 ? -sym.width / 2 - lo : hi - sym.width / 2
+    for (const { o, at } of others) if (side * at > 0) room = Math.min(room, side * at - o.width / 2 - frameOf(o) - sym.width / 2)
+    return room
+  }
+  const sides: (1 | -1)[] = sym.leaves === 2 ? [-1, 1] : [sym.flipX ? 1 : -1]
+  const room = Math.min(...sides.map(free))
+  return { thick: t >= POCKET_WALL - 0.5, long: room >= needs - 0.5, room: Math.max(0, room), needs }
 }
 
 /** The room on the other face of a door's wall (none outside). */

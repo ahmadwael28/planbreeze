@@ -1,6 +1,6 @@
 /** Wood slats round a door, laid out piece by piece and slat by slat, against numbers worked out by hand. */
 import { describe, expect, it } from 'vitest'
-import { doorSlats, slatsAlong } from './doors'
+import { doorSlats, flushSide, pocketRoom, slatsAlong } from './doors'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import type { Floor, PlanSymbol } from './types'
 
@@ -72,5 +72,48 @@ describe('slats over a whole wall', () => {
     other.slats = { width: 40, style: 'wall' }
     expect(doorSlats(other, f)[0].covered).toBe(false)
     expect(doorSlats(whole, f).map((s) => [s.covered, s.pieces.length])).toEqual([[true, 0]])
+  })
+})
+
+describe('a door flush to the wall', () => {
+  it('is level with the side it opens into; integrated, with the side its slats are on', () => {
+    const f = room()
+    const hidden = (more: Partial<PlanSymbol>) => onWall(f, 'door', 150, { style: 'integrated', ...more })
+    expect(flushSide(hidden({}))).toBe(1)
+    expect(flushSide(hidden({ slats: { width: 40 } }))).toBe(1)
+    // Slats only on the other side: level with them there; on both sides, with the side it opens into.
+    expect(flushSide(hidden({ slats: { width: 40, side: 'other' } }))).toBe(-1)
+    expect(flushSide(hidden({ slats: { width: 40, side: 'both' } }))).toBe(1)
+    // Turned to open the other way, its slats on the side it opens into.
+    expect(flushSide(hidden({ flipY: true, slats: { width: 40, side: 'other' } }))).toBe(1)
+    // Painted like the wall, not integrated: the side it opens into.
+    expect(flushSide(hidden({ style: 'flush-wall', slats: { width: 40, side: 'other' } }))).toBe(1)
+  })
+})
+
+describe('a pocket door', () => {
+  /** An 80 cm pocket door on the room's first wall (300 long), its middle `offset` along it. */
+  const pocket = (f: Floor, offset: number, more: Partial<PlanSymbol> = {}) => onWall(f, 'door-pocket', offset, { width: 80, ...more })
+
+  it('needs the wall beside it, on its left, as long as it is wide and a few cm more', () => {
+    const f = room()
+    // Its opening 110…190: 110 cm to the wall's start, of the 83 it needs.
+    expect(pocketRoom(pocket(f, 150), f)).toEqual({ thick: true, long: true, room: 110, needs: 83 })
+    // Near the wall's start, 20 cm; flipped, into the 200 cm on its right.
+    expect(pocketRoom(pocket(f, 60), f)).toMatchObject({ long: false, room: 20 })
+    expect(pocketRoom(pocket(f, 60, { flipX: true }), f)).toMatchObject({ long: true, room: 200 })
+    // Two leaves, 43 each side.
+    expect(pocketRoom(pocket(f, 150, { leaves: 2 }), f)).toMatchObject({ long: true, needs: 43 })
+  })
+
+  it('can’t slide into a window beside it, nor into a wall too thin for its cavity', () => {
+    const f = room()
+    const d = pocket(f, 150)
+    // A 40 cm window, its middle 120 cm to the left, its frame 1 cm round it: 120 − 20 − 1 − 40 = 59 cm.
+    f.symbols.push(d, onWall(f, 'window', 30, { width: 40 }))
+    expect(pocketRoom(d, f)).toMatchObject({ long: false, room: 59 })
+    const thin = newFloor('Ground floor')
+    thin.rooms.push(newRoom(thin, rectPoints(0, 0, 300, 200), 8))
+    expect(pocketRoom(pocket(thin, 150), thin).thick).toBe(false)
   })
 })

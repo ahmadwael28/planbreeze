@@ -265,6 +265,27 @@ export default {
   'finished like the wall': 'مشطب مثل الحائط',
   'Door leaves finished like the wall': 'ضلف أبواب مشطبة مثل الحائط',
 
+  // Sliding doors: on the wall (barn, concealed track, track in the ceiling) and into it (pocket)
+  'Barn door': 'باب حظيرة',
+  'Barn wood': 'خشب الحظيرة',
+  'Concealed track': 'مجرى مخفي',
+  'Track in the ceiling': 'مجرى في السقف',
+  'Pocket door': 'باب جرار داخل الحائط',
+  Leaves: 'الضلف',
+  'Two, parting': 'اثنتان، تنفتحان للجانبين',
+  'two leaves, parting': 'ضلفتان تنفتحان للجانبين',
+  'A boarded panel hung by straps and wheels from a steel rail on show.': 'لوح من ألواح خشبية معلق بأحزمة وعجلات من مجرى حديدي ظاهر.',
+  'A flat panel close to the wall, its track hidden behind its top: no rail, no hangers to see.': 'لوح مسطح قريب من الحائط، ومجراه مخفي خلف أعلاه: لا مجرى ولا علاقات ظاهرة.',
+  'Its track set into the ceiling (a gypsum one, where there is), its panel from the floor up to it.': 'مجراه داخل السقف (الجبس، إن وُجد)، ولوحه من الأرضية حتى السقف.',
+  'It slides along the wall to its left; flip it for its right.': 'ينزلق على الحائط إلى يساره؛ اعكسه ليكون إلى يمينه.',
+  'It slides into the wall on its left; flip it for its right.': 'ينزلق داخل الحائط على يساره؛ اعكسه ليكون على يمينه.',
+  'It slides into the wall on its right; flip it for its left.': 'ينزلق داخل الحائط على يمينه؛ اعكسه ليكون على يساره.',
+  'It slides along the wall to its right; flip it for its left.': 'ينزلق على الحائط إلى يمينه؛ اعكسه ليكون إلى يساره.',
+  'Two panels meeting in the middle, each sliding along the wall on its side.': 'لوحان يلتقيان في المنتصف، وكل منهما ينزلق على الحائط في جانبه.',
+  'Two leaves meeting in the middle, each sliding into the wall on its side.': 'ضلفتان تلتقيان في المنتصف، وكل منهما تنزلق داخل الحائط في جانبها.',
+  'A pocket door needs a wall about {t} thick for its cavity, or more.': 'يحتاج الباب الجرار داخل الحائط إلى حائط بسمك {t} تقريبًا أو أكثر لتجويفه.',
+  'There’s {room} of wall beside it for its leaf to slide into, of the {needs} it needs.': 'يوجد بجانبه {room} من الحائط لتنزلق فيه ضلفته، من أصل {needs} يحتاجها.',
+
   // An upper cabinet into a corner
   Corner: 'ركنية',
   'An L into the corner, as the corner base unit is: its width along the wall at its back, its depth along the one at its side. Flip it for the other corner.':

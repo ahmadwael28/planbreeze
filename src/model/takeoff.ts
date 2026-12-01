@@ -764,12 +764,13 @@ const RULES: Record<string, Rule> = {
 
 /**
  * Kinds of items that do nothing to the finished surfaces: furniture and fittings standing on a finished floor or
- * hung on a finished wall, lights, switches and the like. A barn door's opening comes off the walls (see roomParts), its
- * frame covers its reveals (as every door's: see doorSlatsRule for the others). The ceiling items set their room's
+ * hung on a finished wall, lights, switches and the like. A barn door's or a pocket door's opening comes off the walls
+ * (see roomParts), its frame covers its reveals (as every door's: see doorSlatsRule for the others); a pocket door's
+ * pocket is inside the wall, its faces finished as they were. The ceiling items set their room's
  * ceiling (see ceilingParts).
  */
 const UNTOUCHED = new Set([
-  'door-barn',
+  'door-barn', 'door-pocket',
   'curtain', 'blind',
   'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'tv-unit', 'display-cabinet', 'sideboard', 'coffee-corner',
   'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',

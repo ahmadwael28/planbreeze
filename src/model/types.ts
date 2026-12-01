@@ -381,6 +381,8 @@ export interface PlanSymbol {
    * `height` tall, no upper cabinet under it (see upperCabinets).
    */
   ceilingCabinet?: 'over' | 'only'
+  /** Doors sliding on the wall or into it (barn, concealed track, pocket): two leaves parting to each side (one if left out). */
+  leaves?: 2
   /** Washer cabinets: a dryer stacked on the washing machine. */
   dryer?: boolean
   /** Washer cabinets: the machines in an open bay, no doors over them. */

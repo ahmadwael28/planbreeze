@@ -54,6 +54,13 @@ describe('takeoff', () => {
     expect(surfaces(f).walls).toBe(25 - 1.89)
   })
 
+  it('takes a pocket door off the walls, its pocket inside the wall finished as it was', () => {
+    const f = floorOf(rectPoints(0, 0, 300, 200))
+    f.symbols.push({ ...onWall('door-pocket', f.rooms[0], 0, 150), width: 80, height: 210 })
+    // 80 × 210 cm.
+    expect(surfaces(f).walls).toBe(25 - 1.68)
+  })
+
   it('takes a window off the walls and adds its reveals', () => {
     const f = floorOf(rectPoints(0, 0, 300, 200))
     f.symbols.push(onWall('window', f.rooms[0], 0, 150))

@@ -463,8 +463,15 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       const pose = symbolPose(sym, floor.rooms)
       const hl = isSelected(sel, 'symbol', sym.id)
       // Curtains and blinds hang from the ceiling above them (up in a curtain pocket if there's one), air conditioning
-      // is set into it, and a wall-hung toilet's tank box can go up to it.
+      // is set into it, and a wall-hung toilet's tank box can go up to it. A door sliding on a track in the ceiling, from
+      // the ceiling just in front of the wall, on its side.
       const hangs = ['curtain', 'blind', 'range-hood', 'toilet', 'partition', 'shower', 'shower-quadrant', 'alcove-niche'].includes(sym.type) || CEILING_AC.has(sym.type)
+      const slider = (() => {
+        if (sym.type !== 'door-barn') return null
+        const r = (pose.rotation * Math.PI) / 180
+        const out = (sym.flipY ? -1 : 1) * ((pose.wallThickness ?? sym.depth) / 2 + 10)
+        return ceilingHeightAt(floor, { x: pose.x - Math.sin(r) * out, y: pose.y + Math.cos(r) * out })
+      })()
       // People sit or lie on whatever they're on, at its height.
       const on = sym.type === 'person' ? personSupport(sym, floor.symbols) : null
       // A vanity's mirror goes on the wall behind it, however far its back is from it.
@@ -478,7 +485,7 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           floor.height,
           !!def,
           floor.rooms,
-          hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height,
+          slider ?? (hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height),
           sym.type === 'curtain' ? washFor(pose) : undefined,
           floor.symbols,
           wallGap,

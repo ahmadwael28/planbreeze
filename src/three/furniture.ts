@@ -74,7 +74,7 @@ import {
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
 import { upperArm } from '@/model/cabinets'
-import { doorFit, HIDDEN_LEAF } from '@/model/doors'
+import { doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 export const COLORS = {
@@ -3557,15 +3557,14 @@ function slimFrame(k: Kit, g: THREE.Group, w: number, h: number, wallT: number, 
 type DoorStyle = 'panels' | 'recessed' | 'flush' | 'glazed' | 'flush-frame' | 'flush-wall' | 'integrated'
 
 /**
- * A door's leaf in its style, built open as woodLeaf's is (hinged at `hx`, `side` +1 when it reaches toward +x shut),
- * from 1 cm off the floor up to `top`, 4 cm thick from its face on its own room's side: recessed panels between stiles
+ * A door's leaf in its style, built open as woodLeaf's is (hinged at `hx`, z0, `side` +1 when it reaches toward +x
+ * shut), from 1 cm off the floor up to `top`, 4 cm thick from its face on the side it opens into: recessed panels between stiles
  * and rails; flush; glazed; or, flush to the wall, its two faces left to be finished like the wall on each side (marked
  * `wallFace`, see buildScene). Lever handles near its free edge (slim black ones on a door flush to the wall).
  */
-function styledLeaf(k: Kit, g: THREE.Group, style: DoorStyle, hx: number, leaf: number, side: number, top: number, wallT: number, color: string) {
+function styledLeaf(k: Kit, g: THREE.Group, style: DoorStyle, hx: number, leaf: number, side: number, top: number, z0: number, color: string) {
   const T = 4
   const y0 = 1
-  const z0 = wallT / 2
   const zc = z0 + leaf / 2
   const lh = top - y0
   const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
@@ -3660,66 +3659,132 @@ function woodLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number
 }
 
 /**
- * A barn-style sliding door: a wooden panel hung from a steel rail on the room side of the wall,
- * sliding to the left to open.
+ * A door sliding on the wall, on its room side (see WALL_SLIDER_STYLES): its panel (or two, parting to each side) in its
+ * finish, sliding to the left to open (right, flipped). A barn door: boarded, hung by straps and wheels from a steel rail
+ * on show. On a concealed track: a flat panel close to the wall, tall enough to hide the track behind its top, a slim
+ * pull let into it. On a track in the ceiling: its panel from the floor up to the ceiling, under a slot in it.
  */
-function barnDoor(k: Kit, w: number, h: number, wallT: number) {
+function barnDoor(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number, ceilingH: number) {
   const g = new THREE.Group()
-  const pw = w + 10
-  const ph = h + 4
-  const pt = 4
-  const z = wallT / 2 + 2.5 + pt / 2
-  const x = 0
-  const wood = k.q(COLORS.barn, 'wood')
-  const groove = k.q(COLORS.barnDark, 'wood')
+  const style = styleOf(sym)
+  const barn = style === 'barn'
+  const two = sym.leaves === 2
+  const color = frameOf(sym)?.hex ?? COLORS.barn
+  const wood = k.q(color, color === COLORS.barn || woodFinish(color) ? 'wood' : 'satin')
+  const groove = k.q(color === COLORS.barn ? COLORS.barnDark : '#3f3f46', color === COLORS.barn ? 'wood' : 'matte')
   const steel = k.q(COLORS.metal, 'metal')
-  // The panel with its hangers and handles moves; the rail stays.
-  const panel = sliding(-(w / 2 + pw / 2 + 2), () => {})
-  g.add(panel)
-  panel.add(rbox(pw, ph, pt, 0.6, x, 1, z, wood))
-  // Boards: a few horizontal joints across both faces.
-  for (const f of [0.28, 0.52, 0.76]) {
-    for (const face of [-1, 1]) panel.add(box(pw - 1, 0.7, 0.3, x, 1 + ph * f, z + face * (pt / 2 + 0.05), groove))
-  }
-  // Rail: long enough for the door to open fully to the left, on brackets from the wall.
-  const railY = 1 + ph + 12
+  const pw = two ? w / 2 + 5 : w + 10
+  const pt = 4
+  const z = wallT / 2 + (barn ? 2.5 : 1.2) + pt / 2
+  const top = style === 'ceiling' ? ceilingH - 1.5 : barn ? h + 5 : h + 11
+  const ph = top - 1
+  // Each panel: where its middle is shut, how far it slides open, and which of its edges closes the opening.
+  const panels = two
+    ? [
+        { x: -w / 4 - 2.5, slide: -(w / 2 + 4), edge: 1 },
+        { x: w / 4 + 2.5, slide: w / 2 + 4, edge: -1 },
+      ]
+    : [{ x: 0, slide: -(w / 2 + pw / 2 + 2), edge: 1 }]
+  // Its track: from past where it opens to past where it shuts (both ways, with two).
   const x0 = -w / 2 - pw - 5
-  const x1 = w / 2 + 12
-  const rail = cylinder(1.3, x1 - x0, 0, 0, 0, steel, 1, 1.3, 16)
-  rail.rotation.z = Math.PI / 2
-  rail.position.set((x0 + x1) / 2, railY, z)
-  g.add(rail)
-  for (const bx of [x0 + 4, (x0 + x1) / 2, x1 - 4]) {
-    const bracket = cylinder(1, z - wallT / 2, 0, 0, 0, steel, 1, 1, 10)
-    bracket.rotation.x = Math.PI / 2
-    bracket.position.set(bx, railY, wallT / 2 + (z - wallT / 2) / 2)
-    g.add(bracket)
-  }
-  for (const sx of [x0 + 1, x1 - 1]) {
-    const stop = cylinder(2.2, 3, 0, 0, 0, steel, 1, 2.2, 14)
-    stop.rotation.z = Math.PI / 2
-    stop.position.set(sx, railY, z)
-    g.add(stop)
-  }
-  // Hangers: straps bolted to the top of the panel, each with a wheel riding on the rail.
-  for (const s of [-1, 1]) {
-    const hx = x + s * pw * 0.3
-    for (const face of [-1, 1]) panel.add(box(4, 20, 0.8, hx, 1 + ph - 8, z + face * (pt / 2 + 0.4), steel))
-    const wheel = cylinder(4.5, 2.2, 0, 0, 0, steel, 1, 4.5, 20)
-    wheel.rotation.x = Math.PI / 2
-    wheel.position.set(hx, railY + 3.2, z)
-    panel.add(wheel)
-  }
-  // A bar handle on each face, at the edge that closes the opening.
-  const hx = x + pw / 2 - 9
-  for (const face of [-1, 1]) {
-    panel.add(cylinder(1.1, 32, hx, 86, z + face * (pt / 2 + 3.2), steel, 1, 1.1, 12))
-    for (const y of [89, 113]) {
-      const post = cylinder(0.7, 3, 0, 0, 0, steel, 1, 0.7, 8)
-      post.rotation.x = Math.PI / 2
-      post.position.set(hx, y, z + face * (pt / 2 + 1.6))
-      panel.add(post)
+  const x1 = two ? w / 2 + pw + 5 : w / 2 + 12
+  const railY = top + 12
+  for (const p of panels) {
+    const panel = sliding(p.slide, () => {})
+    g.add(panel)
+    panel.add(rbox(pw, ph, pt, 0.6, p.x, 1, z, wood))
+    const hx = p.x + p.edge * (pw / 2 - (barn ? 9 : 6))
+    if (!barn) {
+      // A slim pull let into each face, near the edge that closes the opening.
+      for (const face of [-1, 1]) panel.add(box(2, 34, 0.4, hx, 84, z + face * (pt / 2 + 0.1), k.q(COLORS.dark, 'metal')))
+      continue
     }
+    // Boards: a few horizontal joints across both faces.
+    for (const f of [0.28, 0.52, 0.76]) {
+      for (const face of [-1, 1]) panel.add(box(pw - 1, 0.7, 0.3, p.x, 1 + ph * f, z + face * (pt / 2 + 0.05), groove))
+    }
+    // Hangers: straps bolted to the top of the panel, each with a wheel riding on the rail.
+    for (const s of [-1, 1]) {
+      const sx = p.x + s * pw * 0.3
+      for (const face of [-1, 1]) panel.add(box(4, 20, 0.8, sx, top - 8, z + face * (pt / 2 + 0.4), steel))
+      const wheel = cylinder(4.5, 2.2, 0, 0, 0, steel, 1, 4.5, 20)
+      wheel.rotation.x = Math.PI / 2
+      wheel.position.set(sx, railY + 3.2, z)
+      panel.add(wheel)
+    }
+    // A bar handle on each face, at the edge that closes the opening.
+    for (const face of [-1, 1]) {
+      panel.add(cylinder(1.1, 32, hx, 86, z + face * (pt / 2 + 3.2), steel, 1, 1.1, 12))
+      for (const y of [89, 113]) {
+        const post = cylinder(0.7, 3, 0, 0, 0, steel, 1, 0.7, 8)
+        post.rotation.x = Math.PI / 2
+        post.position.set(hx, y, z + face * (pt / 2 + 1.6))
+        panel.add(post)
+      }
+    }
+  }
+  if (style === 'ceiling') {
+    // The slot in the ceiling the track's in.
+    g.add(box(x1 - x0, 0.3, pt + 2, (x0 + x1) / 2, ceilingH - 0.3, z, k.q(COLORS.black, 'matte')))
+  } else if (barn) {
+    // The rail, long enough for it to open fully, on brackets from the wall, with a stop at each end.
+    const rail = cylinder(1.3, x1 - x0, 0, 0, 0, steel, 1, 1.3, 16)
+    rail.rotation.z = Math.PI / 2
+    rail.position.set((x0 + x1) / 2, railY, z)
+    g.add(rail)
+    for (const bx of [x0 + 4, (x0 + x1) / 2, x1 - 4]) {
+      const bracket = cylinder(1, z - wallT / 2, 0, 0, 0, steel, 1, 1, 10)
+      bracket.rotation.x = Math.PI / 2
+      bracket.position.set(bx, railY, wallT / 2 + (z - wallT / 2) / 2)
+      g.add(bracket)
+    }
+    for (const sx of [x0 + 1, x1 - 1]) {
+      const stop = cylinder(2.2, 3, 0, 0, 0, steel, 1, 2.2, 14)
+      stop.rotation.z = Math.PI / 2
+      stop.position.set(sx, railY, z)
+      g.add(stop)
+    }
+  }
+  return g
+}
+
+/**
+ * A pocket door (see pocketRoom): its leaf (or two, parting) sliding into the wall beside the opening, flat, in its
+ * finish, with a flush pull near the edge that closes it; in a frame with architraves round it, the jamb split where a
+ * leaf slides through into the wall.
+ */
+function pocketDoor(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number) {
+  const g = new THREE.Group()
+  const two = sym.leaves === 2
+  const color = frameOf(sym)?.hex ?? COLORS.door
+  const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  const frame = k.q(COLORS.frame, 'satin')
+  const [jamb, arch, slot] = [3, 7, 5]
+  const depth = wallT + 0.4
+  for (const face of [-1, 1]) {
+    for (const s of [-1, 1]) g.add(box(arch, h + arch - 1, 1.5, s * (w / 2 + arch / 2 - 1), 0, face * (wallT / 2 + 0.75), frame))
+    g.add(box(w + 2 * arch - 2, arch, 1.5, 0, h - 1, face * (wallT / 2 + 0.75), frame))
+  }
+  g.add(box(w, jamb, depth, 0, h - jamb, 0, frame))
+  for (const s of [-1, 1]) {
+    const x = s * (w / 2 - jamb / 2)
+    if (two || s < 0) for (const face of [-1, 1]) g.add(box(jamb, h - jamb, (depth - slot) / 2, x, 0, face * (slot / 2 + (depth - slot) / 4), frame))
+    else g.add(box(jamb, h - jamb, depth, x, 0, 0, frame))
+  }
+  // Each leaf from a few cm inside the pocket to the jamb it shuts against (or the middle), sliding in to leave its edge.
+  const clear = w - 2 * jamb
+  const leaves = two
+    ? [
+        { x0: -w / 2 + jamb - 3, x1: 0, dir: -1 },
+        { x0: 0, x1: w / 2 - jamb + 3, dir: 1 },
+      ]
+    : [{ x0: -w / 2 + jamb - 3, x1: w / 2 - jamb, dir: -1 }]
+  for (const l of leaves) {
+    const leaf = sliding(l.dir * ((two ? clear / 2 : clear) - 2), () => {})
+    g.add(leaf)
+    leaf.add(rbox(l.x1 - l.x0, h - jamb - 1.5, 4, 0.4, (l.x0 + l.x1) / 2, 1, 0, mat))
+    const px = l.dir < 0 ? l.x1 - 6 : l.x0 + 6
+    for (const face of [-1, 1]) leaf.add(box(2.5, 14, 0.3, px, 95, face * 2.15, k.q(COLORS.dark, 'metal')))
   }
   return g
 }
@@ -3919,8 +3984,10 @@ export function symbolModel(
       const top = fit === 'wall' ? h - HIDDEN_LEAF.top : h - 3.3
       const leaves: [number, number, 1 | -1][] =
         sym.type === 'door' ? [[-w / 2 + inset, w - 2 * inset, 1]] : [[-w / 2 + inset, w / 2 - inset, 1], [w / 2 - inset, w / 2 - inset, -1]]
+      // Shut, level with the face of the wall it opens into; or, integrated with slats only on the other side, with that.
+      const z0 = fit === 'wall' && flushSide(sym) < 0 ? -wallT / 2 + 4 : wallT / 2
       for (const [hx, leaf, side] of leaves) {
-        g.add(hinged(hx, wallT / 2, (side * Math.PI) / 2, (p) => (style === 'panels' ? woodLeaf(k, p, hx, leaf, side, h - 3, wallT, color) : styledLeaf(k, p, style, hx, leaf, side, top, wallT, color))))
+        g.add(hinged(hx, z0, (side * Math.PI) / 2, (p) => (style === 'panels' ? woodLeaf(k, p, hx, leaf, side, h - 3, wallT, color) : styledLeaf(k, p, style, hx, leaf, side, top, z0, color))))
       }
       break
     }
@@ -3928,7 +3995,10 @@ export function symbolModel(
       g = slidingDoor(k, w, h, wallT, k.glass())
       break
     case 'door-barn':
-      g = barnDoor(k, w, h, wallT)
+      g = barnDoor(k, sym, w, h, wallT, ceilingH)
+      break
+    case 'door-pocket':
+      g = pocketDoor(k, sym, w, h, wallT)
       break
     case 'door-alu':
     case 'door-alu-double':

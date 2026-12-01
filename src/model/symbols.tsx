@@ -401,10 +401,24 @@ const DOOR_FINISHES: FrameColor[] = [
   { name: 'Black', hex: '#2c2c2e' },
 ]
 
+/**
+ * Doors sliding on the wall, on its room side: a barn door hung from a rail on show; one on a concealed track (behind the
+ * top of its panel); or on a track in the ceiling, its panel up to it.
+ */
+const WALL_SLIDER_STYLES: ItemStyle[] = [
+  { id: 'barn', name: 'Barn door', kind: 'Industrial' },
+  { id: 'concealed', name: 'Concealed track', kind: 'Modern' },
+  { id: 'ceiling', name: 'Track in the ceiling', kind: 'Modern' },
+]
+
+/** Sliding doors' finishes: the dark barn wood they've always been, and a wooden door's. */
+const SLIDER_FINISHES: FrameColor[] = [{ name: 'Barn wood', hex: '#6f4e37' }, ...DOOR_FINISHES]
+
 /** Items that come in styles, and theirs (the first is the default). */
 export const STYLES: Record<string, ItemStyle[]> = {
   door: DOOR_STYLES,
   'door-double': DOOR_STYLES,
+  'door-barn': WALL_SLIDER_STYLES,
   pendant: PENDANT_STYLES,
   chandelier: CHANDELIER_STYLES,
   'coffee-corner': COFFEE_STYLES,
@@ -1072,23 +1086,64 @@ export const SYMBOLS: SymbolDef[] = [
     type: 'door-barn',
     opens: true,
     name: 'Barn sliding door',
+    keywords: 'barn sliding door rail concealed track hidden track ceiling track wall slider',
     category: 'Doors & Windows',
     width: 90,
     depth: 10,
     height: 210,
     wall: true,
-    render: (w, d, t) => {
+    frames: SLIDER_FINISHES,
+    frameLabel: 'Finish',
+    render: (w, d, t, sym) => {
       const k = kit(t)
-      // A panel hung on a rail on the room side of the wall, slid partly open.
-      const pw = w + 10
-      const x = -w * 0.6
+      // A panel (or two, parting) hung on the room side of the wall, slid partly open; its track along the wall, dashed.
+      const two = sym?.leaves === 2
+      const pw = two ? w / 2 + 5 : w + 10
       const y = d / 2 + 2
+      const xs = two ? [-w / 2 - pw * 0.1, w / 2 + pw * 0.1] : [-w * 0.6]
       return (
         <>
           {k.opening(w, d)}
-          <line x1={-w / 2 - pw - 5} y1={y - 1} x2={w / 2 + 10} y2={y - 1} {...k.thin} strokeDasharray="6 3" />
-          <rect x={x - pw / 2} y={y} width={pw} height={5} {...k.s()} strokeWidth={1.8} />
-          <path d={`M${x - 12},${y + 11} h24 m-4,-3 l4,3 l-4,3 m-16,-6 l-4,3 l4,3`} {...k.thin} />
+          <line x1={-w / 2 - pw - 5} y1={y - 1} x2={two ? w / 2 + pw + 5 : w / 2 + 10} y2={y - 1} {...k.thin} strokeDasharray="6 3" />
+          {xs.map((x) => (
+            <g key={x}>
+              <rect x={x - pw / 2} y={y} width={pw} height={5} {...k.s()} strokeWidth={1.8} />
+              <path d={`M${x - 12},${y + 11} h24 m-4,-3 l4,3 l-4,3 m-16,-6 l-4,3 l4,3`} {...k.thin} />
+            </g>
+          ))}
+        </>
+      )
+    },
+  },
+  {
+    // Its leaf (or two, parting) sliding into the wall beside the opening: shut in it, and where it goes, dashed.
+    type: 'door-pocket',
+    opens: true,
+    name: 'Pocket door',
+    keywords: 'pocket sliding door hidden cavity slides into the wall disappearing',
+    category: 'Doors & Windows',
+    width: 80,
+    depth: 10,
+    height: 210,
+    wall: true,
+    frames: DOOR_FINISHES,
+    frameLabel: 'Finish',
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      const two = sym?.leaves === 2
+      const lw = two ? w / 2 : w
+      const leaves = two ? [-w / 4, w / 4] : [0]
+      const pockets = two ? [-w / 2 - lw / 2, w / 2 + lw / 2] : [-w / 2 - lw / 2]
+      return (
+        <>
+          {k.opening(w, d)}
+          {pockets.map((x) => (
+            <rect key={x} x={x - lw / 2} y={-2} width={lw} height={4} {...k.thin} fill="none" strokeDasharray="4 3" />
+          ))}
+          {leaves.map((x) => (
+            <rect key={x} x={x - lw / 2} y={-2} width={lw} height={4} {...k.s()} />
+          ))}
+          <path d={`M${-12},${d / 2 + 8} h24 m-4,-3 l4,3 l-4,3 m-16,-6 l-4,3 l4,3`} {...k.thin} />
         </>
       )
     },
