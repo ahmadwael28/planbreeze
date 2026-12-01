@@ -13,7 +13,7 @@ import {
   sub,
 } from '@/model/geometry'
 import { FINISHES, finishOf, surfaceLayout, wallSurfaceAt } from '@/model/finishes'
-import { DOOR_SLAT, doorSlats } from '@/model/doors'
+import { doorSlats } from '@/model/doors'
 import { openSides } from '@/model/guides'
 import { columnBoxes, inShowersWay, showerRuns } from '@/model/shower'
 import { aroundColumns, developed, wallColumns } from '@/model/developed'
@@ -384,8 +384,6 @@ function WallFinishes({ room, floor, theme, images }: { room: Room; floor: Floor
 function DoorSlatStrips({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
   const doors = floor.symbols.filter((s) => s.slats && s.wall)
   if (!doors.length) return null
-  const [slat, gap] = DOOR_SLAT
-  const pitch = slat + gap
   return (
     <g pointerEvents="none">
       {doors.flatMap((sym) => {
@@ -400,6 +398,10 @@ function DoorSlatStrips({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
           const y = sd.face * (t / 2 + WALL_STRIP / 2)
           const edge = sd.face * (t / 2 + WALL_STRIP)
           const color = sd.surface.color ?? FINISHES.slats.colors[0].hex
+          // In their look: slat by slat on their dark felt; open battens, the wall's own strip between them; flutes side
+          // by side, a fine line where they meet.
+          const { slat, gap, backing, round } = sd.look
+          const pitch = slat + gap
           const beside = sd.pieces.filter((p) => p.bottom < 1).map((p) => [p.x0, p.x1])
           // Overhead only where there's none from the floor (over a window, there are under it).
           const over = sd.pieces.filter((p) => p.bottom >= 1 && !beside.some(([a, b]) => a < p.x1 - 0.5 && b > p.x0 + 0.5))
@@ -412,8 +414,15 @@ function DoorSlatStrips({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
                 const [p1, q1] = [at(a, edge), at(b, edge)]
                 return (
                   <g key={i}>
-                    <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#1d1c1b" strokeWidth={WALL_STRIP} />
-                    <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={WALL_STRIP} strokeDasharray={`${slat} ${gap}`} strokeDashoffset={phase} />
+                    {backing && !round && <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#1d1c1b" strokeWidth={WALL_STRIP} />}
+                    {round ? (
+                      <>
+                        <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={WALL_STRIP} />
+                        <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#1d1c1b" strokeOpacity={0.45} strokeWidth={WALL_STRIP} strokeDasharray={`0.4 ${slat - 0.4}`} strokeDashoffset={phase} />
+                      </>
+                    ) : (
+                      <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={WALL_STRIP} strokeDasharray={`${slat} ${gap}`} strokeDashoffset={phase} />
+                    )}
                     <line x1={p1.x} y1={p1.y} x2={q1.x} y2={q1.y} stroke={theme.ink} strokeOpacity={0.45} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
                   </g>
                 )

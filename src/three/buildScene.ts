@@ -8,7 +8,8 @@ import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/s
 import { upperCabinets, vanityCeiling } from '@/model/stacking'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
-import { DOOR_SLAT, doorFit, doorSlats, HIDDEN_LEAF, SLAT_BACKING, SLAT_DEPTH, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
+import { doorFit, doorSlats, HIDDEN_LEAF, SLAT_BACKING, slatLook, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
+import type { SlatSize } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
 import type { Floor, PlanSymbol, Point, Project, Room, Selection, Surface, WallSurface } from '@/model/types'
 import { startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt } from '@/model/finishes'
@@ -53,6 +54,15 @@ function prism(poly: Point[], z0: number, z1: number, base: number, holes: Point
   g.rotateX(Math.PI / 2) // (x, y, z) → (x, -z, y)
   g.translate(0, base + z1, 0)
   return g
+}
+
+/**
+ * One slat in its look (see SLAT_LOOKS), from y0 up to y1, its middle `x` across, standing out from z0 toward `f` (±z):
+ * square-edged, or a half-round flute.
+ */
+function slatGeo(look: SlatSize, x: number, y0: number, y1: number, z0: number, f: number): THREE.BufferGeometry {
+  if (look.round) return new THREE.CylinderGeometry(look.slat / 2, look.slat / 2, y1 - y0, 10, 1, false, f > 0 ? -Math.PI / 2 : Math.PI / 2, Math.PI).translate(x, (y0 + y1) / 2, z0)
+  return new THREE.BoxGeometry(look.slat, y1 - y0, look.depth).translate(x, (y0 + y1) / 2, z0 + (f * look.depth) / 2)
 }
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, pick?: PickInfo) {
@@ -579,7 +589,6 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           if (o.userData.wallLining) (o as THREE.Mesh).material = wallMat(paintOf(flipZ as 1 | -1))
           if (o.userData.wallFace) plates.push(o as THREE.Mesh)
         })
-        const [slat, gap] = DOOR_SLAT
         const sx = sym.flipX ? -1 : 1
         for (const plate of plates) {
           const lf = plate.userData.wallFace as LeafFace
@@ -592,22 +601,30 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           // Seen from outside it, left to right; just off the plate.
           const along = v3(0, 0, -lf.out)
           const at = (y: number) => v3(lf.x + lf.out * 0.02, y, lf.out < 0 ? lf.z0 : lf.z1)
-          if (slatsOnFace(sym, face)) {
-            // The door's slats on it: a dark backing, and slats where the wall's grid (across the door, seen) crosses it.
-            const geo = (x0: number, x1: number, z0: number, z1: number) =>
-              new THREE.BoxGeometry(Math.abs(x1 - x0), lf.y1 - lf.y0, z1 - z0).translate((x0 + x1) / 2, (lf.y0 + lf.y1) / 2, (z0 + z1) / 2)
-            const xb = lf.x + lf.out * SLAT_BACKING
-            parent.add(new THREE.Mesh(geo(lf.x, xb, lf.z0, lf.z1), mats.get('#1d1c1b', hl, 'matte')))
+          const look = sym.slats && slatsOnFace(sym, face) ? slatLook(sym.slats) : null
+          if (look) {
+            // The door's slats on it, in their look: on a backing (dark felt, or a fluted panel's board), and slats where
+            // the wall's grid (across the door, seen) crosses it.
+            const woodMat = mats.get(sym.slats?.color ?? '#c09466', hl, 'wood')
+            const xb = lf.x + lf.out * (look.backing ? SLAT_BACKING : 0)
+            if (look.backing) {
+              const board = new THREE.BoxGeometry(SLAT_BACKING, lf.y1 - lf.y0, lf.z1 - lf.z0).translate((lf.x + xb) / 2, (lf.y0 + lf.y1) / 2, (lf.z0 + lf.z1) / 2)
+              parent.add(new THREE.Mesh(board, look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+            }
             // Where the leaf is across the door, shut: its hinge (z 0) at hx, reaching `side` (out = -side on its own room's face).
             const side = lf.face === 1 ? -lf.out : lf.out
             const hx = sym.type === 'door' || side > 0 ? -sym.width / 2 + HIDDEN_LEAF.side : sym.width / 2 - HIDDEN_LEAF.side
+            const pitch = look.slat + look.gap
             const wood: THREE.BufferGeometry[] = []
-            for (let k = Math.ceil(-sym.width / 2 / (slat + gap)); k * (slat + gap) <= sym.width / 2; k++) {
-              const z = side * (sx * k * (slat + gap) - hx)
-              if (z - slat / 2 >= lf.z0 && z + slat / 2 <= lf.z1) wood.push(geo(xb, xb + lf.out * SLAT_DEPTH, z - slat / 2, z + slat / 2))
+            for (let k = Math.ceil(-sym.width / 2 / pitch); k * pitch <= sym.width / 2; k++) {
+              const z = side * (sx * k * pitch - hx)
+              // Laid as on the wall (across, and out along z), turned to stand out along the leaf's x.
+              if (z - look.slat / 2 >= lf.z0 && z + look.slat / 2 <= lf.z1) wood.push(slatGeo(look, 0, lf.y0, lf.y1, 0, lf.out).rotateY(Math.PI / 2).translate(xb, 0, z))
             }
-            if (wood.length) parent.add(new THREE.Mesh(mergeGeometries(wood), mats.get(sym.slats?.color ?? '#c09466', hl, 'wood')))
-          } else {
+            if (wood.length) parent.add(new THREE.Mesh(mergeGeometries(wood), woodMat))
+          }
+          // Clad like the wall, with no slats; with open battens, the wall's finish between them.
+          if (!look || !look.backing) {
             for (const band of wallBands(surfaceOf(face), floor.height)) {
               const y0 = Math.max(band.z0, lf.y0)
               const y1 = Math.min(band.z1, lf.y1)
@@ -617,28 +634,29 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
           plate.visible = false
         }
       }
-      // Wood slats round a door, on the faces of its wall they're on: standing out on a dark backing, beside it from the
-      // floor, over its frame, both, or over the whole wall round what's in it, up to the ceiling (see doorSlats). Laid
+      // Wood slats round a door, on the faces of its wall they're on, in their look (on a dark backing, open battens, or
+      // flutes on a board): beside it from the floor, over its frame, both, or over the whole wall round what's in it, up to the ceiling (see doorSlats). Laid
       // as seen, undoing its flips.
       if (sym.slats && sym.wall) {
         const sides = doorSlats(sym, floor)
         if (sides.length) {
           const t = pose.wallThickness ?? sym.depth
-          const [slat] = DOOR_SLAT
           const slats = new THREE.Group()
           slats.scale.set(sym.flipX ? -1 : 1, 1, sym.flipY ? -1 : 1)
           const block = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) =>
             new THREE.BoxGeometry(x1 - x0, y1 - y0, Math.abs(z1 - z0)).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)
           for (const sd of sides) {
             const f = sd.face
+            const look = sd.look
             const wallZ = (f * t) / 2
-            const zb = [wallZ, wallZ + f * SLAT_BACKING] as const
-            const back = sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, p.top, ...zb))
+            // On their backing (a dark felt, or a fluted panel's board in their wood); open battens, straight on the wall.
+            const back = look.backing ? sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, p.top, wallZ, wallZ + f * SLAT_BACKING)) : []
+            const z0 = wallZ + f * (look.backing ? SLAT_BACKING : 0)
             // Slats on a grid from the door's middle, so they're alike either side of it: over the door, only above it.
-            const zs = [wallZ + f * SLAT_BACKING, wallZ + f * (SLAT_BACKING + SLAT_DEPTH)] as const
-            const wood = slatsAlong(sd).map(({ x, bottom, top }) => block(x - slat / 2, x + slat / 2, bottom, top, ...zs))
-            if (back.length) slats.add(new THREE.Mesh(mergeGeometries(back), mats.get('#1d1c1b', hl, 'matte')))
-            if (wood.length) slats.add(new THREE.Mesh(mergeGeometries(wood), mats.get(sd.surface.color ?? '#c09466', hl, 'wood')))
+            const wood = slatsAlong(sd).map(({ x, bottom, top }) => slatGeo(look, x, bottom, top, z0, f))
+            const woodMat = mats.get(sd.surface.color ?? '#c09466', hl, 'wood')
+            if (back.length) slats.add(new THREE.Mesh(mergeGeometries(back), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+            if (wood.length) slats.add(new THREE.Mesh(mergeGeometries(wood), woodMat))
           }
           obj.add(slats)
         }

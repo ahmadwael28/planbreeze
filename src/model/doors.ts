@@ -15,10 +15,30 @@ import { formatLength } from './units'
 /** Doors that can have slats round them: not a barn door, which slides over the wall. */
 export const SLATTED_DOORS = new Set(['door', 'door-double', 'door-sliding', 'door-alu', 'door-alu-double', 'door-alu-sliding'])
 
-/** How wide each slat is and the groove between them (cm), and how far they stand out on their dark backing. */
-export const DOOR_SLAT: [number, number] = [3, 1.5]
-export const SLAT_DEPTH = 2
+/** How thick the backing slats are fixed to is (cm): a dark felt, or a fluted panel's board. */
 export const SLAT_BACKING = 0.6
+
+/**
+ * How a door's slats look: on a dark felt backing (acoustic panels, as they've always been); open battens, fixed to
+ * the wall with it showing between them; fluted, half-round flutes side by side on a board; or wide slats on the felt.
+ */
+export type SlatLook = 'acoustic' | 'battens' | 'fluted' | 'wide'
+
+/** Each look's slats (cm): how wide, the gap between them, how far they stand out; on a backing; rounded (flutes). */
+export interface SlatSize {
+  slat: number
+  gap: number
+  depth: number
+  backing: boolean
+  round: boolean
+}
+export const SLAT_LOOKS: Record<SlatLook, SlatSize> = {
+  acoustic: { slat: 3, gap: 1.5, depth: 2, backing: true, round: false },
+  battens: { slat: 4, gap: 3, depth: 2.5, backing: false, round: false },
+  fluted: { slat: 2.5, gap: 0, depth: 1.25, backing: true, round: true },
+  wide: { slat: 6, gap: 2, depth: 2, backing: true, round: false },
+}
+export const slatLook = (s: NonNullable<PlanSymbol['slats']>): SlatSize => SLAT_LOOKS[s.look ?? 'acoustic']
 
 /** How far beside a door slats go when they're first put round it (cm). */
 export const SLATS_BESIDE = 40
@@ -56,6 +76,8 @@ export interface SlatSide {
   covered: boolean
   /** The slats as a wall finish (for the takeoff). */
   surface: WallSurface
+  /** How they look (see SLAT_LOOKS). */
+  look: SlatSize
 }
 
 /** Wooden doors, hinged: the ones made in a style (see DOOR_STYLES). */
@@ -98,7 +120,10 @@ const frameOf = frameRound
 const facesOf = (s: NonNullable<PlanSymbol['slats']>): (1 | -1)[] => (s.side === 'both' ? [1, -1] : s.side === 'other' ? [-1] : [1])
 
 /** A door's slats as a wall finish (for the takeoff): fluted, in their wood. */
-export const slatSurface = (s: NonNullable<PlanSymbol['slats']>): WallSurface => ({ finish: 'slats', color: s.color ?? FINISHES.slats.colors[0].hex, size: DOOR_SLAT })
+export const slatSurface = (s: NonNullable<PlanSymbol['slats']>): WallSurface => {
+  const look = slatLook(s)
+  return { finish: 'slats', color: s.color ?? FINISHES.slats.colors[0].hex, size: [look.slat, look.gap] }
+}
 
 /** Whether a door has slats on that face of its wall (1 its own room's, -1 the other). */
 export const slatsOnFace = (sym: PlanSymbol, face: 1 | -1) => !!sym.slats && SLATTED_DOORS.has(sym.type) && facesOf(sym.slats).includes(face)
@@ -276,7 +301,7 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
     const b = wall.points[(we + 1) % wall.points.length]
     const along = (p: { x: number; y: number }) => (p.x - pose.x) * xAxis.x + (p.y - pose.y) * xAxis.y
     const [lo, hi] = [along(a), along(b)].sort((p, q) => p - q)
-    const side = { face, room: room && edge !== undefined ? room : undefined, edge: room ? edge : undefined, surface }
+    const side = { face, room: room && edge !== undefined ? room : undefined, edge: room ? edge : undefined, surface, look: slatLook(s) }
     // What else is in that wall, and whether one of those doors has slats over the whole of it (the first one's, if
     // this one has too): this door's are those.
     const others = inWall(sym, floor, pose, t, face).filter(({ o, at }) => Math.abs(at - (lo + hi) / 2) < (hi - lo) / 2 + o.width / 2 + frameOf(o))
@@ -325,7 +350,7 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
  * pieces are.
  */
 export function slatsAlong(side: SlatSide): { x: number; bottom: number; top: number }[] {
-  const [slat, gap] = DOOR_SLAT
+  const { slat, gap } = side.look
   const pitch = slat + gap
   if (!side.pieces.length) return []
   const lo = Math.min(...side.pieces.map((p) => p.x0))
@@ -411,6 +436,7 @@ export function slatsSummary(sym: PlanSymbol, floor: Floor, units: Units) {
   const length = formatLength(s.width, units)
   return [
     { over: t('Over it'), beside: t('Either side'), round: t('Round it'), wall: t('Whole wall') }[style],
+    s.look ? { battens: t('Open battens'), fluted: t('Fluted'), wide: t('Wide slats') }[s.look] : '',
     style === 'wall' ? '' : style !== 'over' ? t('{length} beside it', { length }) : s.width > 0.5 ? t('{length} past it', { length }) : '',
     s.side === 'both' ? t('Both sides') : s.side === 'other' ? names.other : names.home,
     wood ? t(wood) : t('Custom color'),

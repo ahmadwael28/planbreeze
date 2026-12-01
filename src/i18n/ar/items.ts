@@ -286,6 +286,20 @@ export default {
   'A pocket door needs a wall about {t} thick for its cavity, or more.': 'يحتاج الباب الجرار داخل الحائط إلى حائط بسمك {t} تقريبًا أو أكثر لتجويفه.',
   'There’s {room} of wall beside it for its leaf to slide into, of the {needs} it needs.': 'يوجد بجانبه {room} من الحائط لتنزلق فيه ضلفته، من أصل {needs} يحتاجها.',
 
+  // How door slats look
+  Look: 'الشكل',
+  Acoustic: 'أكوستيك',
+  'Open battens': 'عوارض مفتوحة',
+  'Wide slats': 'شرائح عريضة',
+  '3 cm slats on a dark felt backing': 'شرائح 3 سم على خلفية لباد داكنة',
+  '4 cm battens on the wall, 3 cm apart, the wall showing between them': 'عوارض 4 سم على الحائط، بينها 3 سم، والحائط ظاهر بينها',
+  'Half-round flutes side by side on a board': 'أخاديد نصف دائرية متجاورة على لوح',
+  '6 cm slats on a dark felt backing': 'شرائح 6 سم على خلفية لباد داكنة',
+  'Narrow slats on a dark felt backing, as acoustic panels are.': 'شرائح رفيعة على خلفية لباد داكنة، كألواح الأكوستيك.',
+  'Battens fixed to the wall with gaps between them, the wall’s own finish showing through.': 'عوارض مثبتة على الحائط بينها فراغات، وتشطيب الحائط ظاهر بينها.',
+  'Rounded flutes side by side, no gaps, on a board in the same wood.': 'أخاديد مستديرة متجاورة بلا فراغات، على لوح من نفس الخشب.',
+  'Wide slats on a dark felt backing.': 'شرائح عريضة على خلفية لباد داكنة.',
+
   // Magnetic tracks: how they're installed, their profile, their modules
   'Surface-mounted': 'على السطح',
   Recessed: 'غائر',

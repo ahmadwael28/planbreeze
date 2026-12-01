@@ -92,6 +92,27 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
             </div>
           )}
           <Choice
+            label={t('Look')}
+            value={s.look ?? 'acoustic'}
+            onChange={(v) => setSlats(sym.id, (x) => void (v === 'acoustic' ? delete x.look : (x.look = v as 'battens' | 'fluted' | 'wide')))}
+            options={[
+              { value: 'acoustic', label: t('Acoustic'), title: t('3 cm slats on a dark felt backing') },
+              { value: 'battens', label: t('Open battens'), title: t('4 cm battens on the wall, 3 cm apart, the wall showing between them') },
+              { value: 'fluted', label: t('Fluted'), title: t('Half-round flutes side by side on a board') },
+              { value: 'wide', label: t('Wide slats'), title: t('6 cm slats on a dark felt backing') },
+            ]}
+          >
+            <p className="text-xs text-muted-foreground">
+              {s.look === 'battens'
+                ? t('Battens fixed to the wall with gaps between them, the wall’s own finish showing through.')
+                : s.look === 'fluted'
+                  ? t('Rounded flutes side by side, no gaps, on a board in the same wood.')
+                  : s.look === 'wide'
+                    ? t('Wide slats on a dark felt backing.')
+                    : t('Narrow slats on a dark felt backing, as acoustic panels are.')}
+            </p>
+          </Choice>
+          <Choice
             label={t('Slats on')}
             value={s.side ?? 'home'}
             onChange={(v) => setSlats(sym.id, (x) => void (v === 'home' ? delete x.side : (x.side = v)))}

@@ -283,6 +283,19 @@ describe('takeoff', () => {
       expect(slatted(f, f.rooms[0])).toBe(35256)
     })
 
+    it('as open battens, leave the wall’s finish between them; in any look, cover as much', () => {
+      const look = (l?: 'battens' | 'fluted' | 'wide') => {
+        const f = floorOf(rectPoints(0, 0, 300, 200))
+        f.symbols.push(door(f.rooms[0], 0, 150, { slats: { width: 40, look: l } }))
+        return { slats: slatted(f, f.rooms[0]), walls: surfaces(f).walls }
+      }
+      // 23468 cm² of slats either way; on their felt they take the paint's place (25 − 1.89 for the door), open battens
+      // leave it there (+ 2.3468).
+      expect(look()).toEqual({ slats: 23468, walls: 23.11 })
+      expect(look('wide')).toEqual({ slats: 23468, walls: 23.11 })
+      expect(look('battens')).toEqual({ slats: 23468, walls: 23.11 + 2.3468 })
+    })
+
     it('stop at a niche only on the face it’s cut into', () => {
       const two = (side?: 'other') => {
         const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200))

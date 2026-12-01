@@ -452,9 +452,10 @@ export interface PlanSymbol {
   /**
    * Doors: wood slats round them on the wall, `width` beside them each side and over them up to the ceiling (or only
    * over them, `width` past them; only beside them; or over the whole wall, round what's in it); on the face of the wall
-   * in the room they're in (`side` left out), the other room's, or both; their wood (a slats color).
+   * in the room they're in (`side` left out), the other room's, or both; their wood (a slats color); how they look (on a
+   * dark felt if left out; open battens, fluted, or wide: see SLAT_LOOKS).
    */
-  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall' }
+  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' }
   /** Kitchen upper cabinets: glass doors or open shelves instead of solid doors. */
   fronts?: 'glass' | 'open'
   /**

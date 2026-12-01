@@ -117,3 +117,23 @@ describe('a pocket door', () => {
     expect(pocketRoom(pocket(thin, 150), thin).thick).toBe(false)
   })
 })
+
+describe('door slats in their look', () => {
+  it('are laid on a grid of their own width and gap from the door’s middle', () => {
+    const f = room()
+    const at = (look?: 'battens' | 'fluted' | 'wide') => {
+      const d = door(f, 150, { width: 40, look })
+      const [side] = doorSlats(d, f)
+      return slatsAlong(side)
+        .filter((s) => s.bottom === 0 && s.x < 0)
+        .map((s) => s.x)
+        .slice(-2)
+    }
+    // Beside it (51…91 cm from its middle, to its left): the last two whole ones nearest its frame.
+    expect(at()).toEqual([-58.5, -54])
+    expect(at('wide')).toEqual([-64, -56])
+    expect(at('battens')).toEqual([-63, -56])
+    // Flutes 2.5 cm, touching: the last at −52.5 ends at −51.25, clear of its frame at −51.
+    expect(at('fluted')).toEqual([-55, -52.5])
+  })
+})

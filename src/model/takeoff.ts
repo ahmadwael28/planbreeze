@@ -43,7 +43,7 @@ import { isOpen, isOutdoor, roomOuter, stairOpenings, symbolPose } from './proje
 import type { ResolvedPose } from './project'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
 import { vanityBasin } from './vanity'
-import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatsOnFace, slatSurface, wallFaces } from './doors'
+import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
 import type { Ceiling, CeilingStyle, Floor, PlanSymbol, Point, Room, Surface, WallSurface } from './types'
 import { aroundCuts, cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings } from './walls'
 import type { Opening } from './walls'
@@ -451,9 +451,10 @@ const doorSlatsRule: Rule = (sym, ctx) => {
     const part = { room: side.room.id, what: 'Wood slats round doors', from: sym.id }
     const behind = { ...part, what: 'Hidden behind what’s built' }
     const wall = wallOf(side.room, side.edge)
+    // (Open battens leave the wall's finish showing between them.)
     for (const [p, s, sign] of [
       [part, side.surface, 1],
-      [behind, wall, -1],
+      ...(side.look.backing ? [[behind, wall, -1] as const] : []),
     ] as const) {
       for (const { x0, x1, bottom, top } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, top, sign)
     }
@@ -478,8 +479,11 @@ function hiddenLeaves(sym: PlanSymbol, ctx: Ctx) {
     if (!integrated) {
       const paint = wallBands(wall, ctx.H).find((b) => b.surface.finish === 'paint')?.surface as WallSurface | undefined
       clad(ctx, part, paint ?? PLAIN_WALL, leaf.w, y0, y1)
-    } else if (sym.slats && slatsOnFace(sym, f.face)) clad(ctx, { ...part, what: 'Wood slats round doors' }, slatSurface(sym.slats), leaf.w, y0, y1)
-    else clad(ctx, part, wall, leaf.w, y0, y1)
+    } else if (sym.slats && slatsOnFace(sym, f.face)) {
+      clad(ctx, { ...part, what: 'Wood slats round doors' }, slatSurface(sym.slats), leaf.w, y0, y1)
+      // Open battens on it: the wall's finish between them, too.
+      if (!slatLook(sym.slats).backing) clad(ctx, part, wall, leaf.w, y0, y1)
+    } else clad(ctx, part, wall, leaf.w, y0, y1)
   }
 }
 
