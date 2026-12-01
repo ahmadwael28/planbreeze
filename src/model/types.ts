@@ -200,7 +200,11 @@ export interface LightSettings {
 /** A module clipped into a magnetic track. */
 export interface TrackModule {
   id: string
-  kind: 'spot' | 'linear' | 'grille'
+  /**
+   * A spot; a linear floodlight; a grille of small spots; a folding spot (a linear head on a hinge, tilted); a wall
+   * washer (lighting the wall beside it); or a pendant hung from the track.
+   */
+  kind: 'spot' | 'linear' | 'grille' | 'folding' | 'washer' | 'pendant'
   /** Center position along the track, from its left end (cm). */
   offset: number
 }
@@ -361,6 +365,8 @@ export interface PlanSymbol {
   frame?: string
   /** Magnetic tracks: the modules clipped into them. */
   modules?: TrackModule[]
+  /** Magnetic tracks: a slim (15 mm) or wide (35 mm) profile, not the usual 20 mm (see TRACK_PROFILES). */
+  trackProfile?: 'slim' | 'wide'
   /** Dressing tables and kitchen islands: with their stool(s) (unless false). */
   stool?: boolean
   /** Kept as it is when rooms are designed (see model/design). */

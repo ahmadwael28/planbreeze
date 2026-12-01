@@ -77,7 +77,7 @@ import { cn } from '@/lib/utils'
 import { area, dist, dot, normalize, perimeter, pointInPolygon, sub } from '@/model/geometry'
 import { wallBehind } from '@/model/walls'
 import { alcoveFit, wallColumns, wallSign } from '@/model/developed'
-import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf } from '@/model/lighting'
+import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, TRACK_HANG } from '@/model/lighting'
 import { FINISHES } from '@/model/finishes'
 import { beamFinish } from '@/model/built'
 import { roomSurfaces } from '@/model/takeoff'
@@ -3342,6 +3342,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
                       // Made as tall as it usually is in that style (a slim hood, a tall mantel one).
                       const height = STYLES[s.type].find((p) => p.id === v)?.height
                       if (height) s.height = height
+                      // A track hung on wires, at the height one usually hangs.
+                      if (s.type === 'track' && v === 'suspended' && s.elevation === undefined) s.elevation = TRACK_HANG
                     })
                   }
                 >
@@ -3370,6 +3372,29 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           )}
           {sym.type === 'range-hood' && styleOf(sym) !== 'built-in' && <p className="text-xs text-muted-foreground">{t('Its chimney goes up to the ceiling.')}</p>}
           {WOOD_DOORS.has(sym.type) && <p className="text-xs text-muted-foreground">{doorStyleHint(styleOf(sym))}</p>}
+          {sym.type === 'track' && (
+            <>
+              <p className="text-xs text-muted-foreground">
+                {styleOf(sym) === 'recessed'
+                  ? t('Set into the ceiling, a slim trim round it: it needs a gypsum ceiling deep enough for its channel.')
+                  : styleOf(sym) === 'trimless'
+                    ? t('Set into the ceiling and plastered in, no trim: only its slot shows. It needs a gypsum ceiling.')
+                    : styleOf(sym) === 'suspended'
+                      ? t('Hung below the ceiling on fine wires; how high, in its light’s settings.')
+                      : t('Fixed to the ceiling, the track and its modules below it.')}
+              </p>
+              <Choice
+                label={t('Profile')}
+                value={sym.trackProfile ?? 'standard'}
+                onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'standard' ? delete s.trackProfile : (s.trackProfile = v as 'slim' | 'wide')))}
+                options={[
+                  { value: 'slim', label: t('Slim'), title: t('15 mm across') },
+                  { value: 'standard', label: t('Standard'), title: t('20 mm across') },
+                  { value: 'wide', label: t('Wide'), title: t('35 mm across, for high ceilings') },
+                ]}
+              />
+            </>
+          )}
           {sym.type === 'door-barn' && (
             <p className="text-xs text-muted-foreground">
               {styleOf(sym) === 'concealed'

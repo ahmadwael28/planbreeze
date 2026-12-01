@@ -37,6 +37,7 @@ import {
   onCeilingJoin,
   PANEL_EDGE,
   SHADOW_GAP,
+  trackProfile,
 } from './lighting'
 import { isOpen, isOutdoor, roomOuter, stairOpenings, symbolPose } from './project'
 import type { ResolvedPose } from './project'
@@ -749,6 +750,13 @@ const RULES: Record<string, Rule> = {
   ...Object.fromEntries([...SLATTED_DOORS].map((type): [string, Rule] => [type, doorSlatsRule])),
   // From the ceiling: gypsum boxes and beams; air conditioning set into it, in place of the ceiling there.
   'gypsum-box': hanging,
+  // A magnetic track set into the ceiling (with a trim, or plastered in): the strip of it its channel takes.
+  track: (sym, ctx, pose) => {
+    const style = styleOf(sym)
+    if (style !== 'recessed' && style !== 'trimless') return
+    const room = roomAt(ctx.floor, pose)
+    if (room) underCeiling(ctx, room, pose, sym.width * trackProfile(sym).w, sym.id)
+  },
   stairs,
   beam,
   ...Object.fromEntries(
@@ -778,7 +786,7 @@ const UNTOUCHED = new Set([
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
   'ac-split', 'ac-floor', 'ac-outdoor',
-  'outlet', 'switch', 'light', 'spot', 'led-profile', 'track', 'cove-light', 'gap-light', 'pocket-light',
+  'outlet', 'switch', 'light', 'spot', 'led-profile', 'cove-light', 'gap-light', 'pocket-light',
   'pendant', 'linear-pendant', 'chandelier', 'wall-light',
   'ceiling-flat', 'ceiling-tray', 'ceiling-cove', 'ceiling-floating', 'ceiling-stepped',
   'person', 'label',

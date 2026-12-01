@@ -286,6 +286,28 @@ export default {
   'A pocket door needs a wall about {t} thick for its cavity, or more.': 'يحتاج الباب الجرار داخل الحائط إلى حائط بسمك {t} تقريبًا أو أكثر لتجويفه.',
   'There’s {room} of wall beside it for its leaf to slide into, of the {needs} it needs.': 'يوجد بجانبه {room} من الحائط لتنزلق فيه ضلفته، من أصل {needs} يحتاجها.',
 
+  // Magnetic tracks: how they're installed, their profile, their modules
+  'Surface-mounted': 'على السطح',
+  Recessed: 'غائر',
+  Trimless: 'بدون إطار',
+  Suspended: 'معلق',
+  Profile: 'المقطع',
+  Slim: 'رفيع',
+  '15 mm across': 'بعرض 15 مم',
+  '20 mm across': 'بعرض 20 مم',
+  '35 mm across, for high ceilings': 'بعرض 35 مم، للأسقف العالية',
+  'Fixed to the ceiling, the track and its modules below it.': 'مثبت على السقف، والمجرى ووحداته أسفله.',
+  'Set into the ceiling, a slim trim round it: it needs a gypsum ceiling deep enough for its channel.': 'غائر في السقف بإطار رفيع حوله: يحتاج سقفًا جبسيًا بعمق يكفي لمجراه.',
+  'Set into the ceiling and plastered in, no trim: only its slot shows. It needs a gypsum ceiling.': 'غائر في السقف ومحشو بالجبس بلا إطار: يظهر شقه فقط. يحتاج سقفًا جبسيًا.',
+  'Hung below the ceiling on fine wires; how high, in its light’s settings.': 'معلق أسفل السقف بأسلاك رفيعة؛ وارتفاعه في إعدادات إضاءته.',
+  'Folding spot': 'سبوت قابل للطي',
+  'Wall washer': 'إضاءة غسيل الحائط',
+  Folding: 'قابل للطي',
+  Grille: 'شبكي',
+  Linear: 'خطي',
+  Washer: 'غسيل حائط',
+  Pendant: 'معلقة',
+
   // An upper cabinet into a corner
   Corner: 'ركنية',
   'An L into the corner, as the corner base unit is: its width along the wall at its back, its depth along the one at its side. Flip it for the other corner.':

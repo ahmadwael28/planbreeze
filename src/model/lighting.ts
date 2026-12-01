@@ -429,6 +429,16 @@ export function ceilingDropAt(croom: Room, p: Point): number {
   return drop
 }
 
+/**
+ * A magnetic track's profile, across and deep (cm): slim (15 mm), the usual 20 mm, or wide (35 mm, for high ceilings).
+ * What a recessed or trimless one cuts out of the ceiling is as wide as it is.
+ */
+export const TRACK_PROFILES = { slim: { w: 1.5, h: 2 }, standard: { w: 2.2, h: 3 }, wide: { w: 3.5, h: 4 } }
+export const trackProfile = (sym: Pick<PlanSymbol, 'trackProfile'>) => TRACK_PROFILES[sym.trackProfile ?? 'standard']
+
+/** How high a suspended magnetic track first hangs (cm above the floor), if not set. */
+export const TRACK_HANG = 220
+
 /** A ceiling's paint when none's chosen: white, as gypsum board's finished. */
 export const CEILING_WHITE = '#f5f5f4'
 

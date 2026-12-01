@@ -8,7 +8,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cutOut, inwardNormal, offsetEdges, pointInPolygon, projectOnSegment, signedArea } from '@/model/geometry'
-import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
+import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
 import type { FixtureKind } from '@/model/symbols'
@@ -590,24 +590,72 @@ export function buildFixture(
       break
     }
     case 'track': {
-      // Track and module housings in the track's color.
+      // Track and module housings in the track's color, its profile as chosen (see TRACK_PROFILES); installed on the
+      // ceiling, set into it (with a trim round it, or plastered in), or hung below it on wires. Its modules on its
+      // underside (y0).
       const body = frameMat(sym, dark)
-      g.add(mesh(new THREE.BoxGeometry(w, 3, d), body, 0, top - 1.5, 0))
+      const style = styleOf(sym)
+      const p = trackProfile(sym)
+      let y0 = top - p.h
+      if (style === 'recessed' || style === 'trimless') {
+        // Its channel up in the ceiling: its open underside (and a trim round it) at the ceiling.
+        y0 = top - 0.3
+        if (style === 'recessed') g.add(mesh(new THREE.BoxGeometry(w + 2, 0.25, p.w + 2.4), body, 0, top - 0.125, 0))
+        g.add(mesh(new THREE.BoxGeometry(w, 0.3, p.w), body, 0, top - 0.15, 0))
+        g.add(mesh(new THREE.BoxGeometry(w - 0.4, 0.31, p.w * 0.45), dark(), 0, top - 0.15, 0))
+      } else {
+        if (style === 'suspended') y0 = Math.min(top - p.h - 5, base + (sym.elevation ?? TRACK_HANG))
+        g.add(mesh(new THREE.BoxGeometry(w, p.h, p.w), body, 0, y0 + p.h / 2, 0))
+        if (style === 'suspended') {
+          // On fine wires from a small canopy on the ceiling, near each end (and the middle of a long one).
+          const xs = w > 300 ? [-w / 2 + 15, 0, w / 2 - 15] : [-w / 2 + 15, w / 2 - 15]
+          for (const x of xs) {
+            g.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, top - y0 - p.h, 6), dark(), x, (top + y0 + p.h) / 2, 0))
+            g.add(mesh(new THREE.CylinderGeometry(2.5, 2.5, 1, 16), body, x, top - 0.5, 0))
+          }
+        }
+      }
       for (const m of sym.modules ?? []) {
         const x = m.offset - w / 2
         if (m.kind === 'spot') {
-          g.add(mesh(new THREE.CylinderGeometry(3, 3, 11, 20), body, x, top - 9, 0))
-          g.add(lens(ctx, new THREE.CylinderGeometry(2.4, 2.4, 0.4, 20)).translateX(x).translateY(top - 14.7))
-          g.add(glow(ctx, 16, x, top - 16, 0))
-          spotLight(ctx, g, x, top - 15, 0, 14, 0.38)
+          g.add(mesh(new THREE.CylinderGeometry(3, 3, 11, 20), body, x, y0 - 6, 0))
+          g.add(lens(ctx, new THREE.CylinderGeometry(2.4, 2.4, 0.4, 20)).translateX(x).translateY(y0 - 11.7))
+          g.add(glow(ctx, 16, x, y0 - 13, 0))
+          spotLight(ctx, g, x, y0 - 12, 0, 14, 0.38)
         } else if (m.kind === 'linear') {
-          g.add(mesh(new THREE.BoxGeometry(36, 4, 5), body, x, top - 5, 0))
-          g.add(lens(ctx, new THREE.BoxGeometry(34, 0.4, 3.6)).translateX(x).translateY(top - 7.2))
-          areaLight(ctx, g, 34, 3.6, x, top - 7.5, 0, 45)
+          g.add(mesh(new THREE.BoxGeometry(36, 4, 5), body, x, y0 - 2, 0))
+          g.add(lens(ctx, new THREE.BoxGeometry(34, 0.4, 3.6)).translateX(x).translateY(y0 - 4.2))
+          areaLight(ctx, g, 34, 3.6, x, y0 - 4.5, 0, 45)
+        } else if (m.kind === 'folding') {
+          // A linear head on a hinge below the track, folded over to one side.
+          g.add(mesh(new THREE.BoxGeometry(3, 5, 2), body, x, y0 - 2.5, 0))
+          const head = new THREE.Group()
+          head.position.set(x, y0 - 6, 0)
+          head.rotation.x = 0.6
+          head.add(mesh(new THREE.BoxGeometry(24, 2.5, 5), body, 0, 0, 0))
+          head.add(lens(ctx, new THREE.BoxGeometry(22, 0.4, 3.6)).translateY(-1.4))
+          g.add(head)
+          spotLight(ctx, g, x, y0 - 8, 1, 12, 0.7)
+        } else if (m.kind === 'washer') {
+          // A housing off to one side of the track, its lens slanted to light the wall beside it.
+          g.add(mesh(new THREE.BoxGeometry(30, 6, 4), body, x, y0 - 3, p.w / 2 + 2))
+          const slant = lens(ctx, new THREE.BoxGeometry(28, 4, 0.4))
+          slant.position.set(x, y0 - 4, p.w / 2 + 4.3)
+          slant.rotation.x = -0.6
+          g.add(slant)
+          spotLight(ctx, g, x, y0 - 6, p.w / 2 + 6, 12, 1)
+        } else if (m.kind === 'pendant') {
+          // A small cylinder shade on its cord, half a metre below the track.
+          const drop = 50
+          g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, drop, 6), dark(), x, y0 - drop / 2, 0))
+          g.add(mesh(new THREE.CylinderGeometry(3.5, 5, 12, 24), body, x, y0 - drop - 6, 0))
+          g.add(lens(ctx, new THREE.CylinderGeometry(4.6, 4.6, 0.4, 24)).translateX(x).translateY(y0 - drop - 12.2))
+          g.add(glow(ctx, 18, x, y0 - drop - 13, 0))
+          spotLight(ctx, g, x, y0 - drop - 13, 0, 12, 0.7)
         } else {
-          g.add(mesh(new THREE.BoxGeometry(28, 6, 8), body, x, top - 6, 0))
-          for (const o of [-8, 0, 8]) g.add(lens(ctx, new THREE.CylinderGeometry(2, 2, 0.4, 16)).translateX(x + o).translateY(top - 9.2))
-          spotLight(ctx, g, x, top - 10, 0, 16, 0.6)
+          g.add(mesh(new THREE.BoxGeometry(28, 6, 8), body, x, y0 - 3, 0))
+          for (const o of [-8, 0, 8]) g.add(lens(ctx, new THREE.CylinderGeometry(2, 2, 0.4, 16)).translateX(x + o).translateY(y0 - 6.2))
+          spotLight(ctx, g, x, y0 - 7, 0, 16, 0.6)
         }
       }
       break

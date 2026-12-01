@@ -414,8 +414,20 @@ const WALL_SLIDER_STYLES: ItemStyle[] = [
 /** Sliding doors' finishes: the dark barn wood they've always been, and a wooden door's. */
 const SLIDER_FINISHES: FrameColor[] = [{ name: 'Barn wood', hex: '#6f4e37' }, ...DOOR_FINISHES]
 
+/**
+ * How a magnetic track's installed: on the ceiling; set into it, with a trim round it or plastered in (trimless); or
+ * hung below it on wires.
+ */
+const TRACK_STYLES: ItemStyle[] = [
+  { id: 'surface', name: 'Surface-mounted', kind: 'Modern' },
+  { id: 'recessed', name: 'Recessed', kind: 'Modern' },
+  { id: 'trimless', name: 'Trimless', kind: 'Modern' },
+  { id: 'suspended', name: 'Suspended', kind: 'Modern' },
+]
+
 /** Items that come in styles, and theirs (the first is the default). */
 export const STYLES: Record<string, ItemStyle[]> = {
+  track: TRACK_STYLES,
   door: DOOR_STYLES,
   'door-double': DOOR_STYLES,
   'door-barn': WALL_SLIDER_STYLES,
@@ -2820,6 +2832,32 @@ export const SYMBOLS: SymbolDef[] = [
             if (m.kind === 'spot') return <circle key={m.id} cx={x} cy={0} r={7} {...k.s(glow(sym))} />
             if (m.kind === 'linear') {
               return <rect key={m.id} x={x - 18} y={-5} width={36} height={10} rx={2} {...k.s(glow(sym))} />
+            }
+            // A pendant: its shade round, a cross on it (it hangs).
+            if (m.kind === 'pendant') {
+              return (
+                <g key={m.id}>
+                  <circle cx={x} cy={0} r={9} {...k.s(glow(sym))} />
+                  <path d={`M${x - 5},${-5} L${x + 5},${5} M${x + 5},${-5} L${x - 5},${5}`} {...k.thin} />
+                </g>
+              )
+            }
+            // A folding spot: its head, folded over to one side; a wall washer: its lens along the side it lights.
+            if (m.kind === 'folding') {
+              return (
+                <g key={m.id}>
+                  <rect x={x - 12} y={-3} width={24} height={9} rx={2} {...k.s(glow(sym))} />
+                  <line x1={x - 12} y1={-3} x2={x + 12} y2={-3} {...k.line} />
+                </g>
+              )
+            }
+            if (m.kind === 'washer') {
+              return (
+                <g key={m.id}>
+                  <rect x={x - 15} y={-4} width={30} height={8} rx={1.5} {...k.s()} />
+                  <rect x={x - 14} y={1} width={28} height={3} {...k.s(glow(sym))} />
+                </g>
+              )
             }
             return (
               <g key={m.id}>

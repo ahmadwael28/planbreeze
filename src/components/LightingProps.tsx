@@ -736,6 +736,9 @@ function TrackModules({ sym, units }: { sym: PlanSymbol; units: Units }) {
                 <SelectItem value="spot">{t('Spot')}</SelectItem>
                 <SelectItem value="linear">{t('Linear light')}</SelectItem>
                 <SelectItem value="grille">{t('Grille (3 spots)')}</SelectItem>
+                <SelectItem value="folding">{t('Folding spot')}</SelectItem>
+                <SelectItem value="washer">{t('Wall washer')}</SelectItem>
+                <SelectItem value="pendant">{t('Pendant')}</SelectItem>
               </SelectContent>
             </Select>
             <LengthInput
@@ -756,9 +759,9 @@ function TrackModules({ sym, units }: { sym: PlanSymbol; units: Units }) {
         ))}
       </ul>
       <div className="flex flex-wrap gap-1.5">
-        {(['spot', 'linear', 'grille'] as const).map((k) => (
+        {(['spot', 'linear', 'grille', 'folding', 'washer', 'pendant'] as const).map((k) => (
           <Button key={k} variant="outline" size="xs" onClick={() => add(k)}>
-            <Plus /> {k === 'spot' ? 'Spot' : k === 'linear' ? 'Linear' : 'Grille'}
+            <Plus /> {{ spot: t('Spot'), linear: t('Linear'), grille: t('Grille'), folding: t('Folding'), washer: t('Washer'), pendant: t('Pendant') }[k]}
           </Button>
         ))}
       </div>
@@ -851,7 +854,8 @@ export function LightSection({ sym, units }: { sym: PlanSymbol; units: Units }) 
   const light = sym.light ?? { color: 'warm', brightness: 1 }
   const switches = switchesFor(floor, sym.id)
   const allSwitches = floor.symbols.filter((s) => s.type === 'switch')
-  const hangs = def?.fixture === 'pendant' || def?.fixture === 'linear-pendant' || def?.fixture === 'chandelier'
+  // (A magnetic track hung on wires, too.)
+  const hangs = def?.fixture === 'pendant' || def?.fixture === 'linear-pendant' || def?.fixture === 'chandelier' || (def?.fixture === 'track' && sym.style === 'suspended')
   const drag = useDragEdit()
   const live = (next: LightSettings) =>
     drag.live((d) => {
@@ -883,7 +887,7 @@ export function LightSection({ sym, units }: { sym: PlanSymbol; units: Units }) 
       {(hangs || def?.fixture === 'wall') && (
         <Row label={hangs ? t('Hang height') : t('Mount height')}>
           <LengthInput
-            value={sym.elevation ?? def?.elevation ?? 170}
+            value={sym.elevation ?? def?.elevation ?? (def?.fixture === 'track' ? 220 : 170)}
             units={units}
             min={20}
             onChange={(v) => updateSymbol(sym.id, (s) => void (s.elevation = v))}
