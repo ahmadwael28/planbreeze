@@ -1038,20 +1038,63 @@ const WASHER_BAYS: [string, string][] = [
   ['doors', 'Behind doors'],
 ]
 
-/** A washer cabinet in a line (for its panel's summary): what's in it, in the open or not, up to the ceiling. */
+/** A washer cabinet's shapes (its `style`), with a word on each. */
+const WASHER_SHAPES: [string, string, string][] = [
+  ['column', 'Tall unit', 'The machines one over the other at its bottom, a cupboard over them'],
+  ['side', 'Side by side', 'Two machines side by side (or one beside a cupboard), one long cupboard over them'],
+  ['cupboard', 'Beside a tall cupboard', 'The machines’ column beside a tall cupboard for brooms and the ironing board'],
+]
+
+/** A washer cabinet in a line (for its panel's summary): its shape, what's in it, in the open or not, and so on. */
 const washerSummary = (sym: PlanSymbol) =>
-  [said(WASHER_MACHINES, sym.dryer ? 'dryer' : 'washer'), said(WASHER_BAYS, sym.openBay ? 'open' : 'doors'), sym.toCeiling ? t('up to the ceiling') : undefined]
+  [
+    said(
+      WASHER_SHAPES.map(([v, label]) => [v, label]),
+      sym.style ?? 'column',
+    ),
+    said(WASHER_MACHINES, sym.dryer ? 'dryer' : 'washer'),
+    said(WASHER_BAYS, sym.openBay ? 'open' : 'doors'),
+    sym.raised ? t('on a drawer') : undefined,
+    sym.shelf ? t('open shelf') : undefined,
+    sym.louvred ? t('louvred doors') : undefined,
+    sym.toCeiling ? t('up to the ceiling') : undefined,
+  ]
     .filter(Boolean)
     .join(' · ')
 
 /**
- * A washer cabinet: what's in it (a washing machine, a dryer on it), whether they're in an open area at its front or
- * behind its doors (a cupboard over them either way), and how tall it is: as made, or up to the ceiling.
+ * A washer cabinet: its shape; what's in it (a washing machine, a dryer on it or beside it); whether they're in an open
+ * area or behind its doors; raised on a drawer, an open shelf over them, louvred doors; and how tall it is, as made or
+ * up to the ceiling. Its doors open in 3D.
  */
 function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const floor = useFloor()
+  const shape = sym.style ?? 'column'
+  const toggle = (label: string, on: boolean, set: (s: PlanSymbol, on: boolean) => void) => (
+    <label className="flex items-center justify-between gap-2 text-sm">
+      <span>{label}</span>
+      <Switch size="sm" checked={on} onCheckedChange={(v) => updateSymbol(sym.id, (s) => set(s, v))} />
+    </label>
+  )
   return (
     <>
+      <Choice
+        label={t('Shape')}
+        value={shape}
+        onChange={(v) =>
+          updateSymbol(sym.id, (s) => {
+            if (v === 'column') delete s.style
+            else s.style = v
+            // Wide enough for two columns; one, as wide as one usually is.
+            if (v === 'side') s.width = Math.max(s.width, 130)
+            else if (v === 'cupboard') s.width = Math.max(s.width, 110)
+            else if (s.width > 100) s.width = 70
+          })
+        }
+        options={WASHER_SHAPES.map(([value, label, title]) => ({ value, label: t(label), title: t(title) }))}
+      >
+        <p className="text-xs text-muted-foreground">{t(WASHER_SHAPES.find(([v]) => v === shape)?.[2] ?? '')}</p>
+      </Choice>
       <Choice
         label={t('In it')}
         value={sym.dryer ? 'dryer' : 'washer'}
@@ -1060,7 +1103,7 @@ function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units })
             if (v === 'washer') return void delete s.dryer
             s.dryer = true
             // Tall enough for the dryer on the washer, and a cupboard over them.
-            if (s.height < 200) s.height = 220
+            if (s.style !== 'side' && s.height < 200) s.height = 220
           })
         }
         options={WASHER_MACHINES.map(([value, label]) => ({ value, label: t(label) }))}
@@ -1075,15 +1118,17 @@ function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units })
           {sym.openBay ? t('In a bay open at the front, a cupboard over them.') : t('Hidden behind the cabinet’s doors, a cupboard over them.')}
         </p>
       </Choice>
-      <label className="flex items-center justify-between gap-2 text-sm">
-        <span>{t('Up to the ceiling')}</span>
-        <Switch size="sm" checked={!!sym.toCeiling} onCheckedChange={(on) => updateSymbol(sym.id, (s) => void (on ? (s.toCeiling = true) : delete s.toCeiling))} />
-      </label>
+      {toggle(t('On a drawer'), !!sym.raised, (s, on) => void (on ? (s.raised = true) : delete s.raised))}
+      {sym.raised && <p className="-mt-2 text-xs text-muted-foreground">{t('Raised 30 cm on a pull-out drawer, to load them without bending.')}</p>}
+      {toggle(t('Open shelf over them'), !!sym.shelf, (s, on) => void (on ? (s.shelf = true) : delete s.shelf))}
+      {toggle(t('Louvred doors'), !!sym.louvred, (s, on) => void (on ? (s.louvred = true) : delete s.louvred))}
+      {toggle(t('Up to the ceiling'), !!sym.toCeiling, (s, on) => void (on ? (s.toCeiling = true) : delete s.toCeiling))}
       {sym.toCeiling && (
         <p className="-mt-2 text-xs text-muted-foreground">
           {t('{height} tall: from the floor up to the ceiling over it (a gypsum one, where there is).', { height: formatLength(washerCabinetHeight(sym, floor), units) })}
         </p>
       )}
+      <p className="text-xs text-muted-foreground">{t('In 3D, click it to open its doors or shut them.')}</p>
     </>
   )
 }

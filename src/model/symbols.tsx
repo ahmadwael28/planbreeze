@@ -548,8 +548,8 @@ export function curtainLayers(sym: PlanSymbol): CurtainLayer[] {
 export function startsShut(sym: PlanSymbol) {
   if (sym.type === 'curtain') return (sym.open ?? 0.7) <= 0.05
   if (sym.type === 'blind') return (sym.open ?? 0) <= 0.05
-  // Shower doors are shut.
-  if (sym.type === 'shower' || sym.type === 'shower-quadrant') return true
+  // Shower doors are shut; so are a washer cabinet's.
+  if (sym.type === 'shower' || sym.type === 'shower-quadrant' || sym.type === 'washer-cabinet') return true
   return false
 }
 
@@ -2157,6 +2157,7 @@ export const SYMBOLS: SymbolDef[] = [
     // A tall cabinet a washing machine stands in (a dryer on it), behind doors or in an open bay, cupboards over it up
     // to its top: its doors along the front, the machine's drum (dashed, behind doors).
     type: 'washer-cabinet',
+    opens: true,
     name: 'Washer cabinet',
     keywords: 'washing machine cabinet laundry tall unit washer dryer housing cupboard closet utility',
     category: 'Bathroom',
@@ -2168,11 +2169,23 @@ export const SYMBOLS: SymbolDef[] = [
     frameLabel: 'Finish',
     render: (w, d, t, sym) => {
       const k = kit(t)
+      // Its machines' drums (dashed, behind doors) in their columns; a tall cupboard beside them, a cross.
+      const style = sym?.style ?? 'column'
+      const mw = Math.min(70, w - 40)
+      const drums =
+        style === 'side' ? (sym?.dryer ? [-w / 4, w / 4] : [-w / 4]) : style === 'cupboard' ? [-w / 2 + mw / 2] : [0]
+      const r = Math.min((style === 'column' ? w : style === 'side' ? w / 2 : mw) - 10, d - 10) * 0.3
       return (
         <>
           {k.box(w, d)}
           <line x1={-w / 2} y1={d / 2 - 4} x2={w / 2} y2={d / 2 - 4} {...k.line} />
-          <circle cx={0} cy={0} r={Math.min(w - 10, d - 10) * 0.3} {...k.thin} fill="none" strokeDasharray={sym?.openBay ? undefined : '4 3'} />
+          {style !== 'column' && <line x1={style === 'side' ? 0 : -w / 2 + mw} y1={-d / 2} x2={style === 'side' ? 0 : -w / 2 + mw} y2={d / 2 - 4} {...k.thin} />}
+          {style === 'cupboard' && (
+            <path d={`M${-w / 2 + mw},${-d / 2} L${w / 2},${d / 2 - 4} M${w / 2},${-d / 2} L${-w / 2 + mw},${d / 2 - 4}`} {...k.thin} />
+          )}
+          {drums.map((x) => (
+            <circle key={x} cx={x} cy={0} r={r} {...k.thin} fill="none" strokeDasharray={sym?.openBay ? undefined : '4 3'} />
+          ))}
         </>
       )
     },

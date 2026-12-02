@@ -287,6 +287,22 @@ export default {
   'A pocket door needs a wall about {t} thick for its cavity, or more.': 'يحتاج الباب الجرار داخل الحائط إلى حائط بسمك {t} تقريبًا أو أكثر لتجويفه.',
   'There’s {room} of wall beside it for its leaf to slide into, of the {needs} it needs.': 'يوجد بجانبه {room} من الحائط لتنزلق فيه ضلفته، من أصل {needs} يحتاجها.',
 
+  // A washer cabinet's shapes and options
+  'Tall unit': 'وحدة طويلة',
+  'Side by side': 'جنبًا إلى جنب',
+  'Beside a tall cupboard': 'بجانب دولاب طويل',
+  'The machines one over the other at its bottom, a cupboard over them': 'الأجهزة واحد فوق الآخر في أسفلها، ودولاب فوقها',
+  'Two machines side by side (or one beside a cupboard), one long cupboard over them': 'جهازان جنبًا إلى جنب (أو جهاز بجانب دولاب)، ودولاب طويل فوقهما',
+  'The machines’ column beside a tall cupboard for brooms and the ironing board': 'عمود الأجهزة بجانب دولاب طويل للمكانس ولوح الكي',
+  'On a drawer': 'على درج',
+  'Raised 30 cm on a pull-out drawer, to load them without bending.': 'مرفوعة 30 سم على درج منزلق، لتحميلها دون انحناء.',
+  'Open shelf over them': 'رف مفتوح فوقها',
+  'Louvred doors': 'أبواب بشرائح تهوية',
+  'In 3D, click it to open its doors or shut them.': 'في العرض ثلاثي الأبعاد، انقر عليها لفتح أبوابها أو غلقها.',
+  'on a drawer': 'على درج',
+  'open shelf': 'رف مفتوح',
+  'louvred doors': 'أبواب بشرائح تهوية',
+
   // How door slats look
   Look: 'الشكل',
   Acoustic: 'أكوستيك',

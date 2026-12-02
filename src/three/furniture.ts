@@ -1947,8 +1947,31 @@ function washingMachine(k: Kit, sym: PlanSymbol, w: number, d: number, h: number
 const woodFinish = (hex: string) => ['#c19a6b', '#6e4b33'].includes(hex.toLowerCase())
 
 /**
- * A tall cabinet a washing machine stands in on the floor (a dryer stacked on it): behind doors or in an open bay, a
- * shelf over them, and cupboards over that up to its top (if there's room for them).
+ * A cabinet door, louvred (frame, slanted slats letting the air through, a bar handle) or plain (see front), `w` × `h`
+ * from y, its middle at x, its face at z.
+ */
+function cabinetFront(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number, color: string, louvred: boolean, pullAt: 'top' | 'bottom' | 'middle') {
+  if (!louvred) return front(k, g, w, h, x, y, z, color, 'bar', pullAt)
+  const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  const [stile, rail] = [Math.min(6, w * 0.12), 7]
+  for (const s of [-1, 1]) g.add(box(stile, h, 1.8, x + s * (w / 2 - stile / 2), y, z, mat))
+  for (const yy of [y, y + h - rail]) g.add(box(w - 2 * stile, rail, 1.8, x, yy, z, mat))
+  g.add(box(w - 2 * stile, h - 2 * rail, 0.3, x, y + rail, z - 0.6, k.q(COLORS.dark, 'matte')))
+  for (let yy = y + rail + 1.5; yy < y + h - rail - 1.5; yy += 4) {
+    const slat = box(w - 2 * stile, 2.6, 0.6, x, yy, z, mat)
+    slat.rotation.x = -0.6
+    g.add(slat)
+  }
+  const bar = pullAt === 'top' ? y + h - rail - 6 : pullAt === 'bottom' ? y + rail + 4 : y + h / 2
+  g.add(box(Math.min(w * 0.5, 30), 1.2, 1.4, x, bar, z + 1.6, k.q(COLORS.chrome, 'chrome')))
+}
+
+/**
+ * A washer cabinet (see WASHER_CABINET_STYLES): a tall unit, its machines at the bottom, a washing machine (a dryer
+ * stacked on it); two machines side by side (or one beside a cupboard) under one long cupboard; or the machines' column
+ * beside a tall cupboard (to their right; flipped, left). The machines in an open bay or behind doors, raised on a
+ * pull-out drawer or not, an open shelf over them or not, cupboards over that up to its top; its doors (louvred, or
+ * plain) open, swinging out from their hinges at its sides.
  */
 function washerCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
   const g = new THREE.Group()
@@ -1959,28 +1982,78 @@ function washerCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number)
   const back = -d / 2
   const face = d / 2 - 4
   const zc = (back + face) / 2
-  const machineH = sym.dryer ? 170 : 85
-  const bay = Math.min(machineH + 3, h - t)
-  const cupboard = h - bay - t >= 15
-  for (const sx of [-1, 1]) g.add(box(t, h, face - back, sx * (w / 2 - t / 2), 0, zc, mat))
+  const fz = d / 2 - 3.1
+  const style = sym.style ?? 'column'
+  const lift = sym.raised ? 30 : 0
+  // Its columns across it: the machines' (stacked, or side by side), and a tall cupboard's.
+  const mw = Math.min(70, w - 40)
+  const cols: { x0: number; x1: number; kind: 'stack' | 'washer' | 'dryer' | 'store' | 'tall' }[] =
+    style === 'side'
+      ? [
+          { x0: -w / 2, x1: 0, kind: 'washer' },
+          { x0: 0, x1: w / 2, kind: sym.dryer ? 'dryer' : 'store' },
+        ]
+      : style === 'cupboard'
+        ? [
+            { x0: -w / 2, x1: -w / 2 + mw, kind: 'stack' },
+            { x0: -w / 2 + mw, x1: w / 2, kind: 'tall' },
+          ]
+        : [{ x0: -w / 2, x1: w / 2, kind: 'stack' }]
+  // The machines' bay, an open shelf over it, the cupboard over that.
+  const bay = Math.min(h - t, lift + (style !== 'side' && sym.dryer ? 170 : 85) + 3)
+  const shelf = sym.shelf ? Math.min(h - t, bay + t + 30) : bay
+  const cupboard = h - shelf - t >= 15
+  // The carcass: its sides, the dividers between its columns, its top and back.
+  for (const x of [-w / 2 + t / 2, w / 2 - t / 2, ...cols.slice(1).map((c) => c.x0)]) g.add(box(t, h, face - back, x, 0, zc, mat))
   g.add(box(w - 2 * t, t, face - back, 0, h - t, zc, mat))
   g.add(box(w - 2 * t, h, 1, 0, 0, back + 0.5, mat))
-  if (cupboard) g.add(box(w - 2 * t, t, face - back, 0, bay, zc, mat))
-  // Doors, two side by side on a wide one, their handles toward the middle of the cabinet.
-  const fz = d / 2 - 3.1
-  const n = w >= 80 ? 2 : 1
-  const doors = (y0: number, y1: number, at: 'top' | 'bottom') => {
-    for (let i = 0; i < n; i++) front(k, g, w / n - 0.4, y1 - y0, -w / 2 + (w / n) * (i + 0.5), y0, fz, color, 'bar', at)
+  /** A door from x0 to x1, y0 to y1, hinged at its `hinge` side (-1 left, 1 right), opening out. */
+  const door = (x0: number, x1: number, y0: number, y1: number, hinge: -1 | 1, pullAt: 'top' | 'bottom' | 'middle') => {
+    const part = new THREE.Group()
+    cabinetFront(k, part, x1 - x0 - 0.4, y1 - y0, (x0 + x1) / 2, y0, fz, color, !!sym.louvred, pullAt)
+    const hx = hinge < 0 ? x0 : x1
+    g.add(turning(part, { x: hx, z: fz + 0.9 }, swingOut({ x: -hinge, z: 0 }, { x: 0, z: 1 }, 100)))
   }
-  const split = cupboard ? bay + t / 2 : h
-  if (sym.openBay) {
-    const mw = Math.min(60, w - 2 * t - 1)
-    const md = Math.min(60, face - back - 2)
-    const m = washingMachine(k, { ...sym, type: 'washing-machine', style: sym.dryer ? 'stacked' : undefined, frame: undefined }, mw, md, Math.min(machineH, bay - 1))
-    m.position.z = face - 1.5 - md / 2
-    g.add(m)
-  } else doors(0.5, split - 0.2, 'top')
-  if (cupboard) doors(split + 0.2, h - 0.3, 'bottom')
+  /** Doors across a column, from y0 to y1: two, hinged at its sides, on a wide one; else one, hinged at its outer side. */
+  const doors = (c: (typeof cols)[number], y0: number, y1: number, pullAt: 'top' | 'bottom' | 'middle') => {
+    if (y1 - y0 < 8) return
+    if (c.x1 - c.x0 >= 80) {
+      const mid = (c.x0 + c.x1) / 2
+      door(c.x0, mid, y0, y1, -1, pullAt)
+      door(mid, c.x1, y0, y1, 1, pullAt)
+    } else door(c.x0, c.x1, y0, y1, c.x0 + c.x1 > 0 ? 1 : -1, pullAt)
+  }
+  for (const c of cols) {
+    const cx = (c.x0 + c.x1) / 2
+    const inner = c.x1 - c.x0 - (c.x0 > -w / 2 ? t / 2 : t) - (c.x1 < w / 2 ? t / 2 : t)
+    // A tall cupboard: shelves inside, a door (or two) from the floor to its top.
+    if (c.kind === 'tall') {
+      for (let y = 40; y < h - 20; y += 38) g.add(box(inner, t, face - back - 2, cx, y, zc - 1, mat))
+      doors(c, 0.5, h - 0.3, 'middle')
+      continue
+    }
+    // The machine raised on a drawer: its box, and the drawer's front.
+    if (lift) {
+      g.add(box(inner, t, face - back, cx, lift - t, zc, mat))
+      front(k, g, c.x1 - c.x0 - 0.4, lift - 0.8, cx, 0.5, fz, color, 'bar', 'middle')
+    }
+    // In the bay: the machines (seen in an open bay, or with its doors opened), or shelves (a cupboard beside them).
+    if (c.kind === 'store') {
+      g.add(box(inner, t, face - back - 2, cx, lift + 40, zc - 1, mat))
+    } else {
+      const mwid = Math.min(60, inner - 1)
+      const md = Math.min(60, face - back - 2)
+      const stacked = c.kind === 'stack' && !!sym.dryer
+      const m = washingMachine(k, { ...sym, type: 'washing-machine', style: stacked ? 'stacked' : undefined, frame: undefined }, mwid, md, Math.min(stacked ? 170 : 85, bay - lift - 1))
+      m.position.set(cx, lift, face - 1.5 - md / 2)
+      g.add(m)
+    }
+    // Boards over the bay and the open shelf; doors over the bay (always over a cupboard beside the machines).
+    g.add(box(inner, t, face - back, cx, bay, zc, mat))
+    if (shelf > bay && cupboard) g.add(box(inner, t, face - back, cx, shelf, zc, mat))
+    if (!sym.openBay || c.kind === 'store') doors(c, lift || 0.5, bay + t / 2 - 0.2, 'top')
+    if (cupboard) doors(c, shelf + t / 2 + 0.2, h - 0.3, 'bottom')
+  }
   return g
 }
 

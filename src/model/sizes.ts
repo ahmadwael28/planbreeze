@@ -81,7 +81,8 @@ const RULES: Record<string, Rules> = {
   dishwasher: { width: [45, 60], depth: [55, 65], height: [80, 95] },
   'kitchen-corner': { width: [80, 130], depth: [80, 130], height: [85, 95] },
   'washing-machine': { width: [55, 70], depth: [45, 70], height: [80, 200] },
-  'washer-cabinet': { width: [64, 100], depth: [58, 75], height: [95, 300] },
+  // Its machines' column, or two side by side, or beside a tall cupboard.
+  'washer-cabinet': { width: [64, 200], depth: [58, 75], height: [95, 300] },
   'oven-tower': { width: [60, 90], depth: [55, 65], height: [180, 260] },
   'kitchen-island': { width: [100, 360], depth: [70, 140], height: [85, 110] },
   'range-hood': { width: [50, 150], depth: [30, 70], height: [5, 90] },

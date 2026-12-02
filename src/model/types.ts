@@ -389,15 +389,24 @@ export interface PlanSymbol {
   ceilingCabinet?: 'over' | 'only'
   /** Doors sliding on the wall or into it (barn, concealed track, pocket): two leaves parting to each side (one if left out). */
   leaves?: 2
-  /** Washer cabinets: a dryer stacked on the washing machine. */
+  /**
+   * Washer cabinets' shape is their `style`: a tall unit (left out), the machines one over the other at its bottom; two
+   * side by side (`side`) under one long cupboard; or the machines' column beside a tall cupboard (`cupboard`).
+   * Washer cabinets: a dryer stacked on the washing machine (beside it, side by side).
+   */
   dryer?: boolean
   /** Washer cabinets: the machines in an open bay, no doors over them. */
   openBay?: boolean
+  /** Washer cabinets: the machines raised on a pull-out drawer, for loading them standing. */
+  raised?: boolean
+  /** Washer cabinets: louvred doors, letting the air through. */
+  louvred?: boolean
   /** Towel rails: with a towel on them (unless false). */
   towel?: boolean
   /**
    * Shower niches: a glass shelf across the middle. Walls standing on their own, lower than the ceiling: a stone shelf
    * on top, as a wall-hung toilet's box has (as high as its, at half height). Alcove niches: a glass shelf in each.
+   * Washer cabinets: an open shelf over the machines, under the cupboard.
    */
   shelf?: boolean
   /** Alcove niches: two or three niches, one over another (one if left out). */
