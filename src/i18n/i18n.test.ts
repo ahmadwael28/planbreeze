@@ -31,6 +31,7 @@ const LISTS: Record<string, RegExp[]> = {
   'components/LightingProps.tsx': [/kelvin: \d+, name: '([^']+)'/g],
   'components/FinishProps.tsx': [/none="([^"]+)"/g, /none=\{[^}]*'([^']+)' : '([^']+)'/g, /\['(Horizontal|Vertical|Upright|Lying)'/g],
   'three/viewpoints.ts': [/(?:label|hint): '([^']+)'/g],
+  'three/quality.ts': [/(?:light|balanced|high|ultra): '([^']+)'/g],
   'three/keyboardNav.ts': [/^ {2}\['[^']+', '([^']+)'\],$/gm],
   'model/finishes.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g, /^ {2}\['([^']+)', \[/gm, /^ {2}\w+: '([^']+)',$/gm],
   'model/lighting.ts': [/name: '([^']+)'/g, /description: '([^']+)'/g],

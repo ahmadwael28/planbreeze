@@ -17,6 +17,7 @@ import { cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings, wallPatches }
 import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
+import { laid } from './surfaces'
 import { cabinetLeds, COLORS, Materials, personModel, railingModel, symbolModel } from './furniture'
 import { personSupport } from '@/model/people'
 import type { CurtainWash, LeafFace } from './furniture'
@@ -30,6 +31,7 @@ import type { Photo } from './finishTextures'
 import { bakeGlows, buildCeilings, buildFixture, cabinetLights } from './lighting3d'
 import type { LightHandle, SwitchHandle } from './lighting3d'
 import type { PoolRoom } from './lightPool'
+import type { LitRoom } from './roomLight'
 
 /*
  * Coordinate mapping: plan (x, y) in cm, y pointing down  →  three.js (X = x, Y = up, Z = y).
@@ -63,6 +65,79 @@ function prism(poly: Point[], z0: number, z1: number, base: number, holes: Point
 function slatGeo(look: SlatSize, x: number, y0: number, y1: number, z0: number, f: number): THREE.BufferGeometry {
   if (look.round) return new THREE.CylinderGeometry(look.slat / 2, look.slat / 2, y1 - y0, 10, 1, false, f > 0 ? -Math.PI / 2 : Math.PI / 2, Math.PI).translate(x, (y0 + y1) / 2, z0)
   return new THREE.BoxGeometry(look.slat, y1 - y0, look.depth).translate(x, (y0 + y1) / 2, z0 + (f * look.depth) / 2)
+}
+
+/**
+ * Move a mesh's own origin to `at` (its geometry the other way, so it stays where it is): what's part of a room is
+ * found in it, and lit by that room's light probes (see roomLight).
+ */
+function rooted(m: THREE.Mesh, at: THREE.Vector3) {
+  m.geometry.translate(-at.x, -at.y, -at.z)
+  m.position.copy(at)
+  return m
+}
+
+/**
+ * A room's walls in two: what shows from in the room (and in its doorways and windows), and the rest of them (their
+ * outer faces and tops), which daylight falls on. `geo` isn't indexed.
+ */
+function insideOut(geo: THREE.BufferGeometry, room: Room): { inside: THREE.BufferGeometry | null; outside: THREE.BufferGeometry | null } {
+  const pos = geo.getAttribute('position')
+  const nor = geo.getAttribute('normal')
+  const inn: number[] = []
+  const out: number[] = []
+  const pts = room.points
+  for (let i = 0; i < pos.count; i += 3) {
+    const c = { x: (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3, y: (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3 }
+    let far = Infinity
+    let d = { x: 0, y: 0 }
+    for (let k = 0; k < pts.length; k++) {
+      const p = projectOnSegment(c, pts[k], pts[(k + 1) % pts.length])
+      if (p.dist < far) {
+        far = p.dist
+        d = sub(c, p.point)
+      }
+    }
+    const away = d.x * nor.getX(i) + d.y * nor.getZ(i) > 0.5 * far
+    const outer = nor.getY(i) > 0.7 || (far > room.wallThickness * 0.9 && away)
+    ;(outer ? out : inn).push(i, i + 1, i + 2)
+  }
+  const pick = (idx: number[]) => {
+    if (!idx.length) return null
+    const g = new THREE.BufferGeometry()
+    for (const name of ['position', 'normal', 'uv']) {
+      const a = geo.getAttribute(name)
+      if (!a) continue
+      const arr = new Float32Array(idx.length * a.itemSize)
+      idx.forEach((from, to) => {
+        for (let k = 0; k < a.itemSize; k++) arr[to * a.itemSize + k] = a.getComponent(from, k)
+      })
+      g.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize))
+    }
+    return g
+  }
+  return { inside: pick(inn), outside: pick(out) }
+}
+
+/** Every face moved `by` back, the way it doesn't look. `geo` isn't indexed. */
+function sunk(geo: THREE.BufferGeometry, by: number) {
+  const pos = geo.getAttribute('position')
+  const nor = geo.getAttribute('normal')
+  for (let i = 0; i < pos.count; i++) pos.setXYZ(i, pos.getX(i) - nor.getX(i) * by, pos.getY(i) - nor.getY(i) * by, pos.getZ(i) - nor.getZ(i) * by)
+  return geo
+}
+
+/** Where water's used: these rooms' floors are tiled till they've a finish of their own. */
+const WET = new Set(['toilet', 'washbasin', 'bath-vanity', 'bathtub', 'shower', 'shower-quadrant', 'counter', 'kitchen-sink', 'kitchen-corner', 'kitchen-island', 'stove', 'fridge', 'washing-machine', 'washer-cabinet'])
+
+/**
+ * What a floor with no finish chosen looks like: tiles where water's used and outdoors, else oak. (Its room's color is
+ * for telling rooms apart on the plan.) Only how it's shown: the takeoff still has it with no finish.
+ */
+function usualFloor(room: Room, floor: Floor): NonNullable<Room['floor']> {
+  if (isOutdoor(room)) return { finish: 'porcelain', color: '#c6c5c1' }
+  const wet = floor.symbols.some((s) => WET.has(s.type) && pointInPolygon(s, room.points))
+  return wet ? { finish: 'porcelain', color: '#e5dbca' } : { finish: 'hdf', color: '#c9a27a' }
 }
 
 function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, pick?: PickInfo) {
@@ -316,12 +391,17 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
   const handles: { lights: LightHandle[]; switches: SwitchHandle[] } = { lights: [], switches: [] }
   const walls: THREE.Mesh[] = []
   const poolRooms: PoolRoom[] = []
+  // For the light that bounces round each room (see roomLight), and what keeps the sun out of them seen from inside.
+  const litRooms: LitRoom[] = []
+  const roofs: THREE.Mesh[] = []
   const curtainWashes: { floorId: string; lightId: string; m: THREE.MeshStandardMaterial; base: number }[] = []
   // Photos of real tiles and wallpapers (decoded beforehand; see loadImages), and a material per wall finish.
   const images = new Map((project.images ?? []).map((i) => [i.id, i]))
   const photoOf = (s: Surface): Photo => (s.image ? readyImage(images.get(s.image)) : undefined)
   const photos: Photos = (id) => (id ? readyImage(images.get(id)) : undefined)
   const wallMats = new Map<string, THREE.Material>()
+  // What only throws a shadow.
+  const unseen = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide })
   /** A wall finish's material; laid with several tiles, its own for the stretch of wall it covers (`extent`). */
   const wallMat = (s: Surface, extent?: { u0: number; u1: number; z0: number; z1: number }) => {
     // Tiles depend on how far the wall reaches (where they're cut, the whole surface when several are laid).
@@ -356,6 +436,17 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
     const below = idx > 0 ? stairOpenings(project.floors[idx - 1]) : []
     const above = idx < project.floors.length - 1 ? stairOpenings(floor) : []
 
+    // The middle of each room, at eye height: where what's part of it belongs.
+    const middles = new Map<string, THREE.Vector3>()
+    const middle = (room: Room) => {
+      let m = middles.get(room.id)
+      if (!m) {
+        const c = labelPoint(room.points)
+        middles.set(room.id, (m = new THREE.Vector3(c.x, floorBase + Math.min(120, floor.height / 2), c.y)))
+      }
+      return m
+    }
+
     // Slab under every room (outer outline) and colored floor surfaces.
     const slabGeos = floor.rooms
       .filter((r) => r.points.length >= 3)
@@ -378,10 +469,12 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       const geo = new THREE.ShapeGeometry(shapes)
       geo.rotateX(-Math.PI / 2)
       geo.translate(0, floorBase + 0.3, 0)
-      const hl = isSelected(sel, 'room', room.id)
-      // Its finish (tiles, planks…), or plain in the room's color.
-      const mat = room.floor ? floorMaterial(room, photoOf(room.floor), floorOrigin(room, floor.rooms), photos) : mats.get(room.color, hl, 'satin').clone()
-      group.add(mesh(geo, mat, { floorId: floor.id, kind: 'room', id: room.id }))
+      // Its finish (tiles, planks…), or what's usual there.
+      const mat = room.floor
+        ? floorMaterial(room, photoOf(room.floor), floorOrigin(room, floor.rooms), photos)
+        : floorMaterial({ ...room, floor: usualFloor(room, floor) }, undefined, floorOrigin(room, floor.rooms))
+      const top = mesh(geo, mat, { floorId: floor.id, kind: 'room', id: room.id })
+      group.add(isOutdoor(room) ? top : rooted(top, middle(room)))
     }
 
     // Where each room's fill light goes, if it needs one (see lightPool): its middle, near the ceiling.
@@ -393,15 +486,36 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       anchor.position.set(c.x, floorBase + floor.height * 0.8, c.y)
       group.add(anchor)
       poolRooms.push({ id: room.id, anchor, reach: Math.hypot(b.maxX - b.minX, b.maxY - b.minY) * 0.8 })
+      const drop = opts.showCeilings && room.ceiling && room.ceiling.style !== 'floating' ? room.ceiling.drop : 0
+      litRooms.push({ id: room.id, points: room.points, y0: floorBase, y1: floorBase + floor.height - drop })
+    }
+
+    // A roof that isn't seen: it only throws a shadow, when the camera's in under it (see the viewer).
+    const roofGeos = floor.rooms
+      .filter((r) => r.points.length >= 3 && !isOutdoor(r))
+      .flatMap((r) => cutOut(roomOuter(r), [], above).map((piece) => prism(piece.outer, floor.height, floor.height + 4, floorBase, piece.holes)))
+    if (roofGeos.length && opts.showCeilings) {
+      const merged = mergeGeometries(roofGeos)
+      roofGeos.forEach((g) => g.dispose())
+      if (merged) {
+        const roof = new THREE.Mesh(merged, unseen)
+        roof.userData.unseen = true
+        roof.raycast = () => {}
+        roof.visible = false
+        roofs.push(roof)
+        group.add(roof)
+      }
     }
 
     // Walls (merged per room so each room stays pickable), with skirting boards.
     const openings = wallOpenings(floor)
-    const skirts = floor.rooms.filter((r) => r.points.length >= 3 && !isOutdoor(r)).flatMap((r) => skirting(r, floor.rooms, openings, floorBase))
-    if (skirts.length) {
+    for (const room of floor.rooms) {
+      if (room.points.length < 3 || isOutdoor(room)) continue
+      const skirts = skirting(room, floor.rooms, openings, floorBase)
+      if (!skirts.length) continue
       const merged = mergeGeometries(skirts)
       skirts.forEach((g) => g.dispose())
-      if (merged) group.add(mesh(merged, mats.get(COLORS.white, false, 'satin')))
+      if (merged) group.add(rooted(mesh(merged, mats.get(COLORS.white, false, 'satin')), middle(room)))
     }
     for (const room of floor.rooms) {
       if (room.points.length < 3) continue
@@ -423,15 +537,33 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
       geos.forEach((g) => g.dispose())
       const hl = isSelected(sel, 'room', room.id)
       if (merged) {
-        const w = mesh(merged, mats.get(COLORS.wall, hl), { floorId: floor.id, kind: 'room', id: room.id })
-        walls.push(w) // the walk-through camera collides with these
-        group.add(w)
+        const { inside, outside } = insideOut(merged, room)
+        // What keeps the sun out: the walls again, unseen, every face a little inside the wall, so it closes the
+        // corners and never shades the faces themselves.
+        const blind = new THREE.Mesh(sunk(merged, 2), unseen)
+        blind.userData.unseen = true
+        blind.castShadow = true
+        blind.raycast = () => {}
+        group.add(blind)
+        for (const part of [inside, outside]) {
+          if (!part) continue
+          // Behind the next room's own face of the wall they share.
+          if (part === outside) sunk(part, 0.15)
+          const w = mesh(part, mats.get(COLORS.wall, hl, 'plaster'), { floorId: floor.id, kind: 'room', id: room.id })
+          w.castShadow = false
+          if (part === inside) rooted(w, middle(room))
+          walls.push(w) // the walk-through camera collides with these
+          group.add(w)
+        }
       }
     }
 
     // Paint, wallpaper and tiles on the walls.
     const walled = wallFinishMeshes(floor, openings, floorBase, wallMat, (room) => ({ floorId: floor.id, kind: 'room', id: room.id }))
-    for (const m of walled.meshes) group.add(m)
+    for (const m of walled.meshes) {
+      const room = floor.rooms.find((r) => r.id === (m.userData.pick as PickInfo).id)
+      group.add(room ? rooted(m, middle(room)) : m)
+    }
 
     // Gypsum ceilings (seen from inside the rooms).
     if (opts.showCeilings) {
@@ -609,7 +741,7 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
             const xb = lf.x + lf.out * (look.backing ? SLAT_BACKING : 0)
             if (look.backing) {
               const board = new THREE.BoxGeometry(SLAT_BACKING, lf.y1 - lf.y0, lf.z1 - lf.z0).translate((lf.x + xb) / 2, (lf.y0 + lf.y1) / 2, (lf.z0 + lf.z1) / 2)
-              parent.add(new THREE.Mesh(board, look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+              parent.add(mesh(laid([board]), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
             }
             // Where the leaf is across the door, shut: its hinge (z 0) at hx, reaching `side` (out = -side on its own room's face).
             const side = lf.face === 1 ? -lf.out : lf.out
@@ -621,7 +753,7 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
               // Laid as on the wall (across, and out along z), turned to stand out along the leaf's x.
               if (z - look.slat / 2 >= lf.z0 && z + look.slat / 2 <= lf.z1) wood.push(slatGeo(look, 0, lf.y0, lf.y1, 0, lf.out).rotateY(Math.PI / 2).translate(xb, 0, z))
             }
-            if (wood.length) parent.add(new THREE.Mesh(mergeGeometries(wood), woodMat))
+            if (wood.length) parent.add(mesh(laid(wood), woodMat))
           }
           // Clad like the wall, with no slats; with open battens, the wall's finish between them.
           if (!look || !look.backing) {
@@ -655,8 +787,8 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
             // Slats on a grid from the door's middle, so they're alike either side of it: over the door, only above it.
             const wood = slatsAlong(sd).map(({ x, bottom, top }) => slatGeo(look, x, bottom, top, z0, f))
             const woodMat = mats.get(sd.surface.color ?? '#c09466', hl, 'wood')
-            if (back.length) slats.add(new THREE.Mesh(mergeGeometries(back), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
-            if (wood.length) slats.add(new THREE.Mesh(mergeGeometries(wood), woodMat))
+            if (back.length) slats.add(mesh(laid(back), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+            if (wood.length) slats.add(mesh(laid(wood), woodMat))
           }
           obj.add(slats)
         }
@@ -861,6 +993,8 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
   root.userData.lightHandles = handles.lights
   root.userData.switchHandles = handles.switches
   root.userData.poolRooms = poolRooms
+  root.userData.litRooms = litRooms
+  root.userData.roofs = roofs
   root.userData.curtainWashes = curtainWashes
   root.userData.dispose = () => {
     root.traverse((o) => {
@@ -869,9 +1003,9 @@ export function buildProjectGroup(project: Project, opts: BuildOptions): THREE.G
         const m = o.material as THREE.Material | THREE.Material[]
         if (Array.isArray(m)) m.forEach((x) => x.dispose())
         else {
-          // A room's own copy of its floor texture.
-          const map = (m as THREE.MeshStandardMaterial).map
-          if (map?.userData.roomCopy) map.dispose()
+          // A room's own copies of its finish's textures.
+          const s = m as THREE.MeshStandardMaterial
+          for (const map of [s.map, s.normalMap, s.roughnessMap]) if (map?.userData.roomCopy) map.dispose()
           m.dispose()
         }
       } else if (o instanceof THREE.Points) {

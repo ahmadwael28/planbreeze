@@ -132,7 +132,7 @@ function copyScene(src: RenderSource, tune: RenderTuning) {
   for (const root of src.objects) {
     root.updateWorldMatrix(true, true)
     root.traverseVisible((o) => {
-      if (!(o instanceof THREE.Mesh)) return
+      if (!(o instanceof THREE.Mesh) || o.userData.unseen) return
       const material = Array.isArray(o.material) ? o.material.map(convert) : convert(o.material)
       if (!material || (Array.isArray(material) && material.some((x) => !x))) return
       const copy = new THREE.Mesh(o.geometry, material as THREE.Material | THREE.Material[])
@@ -179,7 +179,7 @@ function copyScene(src: RenderSource, tune: RenderTuning) {
 
   // The sun, where it is.
   if (src.sun.intensity > 0) {
-    const sun = new THREE.DirectionalLight(src.sun.color, src.sun.intensity)
+    const sun = new THREE.DirectionalLight(src.sun.color, SUNLIGHT * src.daylight * src.daylight)
     sun.position.copy(src.sun.getWorldPosition(at))
     sun.target.position.copy(src.sun.target.getWorldPosition(at))
     scene.add(sun, sun.target)
@@ -201,6 +201,8 @@ function copyScene(src: RenderSource, tune: RenderTuning) {
   return { scene, made, sky, hidden }
 }
 
+/** The sun's strength by day, against the sky's. */
+const SUNLIGHT = 2.4
 /** How big the picture's shown as it's drawn (its longer side, px), at most. */
 const PREVIEW = 1280
 /** Rounds of the grain filter: blending out to 2⁵ = 32 traced pixels away. */

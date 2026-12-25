@@ -13,6 +13,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Kbd } from '@/components/ui/kbd'
@@ -39,15 +40,17 @@ import { buildProjectGroup, SLAB } from '@/three/buildScene'
 import { loadImages } from '@/lib/images'
 import type { FloorFilter, PickInfo } from '@/three/buildScene'
 import { KEY_HELP, KeyboardNav, NUMPAD_HELP } from '@/three/keyboardNav'
-import { mirrorDaylight, poseDoor } from '@/three/furniture'
+import { poseDoor } from '@/three/furniture'
 import { applyLightState, DETAIL_DISTANCE } from '@/three/lighting3d'
 import type { LightHandle } from '@/three/lighting3d'
-import { LightPool } from '@/three/lightPool'
 import type { PoolRoom, VirtualLight } from '@/three/lightPool'
 import { computeViewpoints, floorBase, LENSES, planFlight, stepFlight, verticalFov } from '@/three/viewpoints'
 import type { Flight, Lens, Viewpoint } from '@/three/viewpoints'
 import { setCapture3d } from '@/utils/snapshot'
 import { setRenderSource } from '@/three/renderSource'
+import { Stage } from '@/three/stage'
+import { TIER_NAMES, TIERS } from '@/three/quality'
+import type { QualitySetting, Tier } from '@/three/quality'
 import { PhoneSheet, usePhone } from '@/components/ui/phone-sheet'
 
 /** The scene is modeled in cm and shown in meters, so light falloff is physically plausible. */
@@ -65,9 +68,8 @@ interface Ctx {
   world: THREE.Group
   camera: THREE.PerspectiveCamera
   controls: OrbitControls
-  sun: THREE.DirectionalLight
-  hemi: THREE.HemisphereLight
-  ground: THREE.Mesh
+  /** Its light and picture (sun, sky, lamps, bounces, exposure). */
+  stage: Stage
   content: THREE.Group | null
   dirty: boolean
   fitted: boolean
@@ -83,10 +85,11 @@ interface Ctx {
   glide: Glide | null
   /** Doors swinging or sliding open or shut: the part, from and to (0 shut … 1 open), and when it started (ms). */
   doorAnims: { part: THREE.Object3D; from: number; to: number; t0: number }[]
-  /** The few real lights, lent to the fixtures that matter from where the camera is; handed out again when it moves. */
-  pool: LightPool
+  /** The few real lights (stage.pool) go to the fixtures that matter from where the camera is; again when it moves. */
   poolDirty: boolean
   poolAt: number
+  /** Its first scene has been made ready to draw (see below). */
+  readied: boolean
   /** Shaders are being compiled in the background (first build): nothing is drawn meanwhile. */
   compiling: boolean
   /** Shown (3D mode); hidden, it stays alive but doesn't draw, listen to keys or rebuild. */
@@ -110,9 +113,8 @@ interface Ctx {
   slow: boolean
 }
 
-/** Pixel ratio at rest, and while moving on a slow machine (sharp again as soon as the camera stops). */
-const fullRatio = () => Math.min(window.devicePixelRatio, 2)
-const movingRatio = () => Math.max(0.75, fullRatio() * 0.5)
+/** How much of the resolution to draw at while moving on a slow machine (sharp again as soon as the camera stops). */
+const MOVING_RATIO = 0.6
 
 /** Hand out the real lights again, when the camera has moved or lights changed (at most every so often). */
 const POOL_EVERY_MS = 150
@@ -240,14 +242,17 @@ function updatePool(ctx: Ctx, instant = false) {
   ctx.poolDirty = false
   ctx.poolAt = performance.now()
   const content = ctx.content
-  if (!content) return ctx.pool.clear()
+  if (!content) return ctx.stage.pool.clear()
   // The same list for the same scene, so the pool can tell a new scene from the camera moving.
   const lights = (content.userData.poolLights ??= ((content.userData.lightHandles ?? []) as LightHandle[]).flatMap((h) => h.lights)) as VirtualLight[]
   const rooms = (content.userData.poolRooms ?? []) as PoolRoom[]
   // Walking in a room: light around the camera. Looking at the home from outside: around what it looks at.
   const inside = roomAt(ctx.camera.position, false)
   const focus = inside ? ctx.camera.position : ctx.controls.target
-  ctx.pool.retarget(lights, rooms, focus, (inside ?? roomAt(ctx.controls.target, true))?.id ?? null, instant)
+  ctx.stage.pool.retarget(lights, rooms, focus, (inside ?? roomAt(ctx.controls.target, true))?.id ?? null, instant)
+  // Lamps lent to other fixtures throw their shadows from there.
+  ctx.renderer.shadowMap.needsUpdate = true
+  ctx.stage.setPlace(inside?.id ?? null)
   const door = inside ? doorInReach(ctx) : null
   if (door !== ctx.nearDoor) {
     ctx.nearDoor = door
@@ -275,7 +280,7 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   highlight(ctx, null)
   ctx.camera.clearViewOffset()
   renderer.setPixelRatio(Math.min(3, Math.max(2, window.devicePixelRatio)))
-  renderer.render(ctx.scene, ctx.camera)
+  ctx.stage.still()
   // The picture is taken as it's asked for, before the view goes back.
   const blob = new Promise<Blob>((resolve, reject) =>
     renderer.domElement.toBlob((b) => (b ? resolve(b) : reject(new Error(t('Could not make the picture')))), 'image/png'),
@@ -287,9 +292,16 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   return blob
 }
 
+/** How strongly what's selected shows blue. */
+const HIGHLIGHT = 0.3
+
 /** Show the selected items highlighted, by swapping in highlighted copies of their materials (no rebuild needed). */
 function highlight(ctx: Ctx, sel: Selection | null) {
-  for (const m of ctx.highlighted) m.material = m.userData.baseMat as THREE.Material
+  ctx.stage.plainMirrors()
+  for (const m of ctx.highlighted) {
+    m.material = m.userData.baseMat as THREE.Material
+    delete m.userData.baseMat
+  }
   ctx.highlighted = []
   ctx.pivot = undefined
   const keys = new Set(refsOf(sel).map((r) => `${r.kind}:${r.id}`))
@@ -303,7 +315,7 @@ function highlight(ctx: Ctx, sel: Selection | null) {
     if (!hl) {
       const copy = mat.clone()
       copy.emissive = new THREE.Color('#2563eb')
-      copy.emissiveIntensity = 0.45
+      copy.emissiveIntensity = HIGHLIGHT
       ctx.hlMats.set(mat, (hl = copy))
     }
     o.userData.baseMat = mat
@@ -445,7 +457,15 @@ function placeMarkers(ctx: Ctx) {
   }
 }
 
-const mix = (a: string, b: string, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t)
+let _ground: THREE.Mesh | undefined
+/** The ground as the realistic render has it: solid as far as it goes. */
+function plainGround(like: THREE.Mesh) {
+  _ground ??= new THREE.Mesh(like.geometry.clone(), new THREE.MeshStandardMaterial({ color: '#d6d3cd', roughness: 1 }))
+  _ground.position.copy(like.position)
+  _ground.quaternion.copy(like.quaternion)
+  _ground.scale.copy(like.scale).multiplyScalar(0.4)
+  return _ground
+}
 
 /** Set the color temperature of these lights (K). */
 function setLightKelvin(ids: string[], kelvin: number) {
@@ -722,6 +742,7 @@ export default function Viewer3D() {
   const daylight = useEditor((s) => s.settings.daylight)
   const lightStates = useEditor((s) => s.lightStates)
   const lens = useEditor((s) => s.settings.lens3d)
+  const quality = useEditor((s) => s.settings.quality3d)
   const setSettings = useEditor((s) => s.setSettings)
   const theme = usePlanTheme()
   const visible = useEditor((s) => s.viewMode === '3d')
@@ -734,6 +755,7 @@ export default function Viewer3D() {
   const [looked, setLooked] = useState(false)
   const [built, setBuilt] = useState(0)
   const [compiling, setCompiling] = useState(true)
+  const [tier, setTier] = useState<Tier | null>(null)
   /** What the scene was last built from, so showing the view again doesn't rebuild an unchanged scene. */
   const builtFrom = useRef<unknown[]>([])
   const [photos, setPhotos] = useState(0)
@@ -747,22 +769,18 @@ export default function Viewer3D() {
     RectAreaLightUniformsLib.init()
     const host = hostRef.current!
     const renderer = new THREE.WebGLRenderer({ antialias: true })
-    renderer.setPixelRatio(fullRatio())
-    renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFShadowMap
-    // The sun doesn't move with the camera: redraw its shadows only when the scene or daylight changes.
-    renderer.shadowMap.autoUpdate = false
-    renderer.toneMapping = THREE.NeutralToneMapping
     host.appendChild(renderer.domElement)
     renderer.domElement.style.display = 'block'
     renderer.domElement.style.touchAction = 'none'
 
-    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 600)
+    camera.position.set(8, 9, 12)
+    const stage = new Stage(renderer, camera)
+    stage.setSetting(useEditor.getState().settings.quality3d)
+    const { scene } = stage
     const world = new THREE.Group()
     world.scale.setScalar(WORLD_SCALE)
     scene.add(world)
-    const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 2000)
-    camera.position.set(8, 9, 12)
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
@@ -770,33 +788,13 @@ export default function Viewer3D() {
     controls.maxPolarAngle = Math.PI / 2 - 0.02
     controls.screenSpacePanning = true
 
-    const hemi = new THREE.HemisphereLight(0xffffff, 0x8d8d8d, 2.2)
-    scene.add(hemi)
-    const sun = new THREE.DirectionalLight(0xffffff, 2.4)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(2048, 2048)
-    sun.shadow.bias = -0.0005
-    sun.shadow.normalBias = 0.02
-    sun.shadow.radius = 3
-    scene.add(sun, sun.target)
-
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xe5e5e5, roughness: 1 }))
-    ground.rotation.x = -Math.PI / 2
-    ground.receiveShadow = true
-    scene.add(ground)
-
-    const pool = new LightPool()
-    scene.add(pool.group)
-
     const ctx: Ctx = {
       renderer,
       scene,
       world,
       camera,
       controls,
-      sun,
-      hemi,
-      ground,
+      stage,
       content: null,
       dirty: true,
       fitted: false,
@@ -808,9 +806,9 @@ export default function Viewer3D() {
       flight: null,
       glide: null,
       doorAnims: [],
-      pool,
       poolDirty: true,
       poolAt: 0,
+      readied: false,
       compiling: false,
       visible: false,
       highlighted: [],
@@ -827,6 +825,16 @@ export default function Viewer3D() {
       onWalking: () => {},
     }
     ctxRef.current = ctx
+    stage.onTier = (tier) => {
+      setTier(tier)
+      ctx.dirty = true
+      ctx.poolDirty = true
+      ctx.poolAt = 0
+    }
+    // The blue of what's selected isn't light in the room.
+    stage.onCapture = (taking) => {
+      for (const m of ctx.hlMats.values()) if (m instanceof THREE.MeshStandardMaterial) m.emissiveIntensity = taking ? 0 : HIGHLIGHT
+    }
     // Every turn the controls make (they also update from inside their own pointer handlers) goes round the selection:
     // a drag with the mouse or a finger. Turns made elsewhere (walking and looking with the keys, walking inside,
     // framing the home) are settled first, so they're taken as they are, not swung round it.
@@ -855,10 +863,10 @@ export default function Viewer3D() {
       },
     })
     ctx.nav = nav
-    if (import.meta.env.DEV) Object.assign(window, { __viewer: { ctx, nav } })
+    if (import.meta.env.DEV) Object.assign(window, { __viewer: { ctx, nav, updatePool: () => updatePool(ctx, true) } })
     setCapture3d(() => snapshot3d(ctx))
     setRenderSource(() => ({
-      objects: [ctx.content, ctx.ground].filter((o): o is THREE.Group | THREE.Mesh => !!o),
+      objects: [ctx.content, plainGround(ctx.stage.sky.ground)].filter((o): o is THREE.Group | THREE.Mesh => !!o),
       lights: ((ctx.content?.userData.lightHandles ?? []) as LightHandle[]).flatMap((h) => h.lights),
       camera: ctx.camera,
       ...(() => {
@@ -869,9 +877,8 @@ export default function Viewer3D() {
           focus: (inside ? ctx.camera.position : ctx.controls.target).clone(),
         }
       })(),
-      sun: ctx.sun,
-      // The sun is 2.4 × the daylight squared (see the light state below).
-      daylight: Math.sqrt(Math.max(0, ctx.sun.intensity) / 2.4),
+      sun: ctx.stage.sun,
+      daylight: useEditor.getState().settings.daylight,
       toneMapping: ctx.renderer.toneMapping,
       plain: () => {
         highlight(ctx, null)
@@ -888,7 +895,7 @@ export default function Viewer3D() {
       if (!w || !h) return
       ctx.slow = false
       ctx.frameMs = 0
-      renderer.setSize(w, h)
+      stage.resize(w, h)
       camera.aspect = w / h
       applyLens(ctx)
       applyInset(ctx)
@@ -899,7 +906,7 @@ export default function Viewer3D() {
 
     renderer.setAnimationLoop(() => {
       const dt = clock.getDelta()
-      if (!ctx.visible || ctx.compiling) return
+      if (!ctx.visible || ctx.compiling || stage.preparing) return
       const now = performance.now()
       if (nav.update(dt)) {
         ctx.dirty = true
@@ -932,35 +939,40 @@ export default function Viewer3D() {
           poseDoor(a.part, a.from + (a.to - a.from) * eased)
           return u < 1
         })
-        renderer.shadowMap.needsUpdate = true
+        stage.shadowsDirty()
+        // The light through it, once it's open or shut.
+        if (!ctx.doorAnims.length) stage.lightChanged()
         ctx.dirty = true
       }
       controls.update()
       if (ctx.poolDirty && now - ctx.poolAt > POOL_EVERY_MS) updatePool(ctx)
       // Lights handed over to other fixtures fade across.
-      if (ctx.pool.animating) {
-        ctx.pool.step(Math.min(dt, 0.1))
+      if (stage.pool.animating) {
+        stage.pool.step(Math.min(dt, 0.1))
+        renderer.shadowMap.needsUpdate = true
         ctx.dirty = true
       }
       // Frames too slow while moving: move at a lower resolution, sharp again once the camera stops.
       const moving = now - ctx.movedAt < 300
-      if (moving && ctx.dirty) ctx.frameMs = ctx.frameMs * 0.8 + Math.min(dt * 1000, 200) * 0.2
-      if (moving && ctx.frameMs > 28) ctx.slow = true
-      const ratio = moving && ctx.slow ? movingRatio() : fullRatio()
-      if (renderer.getPixelRatio() !== ratio) {
-        renderer.setPixelRatio(ratio)
-        ctx.dirty = true
+      if (moving && ctx.dirty) {
+        const ms = Math.min(dt * 1000, 200)
+        ctx.frameMs = ctx.frameMs * 0.8 + ms * 0.2
+        // Still too slow at a lower resolution: the view goes down a quality.
+        stage.moved(ms, ctx.slow)
       }
+      if (moving && ctx.frameMs > 26) ctx.slow = true
+      if (stage.setRatio(moving && ctx.slow ? MOVING_RATIO : 1)) ctx.dirty = true
       // A sheet coming up over the bottom of the view, or going: the view eases up above it, or back.
       if (ctx.insetNow !== ctx.inset) {
         const d = ctx.inset - ctx.insetNow
         ctx.insetNow = Math.abs(d) < 0.5 ? ctx.inset : ctx.insetNow + d * Math.min(1, dt * 9)
         applyInset(ctx)
       }
-      if (ctx.dirty) {
+      if (ctx.dirty || stage.busy) {
+        const moved = ctx.dirty
         ctx.dirty = false
-        renderer.render(scene, camera)
-        placeMarkers(ctx)
+        stage.frame(moved, moving, dt)
+        if (moved) placeMarkers(ctx)
       }
     })
 
@@ -971,8 +983,7 @@ export default function Viewer3D() {
       ro.disconnect()
       controls.dispose()
       ctx.content?.userData.dispose?.()
-      ground.geometry.dispose()
-      ;(ground.material as THREE.Material).dispose()
+      stage.dispose()
       renderer.dispose()
       renderer.domElement.remove()
       ctxRef.current = null
@@ -1124,6 +1135,8 @@ export default function Viewer3D() {
     applyLens(ctx)
   }, [lens])
 
+  useEffect(() => ctxRef.current?.stage.setSetting(quality), [quality])
+
   // Automatic tour: move on to the next viewpoint every few seconds.
   useEffect(() => {
     if (!playing || !visible) return
@@ -1243,45 +1256,29 @@ export default function Viewer3D() {
       ctx.fitted = false
     }
 
-    // Fit sun, shadow camera and ground to the content (world units are meters).
+    // Set out the sun, its shadow, the ground and the rooms' light for it (world units are meters).
     ctx.world.updateMatrixWorld(true)
-    const box = new THREE.Box3().setFromObject(content)
-    const center = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3())
-    const size = box.isEmpty() ? new THREE.Vector3(10, 3, 10) : box.getSize(new THREE.Vector3())
-    const r = Math.max(size.x, size.z, size.y) * 0.8 + 2
-    ctx.sun.position.set(center.x + r * 0.6, r * 1.4, center.z + r * 0.9)
-    ctx.sun.target.position.copy(center)
-    const cam = ctx.sun.shadow.camera
-    cam.left = cam.bottom = -r
-    cam.right = cam.top = r
-    cam.near = 0.1
-    cam.far = r * 5
-    cam.updateProjectionMatrix()
+    ctx.stage.setContent(content, (-SLAB - 0.5) * WORLD_SCALE)
     const walls = (content.userData.walls as THREE.Object3D[]) ?? []
     ctx.wallTop = walls.length ? walls.reduce((top, w) => Math.max(top, new THREE.Box3().setFromObject(w).max.y), -Infinity) + 0.05 : -Infinity
-    ctx.ground.scale.set(r * 8, r * 8, 1)
-    ctx.ground.position.set(center.x, (-SLAB - 0.5) * WORLD_SCALE, center.z)
 
     if (!ctx.fitted) {
       ctx.fitted = true
       frame('perspective')
     }
-    ctx.renderer.shadowMap.needsUpdate = true
     ctx.poolDirty = true
     ctx.poolAt = 0
     // The first time, compile the shaders in the background instead of freezing the page on the first frame.
-    if (!ctx.pool.group.userData.compiled) {
-      ctx.pool.group.userData.compiled = true
+    if (!ctx.readied) {
+      ctx.readied = true
       ctx.compiling = true
       updatePool(ctx, true)
-      ctx.renderer
-        .compileAsync(ctx.scene, ctx.camera)
-        .catch(() => {})
-        .finally(() => {
-          ctx.compiling = false
-          ctx.dirty = true
-          setCompiling(false)
-        })
+      void ctx.stage.prepare().then(() => {
+        ctx.compiling = false
+        ctx.dirty = true
+        setCompiling(false)
+        setTier(ctx.stage.tier)
+      })
     }
     ctx.dirty = true
     setBuilt((n) => n + 1)
@@ -1309,17 +1306,10 @@ export default function Viewer3D() {
       (id) => lightStates[id] ?? true,
       daylight,
     )
-    const t = Math.max(0, Math.min(1, daylight))
-    const dayBg = theme.dark ? '#141417' : '#eef2f6'
-    ctx.scene.background = mix('#070a12', dayBg, t)
-    ;(ctx.ground.material as THREE.MeshStandardMaterial).color.copy(mix('#0d0f14', theme.dark ? '#1f1f23' : '#e7e5e4', t))
-    ctx.hemi.intensity = 0.04 + (theme.dark ? 1.6 : 2.2) * t
-    mirrorDaylight(t)
-    ctx.sun.intensity = 2.4 * t * t
-    ctx.sun.castShadow = t > 0.15
-    ctx.renderer.shadowMap.needsUpdate = true
+    ctx.stage.setDay(daylight)
+    ctx.stage.shadowsDirty()
     updatePool(ctx, true)
-  }, [built, project, lightStates, daylight, theme])
+  }, [built, project, lightStates, daylight])
 
   // ---------- doors open or shut, kept as they were across rebuilds ----------
   useEffect(() => {
@@ -1330,7 +1320,7 @@ export default function Viewer3D() {
     ctx.content.traverse((o) => {
       if (o.userData.door) poseDoor(o, (closed[pickedId(o)] ?? o.userData.door.startOpen === false) ? 0 : 1)
     })
-    ctx.renderer.shadowMap.needsUpdate = true
+    ctx.stage.shadowsDirty()
     ctx.dirty = true
   }, [built])
 
@@ -1575,6 +1565,23 @@ export default function Viewer3D() {
                     <span>{t(LENSES[k].label)}</span>
                     <span className="text-xs text-muted-foreground">{t(LENSES[k].hint)}</span>
                   </span>
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{t('Picture quality')}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={quality} onValueChange={(v) => setSettings({ quality3d: v as QualitySetting })}>
+              <DropdownMenuRadioItem value="auto">
+                <span className="flex flex-col">
+                  <span>{t('Automatic')}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {quality === 'auto' && tier ? t('The most this device runs smoothly: {quality}', { quality: t(TIER_NAMES[tier]) }) : t('The most this device runs smoothly')}
+                  </span>
+                </span>
+              </DropdownMenuRadioItem>
+              {TIERS.map((k) => (
+                <DropdownMenuRadioItem key={k} value={k}>
+                  {t(TIER_NAMES[k])}
                 </DropdownMenuRadioItem>
               ))}
             </DropdownMenuRadioGroup>

@@ -7,7 +7,7 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { cutOut, inwardNormal, offsetEdges, pointInPolygon, projectOnSegment, signedArea } from '@/model/geometry'
+import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, projectOnSegment, signedArea } from '@/model/geometry'
 import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
@@ -83,8 +83,8 @@ function band(poly: Point[], y0: number, y1: number, facing: 'in' | 'out', keep?
 
 export function buildCeilings(floor: Floor, base: number, openings: Point[][] = []): THREE.Object3D[] {
   const H = base + floor.height
-  // Each room's ceiling in its color: the pieces of each color, merged into one mesh.
-  const painted = new Map<string, THREE.BufferGeometry[]>()
+  // Each room's ceiling, in its color: its pieces merged into one mesh, rooted in the room (lit by its light probes).
+  const painted = new Map<Room, THREE.BufferGeometry[]>()
   const gapGeos: THREE.BufferGeometry[] = []
   // A level of ceiling, less the stairs going up through it (`openings`).
   const level = (outer: Point[], holes: Point[][], y: number) => cutOut(outer, holes, openings).map((p) => ceilingPlane(p.outer, p.holes, y))
@@ -94,9 +94,8 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     // Around the columns in its walls.
     const room = ceilingRoom(plain, floor)
     const c = room.ceiling
-    const color = ceilingColor(plain)
-    if (!painted.has(color)) painted.set(color, [])
-    const geos = painted.get(color)!
+    const geos: THREE.BufferGeometry[] = []
+    painted.set(plain, geos)
     // Shadow gaps: the ceiling that meets the wall stops short of it, leaving a dark groove. Curtain pockets: it stops
     // further short, leaving a pocket up to the slab for the curtain track.
     const gaps = room.shadowGaps?.filter((i) => i < room.points.length) ?? []
@@ -175,13 +174,19 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     gapGeos.forEach((g) => g.dispose())
     if (merged) out.push(new THREE.Mesh(merged, new THREE.MeshStandardMaterial({ color: '#1c1917', roughness: 1 })))
   }
-  for (const [color, geos] of painted) {
+  const paints = new Map<string, THREE.MeshStandardMaterial>()
+  for (const [room, geos] of painted) {
     if (!geos.length) continue
     const merged = mergeGeometries(geos.map((g) => g.toNonIndexed()))
     geos.forEach((g) => g.dispose())
     if (merged) {
       merged.computeVertexNormals()
-      const m = new THREE.Mesh(merged, gypsum(color))
+      const color = ceilingColor(room)
+      if (!paints.has(color)) paints.set(color, gypsum(color))
+      const c = labelPoint(room.points)
+      merged.translate(-c.x, -(base + 120), -c.y)
+      const m = new THREE.Mesh(merged, paints.get(color))
+      m.position.set(c.x, base + 120, c.y)
       m.receiveShadow = true
       out.push(m)
     }

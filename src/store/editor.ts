@@ -60,6 +60,8 @@ export interface Settings {
   showCeilings: boolean
   /** 3D camera lens: how much of the scene fits in view. */
   lens3d: 'normal' | 'wide' | 'ultra'
+  /** 3D: how finely it's drawn; `auto`: as finely as this device manages (see three/quality). */
+  quality3d: 'auto' | 'light' | 'balanced' | 'high' | 'ultra'
   /** Plan: library categories (and 'Dimensions', 'Saved views') shown faded and not clickable. */
   faded: string[]
   /** Tracing over a background drawing: how solid the plan is drawn over it (1: solid), and the drawing over the plan. */
@@ -85,6 +87,7 @@ const defaultSettings: Settings = {
   daylight: 1,
   showCeilings: true,
   lens3d: 'normal',
+  quality3d: 'auto',
   faded: [],
 }
 

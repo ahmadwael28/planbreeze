@@ -47,6 +47,8 @@ export const POOL_SIZE = { spot: 12, point: 4, rect: 2, fill: 8 }
 const OTHER_ROOM = 3
 /** A light (or fill) that has a real one keeps it until another is this much closer (m). */
 const KEEP = 1.5
+/** How big a lamp is, for how soft its shadows are (its radius, m). */
+const LAMP = 0.045
 /** Handing a real light over to another fixture fades it out, and in, over this long (s). */
 const FADE = 0.4
 /**
@@ -79,13 +81,33 @@ export class LightPool {
   /** What should have a real light now, in order of importance. */
   private want = new Set<VirtualLight>()
   private wantRooms = new Set<PoolRoom>()
+  /** What the lamps' colors are turned by, where the picture itself isn't balanced (see film). */
+  readonly tint = new THREE.Color(1, 1, 1)
+  private gain: { lamp: number; fill: number }
   /** Still fading lights in or out. */
   animating = false
 
-  constructor() {
+  /**
+   * `shadows`: how many of the spots throw shadows (the first, which go to the nearest fixtures), at `mapSize` px;
+   * `bounced`: light bouncing off things is worked out as well (see roomLight).
+   */
+  constructor(shadows = 0, mapSize = 1024, bounced = false) {
+    // Light that's followed as it bounces does most of what a fill light stands in for.
+    this.gain = bounced ? { lamp: 0.55, fill: 0.45 } : { lamp: 1, fill: 1 }
     this.group.name = 'light pool'
     for (let i = 0; i < POOL_SIZE.spot; i++) {
       const l = new THREE.SpotLight(0xffffff, 0, 0, 0.5, 0.65, 2)
+      if (i < shadows) {
+        l.castShadow = true
+        l.shadow.mapSize.set(mapSize, mapSize)
+        l.shadow.autoUpdate = false
+        l.shadow.bias = -0.0006
+        l.shadow.normalBias = 0.012
+        l.shadow.radius = 2.5
+        // From just under the fixture, so its own housing doesn't shade it.
+        l.shadow.camera.near = 0.14
+        l.shadow.camera.far = 6
+      }
       this.group.add(l, l.target)
       this.slots.spot.push({ light: l, to: null, share: 0 })
     }
@@ -115,6 +137,33 @@ export class LightPool {
     this.want.clear()
     this.wantRooms.clear()
     this.animating = false
+  }
+
+  /** Draw the lamps' shadows again: something in the scene moved. */
+  shadowsDirty() {
+    for (const s of this.slots.spot) if (s.light.castShadow) (s.light as THREE.SpotLight).shadow.needsUpdate = true
+  }
+
+  /**
+   * Shine from a slightly different spot on each lamp (`u`, `v`: 0 … 1 across it), for a frame of a still picture:
+   * many of them make shadows as soft as a lamp's size makes them. `back`: from where they are again.
+   */
+  jitter(u: number, v: number, back: boolean) {
+    const r = Math.sqrt(u) * LAMP
+    const a = v * Math.PI * 2
+    const at = new THREE.Vector3()
+    for (const s of this.slots.spot) {
+      if (!s.light.castShadow || !s.to) continue
+      s.to.anchor.getWorldPosition(at)
+      s.light.position.set(at.x + (back ? 0 : Math.cos(a) * r), at.y, at.z + (back ? 0 : Math.sin(a) * r))
+      ;(s.light as THREE.SpotLight).shadow.needsUpdate = true
+      s.light.updateMatrixWorld()
+    }
+  }
+
+  dispose() {
+    this.group.removeFromParent()
+    for (const s of this.slots.spot) (s.light as THREE.SpotLight).dispose()
   }
 
   private all(): Slot<unknown>[] {
@@ -217,6 +266,7 @@ export class LightPool {
             l.angle = v.angle ?? 0.5
             l.penumbra = v.penumbra ?? 0.65
             l.target.position.set(at.x, at.y - 1, at.z)
+            l.shadow.needsUpdate = true
           } else if (l instanceof THREE.RectAreaLight) {
             l.quaternion.copy(v.anchor.getWorldQuaternion(q))
             l.width = v.width ?? 1
@@ -227,9 +277,9 @@ export class LightPool {
         (v) => (v.share = 0),
       )
       for (const s of this.slots[kind]) {
-        s.light.intensity = s.to ? s.to.intensity * s.share : 0
+        s.light.intensity = s.to ? s.to.intensity * s.share * this.gain.lamp : 0
         if (s.to) {
-          s.light.color.copy(s.to.color)
+          s.light.color.copy(s.to.color).multiply(this.tint)
           s.to.share = s.share
         }
       }
@@ -267,8 +317,8 @@ export class LightPool {
         s.light.intensity = 0
         continue
       }
-      s.light.intensity = (out.flux / (4 * Math.PI)) * (s.to.id === this.focusRoom ? FOCUS_FILL_GAIN : FILL_GAIN) * s.share
-      s.light.color.copy(out.color).multiplyScalar(1 / out.flux)
+      s.light.intensity = (out.flux / (4 * Math.PI)) * (s.to.id === this.focusRoom ? FOCUS_FILL_GAIN * this.gain.fill : FILL_GAIN) * s.share
+      s.light.color.copy(out.color).multiplyScalar(1 / out.flux).multiply(this.tint)
     }
     this.group.updateMatrixWorld(true)
     this.animating = busy

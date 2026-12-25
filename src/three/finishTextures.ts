@@ -11,6 +11,7 @@ import type { FloorPiece, Place } from '@/model/finishes'
 import { cellKey, cellRange, hasMix, tileGrid, tileIndex, tileStyle } from '@/model/tiles'
 import type { TileGrid } from '@/model/tiles'
 import type { Point, Room, Surface } from '@/model/types'
+import { dress, reliefOf } from './surfaces'
 
 /** A photo to lay instead of a color (decoded; see lib/images). */
 export type Photo = HTMLImageElement | undefined
@@ -18,7 +19,14 @@ export type Photo = HTMLImageElement | undefined
 /** The project's photos by id, decoded (for surfaces laid with several tiles). */
 export type Photos = (id: string | undefined) => Photo
 
-const cache = new Map<string, { texture: THREE.Texture; block: [number, number] }>()
+/** A finish drawn: its color, its relief and shine (if it's laid in pieces), and how much of it a repeat covers (cm). */
+interface Drawn {
+  texture: THREE.Texture
+  relief?: { normal: THREE.Texture; shine: THREE.Texture }
+  block: [number, number]
+}
+
+const cache = new Map<string, Drawn>()
 
 function random(seed: number) {
   let s = (seed * 2654435761) >>> 0 || 1
@@ -317,8 +325,79 @@ function piecePainter(ctx: CanvasRenderingContext2D, s: Surface, place: Place, f
   return Object.assign(draw, { joint: tile || slats ? joint : f.color })
 }
 
+/**
+ * How high each spot of a laid finish is, as greys: its joints low, each piece a touch higher or lower than the next, a
+ * plank's or a tile's edges eased, slats rounded; and on it, faintly, the grain and veins of its drawing.
+ */
+class Heights {
+  readonly canvas = document.createElement('canvas')
+  private ctx: CanvasRenderingContext2D
+  private joint: number
+  private slats: boolean
+
+  constructor(W: number, H: number, ppcm: number, f: ReturnType<typeof finishOf>) {
+    this.canvas.width = W
+    this.canvas.height = H
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!
+    this.slats = f.def.kind === 'slats'
+    this.joint = f.def.kind === 'tile' ? Math.max(1.6, (f.def.grout ?? 0.2) * ppcm) : Math.max(1.2, 0.14 * ppcm)
+    this.ctx.fillStyle = grey(JOINT)
+    this.ctx.fillRect(0, 0, W, H)
+  }
+
+  piece(piece: FloorPiece, ppcm: number, dx: number, dy: number) {
+    const { ctx } = this
+    const pts = piece.pts.map((p) => ({ x: p.x * ppcm + dx, y: p.y * ppcm + dy }))
+    ctx.beginPath()
+    pts.forEach((p, i) => (i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)))
+    ctx.closePath()
+    const level = 0.78 + (random(piece.id * 131 + 17)() - 0.5) * 0.1
+    if (this.slats) {
+      // Round across it.
+      const n = { x: -piece.axis.y, y: piece.axis.x }
+      const across = pts.map((p) => p.x * n.x + p.y * n.y)
+      const lo = Math.min(...across)
+      const hi = Math.max(...across)
+      const g = ctx.createLinearGradient(n.x * lo, n.y * lo, n.x * hi, n.y * hi)
+      for (const [t, h] of [[0, 0.35], [0.12, 0.66], [0.5, 0.82], [0.88, 0.66], [1, 0.35]]) g.addColorStop(t, grey(h))
+      ctx.fillStyle = g
+      ctx.fill()
+      return
+    }
+    ctx.fillStyle = grey(level)
+    ctx.fill()
+    // Down to the joint in two steps: an eased edge.
+    ctx.lineWidth = this.joint * 2.1
+    ctx.strokeStyle = grey((level + JOINT) / 2 + 0.12)
+    ctx.stroke()
+    ctx.lineWidth = this.joint
+    ctx.strokeStyle = grey(JOINT)
+    ctx.stroke()
+  }
+
+  /** Relief and shine, with the drawing's (`color`) own grain in them: `rough`, the finish's roughness. */
+  done(color: HTMLCanvasElement, rough: number, wood: boolean) {
+    const { width: w, height: h } = this.canvas
+    const drawn = color.getContext('2d')!.getImageData(0, 0, w, h).data
+    const img = this.ctx.getImageData(0, 0, w, h)
+    const k = wood ? 0.22 : 0.05
+    for (let i = 0; i < img.data.length; i += 4) {
+      if (img.data[i] < 120) continue
+      img.data[i] = Math.max(120, Math.min(255, img.data[i] + (drawn[i + 1] - 128) * k))
+    }
+    this.ctx.putImageData(img, 0, 0)
+    return reliefOf(this.canvas, wood || this.slats ? 1.5 : 1.8, (v) => (v < 0.42 ? 0.92 : Math.min(1, rough * (1.28 - (v - 0.42) * (wood ? 0.85 : 0.5)))))
+  }
+}
+
+const JOINT = 0.3
+const grey = (v: number) => {
+  const c = Math.round(v * 255)
+  return `rgb(${c},${c},${c})`
+}
+
 /** A shared texture for a finish, and the size (cm) one repeat of it covers. Null for paint. */
-export function surfaceTexture(s: Surface, place: Place = 'floor', photo?: Photo): { texture: THREE.Texture; block: [number, number] } | null {
+export function surfaceTexture(s: Surface, place: Place = 'floor', photo?: Photo): Drawn | null {
   const f = finishOf(s, place)
   if (f.def.kind === 'paint') return null
   const key = JSON.stringify([place, s.finish, f.color, f.size, f.pattern, f.design?.id, photo ? s.image : ''])
@@ -336,6 +415,7 @@ export function surfaceTexture(s: Surface, place: Place = 'floor', photo?: Photo
   const H = canvas.height
   const base = f.color
 
+  let heights: Heights | null = null
   if (!layout) {
     if (photo) {
       // A photo of a wallpaper or carpet: one repeat.
@@ -366,13 +446,18 @@ export function surfaceTexture(s: Surface, place: Place = 'floor', photo?: Photo
     ctx.fillStyle = draw.joint
     ctx.fillRect(0, 0, W, H)
     const style = { color: base, photo }
-    for (const p of layout.pieces) wrapped(W, H, (dx, dy) => draw(p, dx, dy, style))
+    heights = new Heights(W, H, ppcm, f)
+    for (const p of layout.pieces)
+      wrapped(W, H, (dx, dy) => {
+        draw(p, dx, dy, style)
+        heights!.piece(p, ppcm, dx, dy)
+      })
   }
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.anisotropy = 8
-  const out = { texture, block }
+  const out: Drawn = { texture, block, ...(heights && { relief: heights.done(canvas, f.roughness, f.def.kind === 'plank') }) }
   cache.set(key, out)
   return out
 }
@@ -384,11 +469,36 @@ export function surfaceTexture(s: Surface, place: Place = 'floor', photo?: Photo
 function laidTexture(s: Surface, place: Place, photo: Photo, u0: number, v0: number, grid?: TileGrid | null) {
   const tex = surfaceTexture(s, place, photo)
   if (!tex) return null
-  const t = tex.texture.clone()
-  t.userData.roomCopy = true
   // Tiles laid from their grid's corner (on a wall, placed for its cut tiles).
   const o = grid ? cornerInFrame(grid) : { x: 0, y: 0 }
-  return lay(t, surfaceLayout(s, place)?.angle ?? 0, tex.block, u0, v0, o.x, o.y)
+  const angle = surfaceLayout(s, place)?.angle ?? 0
+  const copy = (from: THREE.Texture) => {
+    const t = from.clone()
+    t.userData.roomCopy = true
+    return lay(t, angle, tex.block, u0, v0, o.x, o.y)
+  }
+  return { map: copy(tex.texture), normal: tex.relief && copy(tex.relief.normal), shine: tex.relief && copy(tex.relief.shine) }
+}
+
+type Laid = ReturnType<typeof laidTexture>
+
+/** A finish's material: its textures, or how a plain one feels close up. */
+function finished(s: Surface, place: Place, laid: Laid) {
+  const f = finishOf(s, place)
+  const m = new THREE.MeshStandardMaterial({ map: laid?.map ?? null, color: laid ? '#ffffff' : f.color, roughness: f.roughness, metalness: 0 })
+  if (laid?.normal && laid.shine) {
+    m.normalMap = laid.normal
+    m.normalScale.setScalar(0.55)
+    m.roughnessMap = laid.shine
+    m.roughness = 1
+  } else {
+    const drawn = m.map
+    dress(m, s.finish === 'carpet' ? 'knit' : f.def.kind === 'paper' ? 'weave' : s.finish === 'concrete' ? 'lacquer' : 'plaster')
+    // Its own drawing, not the feel's color; a papered or painted wall, faintly.
+    m.map = drawn
+    if (s.finish !== 'carpet') m.normalScale.multiplyScalar(0.5)
+  }
+  return m
 }
 
 /** Where a grid's corner is in its frame turned about the surface's start (not its own corner), as `lay` takes it. */
@@ -436,6 +546,7 @@ function mixedTexture(s: Surface, place: Place, g: TileGrid, pts: Point[], photo
   canvas.height = Math.max(8, Math.round(Hcm * ppcm))
   const ctx = canvas.getContext('2d')!
   const draw = piecePainter(ctx, s, place, f, ppcm, canvas.width, canvas.height)
+  const heights = new Heights(canvas.width, canvas.height, ppcm, f)
   ctx.fillStyle = draw.joint
   ctx.fillRect(0, 0, canvas.width, canvas.height)
   const styles = Array.from({ length: (s.mix?.length ?? 0) + 1 }, (_, k) => {
@@ -458,15 +569,20 @@ function mixedTexture(s: Surface, place: Place, g: TileGrid, pts: Point[], photo
         id: (((r * 31 + c * 17) % 97) + 97) % 97,
       }
       draw(piece, -x0 * ppcm, -y0 * ppcm, styles[tileIndex(s, cellKey({ c, r }))])
+      heights.piece(piece, ppcm, -x0 * ppcm, -y0 * ppcm)
     }
   }
   const texture = new THREE.CanvasTexture(canvas)
   texture.colorSpace = THREE.SRGBColorSpace
   texture.wrapS = texture.wrapT = THREE.RepeatWrapping
   texture.anisotropy = 8
-  texture.userData.roomCopy = true
+  const relief = heights.done(canvas, f.roughness, f.def.kind === 'plank')
   const o = cornerInFrame(g)
-  return lay(texture, g.angle, [Wcm, Hcm], u0, v0, x0 + o.x, y0 + o.y)
+  const place1 = (t: THREE.Texture) => {
+    t.userData.roomCopy = true
+    return lay(t, g.angle, [Wcm, Hcm], u0, v0, x0 + o.x, y0 + o.y)
+  }
+  return { map: place1(texture), normal: place1(relief.normal), shine: place1(relief.shine) }
 }
 
 /**
@@ -478,11 +594,10 @@ export function floorMaterial(room: Room, photo?: Photo, origin?: Point, photos?
   // Laid from the room's corner (or the corner of the whole space it's open to, so it runs on across).
   const o = origin ?? (({ minX, minY }) => ({ x: minX, y: minY }))(bbox(room.points))
   const g = photos && hasMix(floor) ? tileGrid(floor, 'floor') : null
-  const map = g
+  const laid = g
     ? mixedTexture(floor, 'floor', g, room.points.map((p) => ({ x: p.x - o.x, y: p.y - o.y })), photos!, o.x, -o.y)
     : laidTexture(floor, 'floor', photo, o.x, -o.y)
-  const f = finishOf(floor, 'floor')
-  return new THREE.MeshStandardMaterial({ map, color: map ? '#ffffff' : f.color, roughness: f.roughness, metalness: 0 })
+  return finished(floor, 'floor', laid)
 }
 
 /**
@@ -494,7 +609,7 @@ export function wallMaterial(s: Surface, photo?: Photo, extent?: { u0: number; u
   const grid = extent ? tileGrid(s, 'wall', extent) : null
   const g = grid && photos && hasMix(s) ? grid : null
   // Surface coordinates run along the wall and down from the floor (minus the height).
-  const map = g
+  const laid = g
     ? mixedTexture(s, 'wall', g, [
         { x: extent!.u0, y: -extent!.z0 },
         { x: extent!.u1, y: -extent!.z0 },
@@ -502,6 +617,5 @@ export function wallMaterial(s: Surface, photo?: Photo, extent?: { u0: number; u
         { x: extent!.u0, y: -extent!.z1 },
       ], photos!, 0, 0)
     : laidTexture(s, 'wall', photo, 0, 0, grid)
-  const f = finishOf(s, 'wall')
-  return new THREE.MeshStandardMaterial({ map, color: map ? '#ffffff' : f.color, roughness: f.roughness, metalness: 0 })
+  return finished(s, 'wall', laid)
 }
