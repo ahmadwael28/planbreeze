@@ -7,14 +7,15 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, projectOnSegment, signedArea } from '@/model/geometry'
+import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, signedArea } from '@/model/geometry'
 import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
 import type { FixtureKind } from '@/model/symbols'
 import type { Floor, PlanSymbol, Point, Room } from '@/model/types'
-import { washMap } from './furniture'
-import type { VirtualLight } from './lightPool'
+import type { CabinetLeds } from './furniture'
+import type { VirtualLight } from './lamps'
+import type { Shapes } from './modelStore'
 
 const CM = 0.01 // RectAreaLight sizes ignore parent scale, so they're given in meters
 
@@ -22,15 +23,13 @@ const CM = 0.01 // RectAreaLight sizes ignore parent scale, so they're given in 
 export interface LightHandle {
   floorId: string
   id: string
-  /** Its lights: virtual ones, lent a real light by the viewer's light pool when they matter (see lightPool). */
+  /** Its lights (see lamps). */
   lights: VirtualLight[]
   emissive: (THREE.MeshStandardMaterial | THREE.MeshLambertMaterial)[]
   /** Glow halos while building; `bakeGlows` then turns them into points of one shared cloud (`glowAt`, with colors). */
   glows: THREE.Sprite[]
   glowAt: number[]
   glowColors: THREE.Color[]
-  /** Soft washes of light on what it lights (strip lights), and how strong at full brightness. */
-  washes?: { m: THREE.Material; base: number }[]
 }
 
 export interface SwitchHandle {
@@ -238,6 +237,7 @@ interface Ctx {
 function lens(ctx: Ctx, geo: THREE.BufferGeometry) {
   const m = new THREE.MeshStandardMaterial({ color: '#ffffff', emissive: ctx.color, emissiveIntensity: 0, roughness: 0.4 })
   m.userData.lens = true // lit by the light state, so it's left alone when highlighting a selection
+  m.userData.lamp = true // its light is its lamp's: what it gives off isn't counted again
   ctx.handle.emissive.push(m)
   return new THREE.Mesh(geo, m)
 }
@@ -274,7 +274,7 @@ function glow(ctx: Ctx, size: number, x: number, y: number, z: number) {
 /** Overall calibration of fixture output against the day/night ambient light. */
 const OUTPUT = 0.7
 
-/** A fixture's light, as a virtual light at (x, y, z) in the group's frame (see lightPool). */
+/** A fixture's light, as a virtual light at (x, y, z) in the group's frame (see lamps). */
 function virtual(ctx: Ctx, g: THREE.Object3D, kind: VirtualLight['kind'], x: number, y: number, z: number, base: number, more: Partial<VirtualLight> = {}) {
   const anchor = new THREE.Object3D()
   anchor.position.set(x, y, z)
@@ -285,21 +285,54 @@ function virtual(ctx: Ctx, g: THREE.Object3D, kind: VirtualLight['kind'], x: num
   return v
 }
 
-/** Spot light shining straight down. */
-function spotLight(ctx: Ctx, g: THREE.Group, x: number, y: number, z: number, intensity: number, angle: number) {
-  virtual(ctx, g, 'spot', x, y, z, intensity, { angle, penumbra: 0.65 })
+/** Spot light shining straight down. `more`: how big it is, what of its own is under it… (m; see VirtualLight). */
+function spotLight(ctx: Ctx, g: THREE.Object3D, x: number, y: number, z: number, intensity: number, angle: number, more: Partial<VirtualLight> = {}) {
+  return virtual(ctx, g, 'spot', x, y, z, intensity, { angle, penumbra: 0.65, ...more })
 }
 
-/** Area light facing down (or up), `w` × `h` cm, centered at (x, y, z) in the group's frame. */
-function areaLight(ctx: Ctx, g: THREE.Group, w: number, h: number, x: number, y: number, z: number, intensity: number, up = false) {
+/** What an LED strip gives, straight out from it, for each meter of it (candela): about a downlight's light a meter. */
+const STRIP = 2.2
+/** How far a strip built into something lights (cm): what's right there; beyond it, what it's in is in the way. */
+const STRIP_REACH = 110
+
+/**
+ * An LED strip's light: `len` cm of it along `axis` (its frame's x, y or z), shining to one side of it (`way`), as a strip
+ * does: from all along it.
+ */
+function stripLight(ctx: Ctx, g: THREE.Object3D, len: number, at: [number, number, number], axis: 'x' | 'y' | 'z', way: [number, number, number], candela = STRIP, reach?: number) {
+  const wide = 1.2 * CM
+  const v = virtual(ctx, g, 'rect', ...at, candela / wide, { width: Math.max(len, 1.5) * CM, height: wide, reach })
+  const x = new THREE.Vector3(+(axis === 'x'), +(axis === 'y'), +(axis === 'z'))
+  const z = new THREE.Vector3(...way).normalize().negate()
+  v.anchor.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z))
+}
+
+/** Area light facing down, `w` × `h` cm, centered at (x, y, z) in the group's frame. */
+function areaLight(ctx: Ctx, g: THREE.Object3D, w: number, h: number, x: number, y: number, z: number, intensity: number) {
   const v = virtual(ctx, g, 'rect', x, y, z, intensity, { width: Math.max(w, 1) * CM, height: Math.max(h, 1) * CM })
-  v.anchor.rotation.x = up ? Math.PI / 2 : -Math.PI / 2
+  v.anchor.rotation.x = -Math.PI / 2
 }
 
-/** Light shining all around. */
-function pointLight(ctx: Ctx, g: THREE.Group, x: number, y: number, z: number, intensity: number) {
-  virtual(ctx, g, 'point', x, y, z, intensity)
+/** Light shining all around, from something `size` cm big (from its middle). */
+function pointLight(ctx: Ctx, g: THREE.Object3D, x: number, y: number, z: number, intensity: number, size: number) {
+  virtual(ctx, g, 'point', x, y, z, intensity, { size: size * CM, clear: (size + 2) * CM })
 }
+
+/**
+ * A shape for a fixture's parts, by all it's made from: kept from one build to the next (see ModelStore.shape), as a home
+ * has dozens of the same spots and switches, and an edit changes none of them. Never change one in place.
+ */
+let shape: Shapes = (_, make) => make()
+const shapeOf =
+  <A extends unknown[]>(name: string, make: new (...a: A) => THREE.BufferGeometry) =>
+  (...a: A) =>
+    shape(`${name} ${a.join()}`, () => new make(...a))
+const cylinderOf = shapeOf('cylinder', THREE.CylinderGeometry)
+const boxOf = shapeOf('box', THREE.BoxGeometry)
+const sphereOf = shapeOf('sphere', THREE.SphereGeometry)
+const torusOf = shapeOf('torus', THREE.TorusGeometry)
+const coneOf = shapeOf('cone', THREE.ConeGeometry)
+const roundedOf = shapeOf('rounded', RoundedBoxGeometry)
 
 const dark = () => new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.5, metalness: 0.3 })
 const white = () => new THREE.MeshStandardMaterial({ color: '#fafafa', roughness: 0.6 })
@@ -318,7 +351,7 @@ function mesh(geo: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 
 
 /** Flat ring lying in the ceiling plane. */
 function ring(r: number, tube: number, mat: THREE.Material, x: number, y: number, z: number) {
-  const m = mesh(new THREE.TorusGeometry(r, tube, 8, 40), mat, x, y, z)
+  const m = mesh(torusOf(r, tube, 8, 40), mat, x, y, z)
   m.rotation.x = Math.PI / 2
   return m
 }
@@ -326,29 +359,15 @@ function ring(r: number, tube: number, mat: THREE.Material, x: number, y: number
 /** Thin rod from a to b. */
 function rod(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: THREE.Material) {
   const len = a.distanceTo(b)
-  const m = mesh(new THREE.CylinderGeometry(r, r, len, 8), mat)
+  const m = mesh(cylinderOf(r, r, len, 8), mat)
   m.position.copy(a).add(b).multiplyScalar(0.5)
   m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())
   return m
 }
 
-/** A shadow gap's LED: high in the groove where the ceiling stops short of the walls, washing the walls below. */
-/** How bright every hidden LED strip is (cove, shadow gap, curtain pocket), and its wash. */
-const STRIP_OUTPUT = 18
-const STRIP_WASH = 0.45
-
-/** A quad with corners p0…p3 (world), its texture's top (v = 1) along p0–p1. */
-function quad(p: THREE.Vector3[]) {
-  const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.Float32BufferAttribute([p[0], p[1], p[2], p[0], p[2], p[3]].flatMap((v) => [v.x, v.y, v.z]), 3))
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 1, 1, 0, 0, 0], 2))
-  return geo
-}
-
 /**
  * A room's hidden LED strip, whichever it is (cove, hidden light, shadow gap or curtain pocket light): the same strip
- * and output, and when it shines down, a soft wash down the wall below, so it shows lit from anywhere, whether or not
- * it has one of the few real lights at the moment (see lightPool).
+ * and output, up over the ceiling from a cove, or down the wall below (a curtain, in a pocket) from the others.
  */
 function stripFixture(ctx: Ctx, room: Room, floor: Floor, base: number, sym: PlanSymbol): THREE.Group {
   const g = new THREE.Group()
@@ -358,35 +377,15 @@ function stripFixture(ctx: Ctx, room: Room, floor: Floor, base: number, sym: Pla
   // From a gap or pocket (or a hidden light's gap) the light comes out at its mouth.
   const inGroove = sym.type === 'gap-light' || sym.type === 'pocket-light' || hiddenLightInGap(room, sym)
   const mouth = inGroove ? gapDrops(room, sym).mouth : drop
-  const pts = room.points
-  const sa = signedArea(pts)
-  const washes = (ctx.handle.washes ??= [])
-  const washMat = () => {
-    const m = new THREE.MeshBasicMaterial({ color: ctx.color, map: washMap(), transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })
-    washes.push({ m, base: STRIP_WASH * ctx.brightness })
-    return m
-  }
-  for (const { a, b, edge } of runs) {
+  for (const { a, b } of runs) {
     const len = Math.hypot(b.x - a.x, b.y - a.y)
     if (len < 5) continue
     const seg = new THREE.Group()
     seg.position.set((a.x + b.x) / 2, y, (a.y + b.y) / 2)
     seg.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x)
-    seg.add(lens(ctx, new THREE.BoxGeometry(len, 1, 1.5)))
-    areaLight(ctx, seg, len, 4, 0, up ? 1 : -(mouth - drop) - 1, 0, STRIP_OUTPUT, up)
+    seg.add(lens(ctx, boxOf(len, 1, 1.5)))
+    stripLight(ctx, seg, len, [0, up ? 1 : -(mouth - drop) - 1, 0], 'x', [0, up ? 1 : -1, 0])
     g.add(seg)
-    const wa = pts[edge]
-    const wb = pts[(edge + 1) % pts.length]
-    if (!wa || !wb) continue
-    const n = inwardNormal(wa, wb, sa)
-    const V = (p: { x: number; y: number }, h: number, out = 0) => new THREE.Vector3(p.x + n.x * out, h, p.y + n.y * out)
-    if (!up) {
-      // Down the wall below, from where the light comes out.
-      const pa = projectOnSegment(a, wa, wb).point
-      const pb = projectOnSegment(b, wa, wb).point
-      const top = H - mouth
-      g.add(new THREE.Mesh(quad([V(pa, top, 0.5), V(pb, top, 0.5), V(pb, top - 75, 0.5), V(pa, top - 75, 0.5)]), washMat()))
-    }
   }
   return g
 }
@@ -399,29 +398,29 @@ const twoSided = <T extends THREE.Mesh>(m: T) => {
 
 /** A pendant light in one of its styles (see PENDANT_STYLES): radius r, shade height h, its bottom at `hang`. */
 function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, hang: number, top: number) {
-  const cord = (y: number, x = 0, z = 0) => g.add(mesh(new THREE.CylinderGeometry(0.3, 0.3, Math.max(1, top - y), 6), dark(), x, (top + y) / 2, z))
+  const cord = (y: number, x = 0, z = 0) => g.add(mesh(cylinderOf(0.3, 0.3, Math.max(1, top - y), 6), dark(), x, (top + y) / 2, z))
   const metal = style === 'drum' || style === 'lantern' || style === 'bell' ? brass() : dark()
-  g.add(mesh(new THREE.CylinderGeometry(5, 5, 2, 24), metal, 0, top - 1, 0)) // ceiling canopy
+  g.add(mesh(cylinderOf(5, 5, 2, 24), metal, 0, top - 1, 0)) // ceiling canopy
   switch (style) {
     case 'dome': {
       // A smooth metal half sphere, open at the bottom.
       cord(hang + h)
-      const shell = twoSided(mesh(new THREE.SphereGeometry(r, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), metal, 0, hang, 0))
+      const shell = twoSided(mesh(sphereOf(r, 40, 14, 0, Math.PI * 2, 0, Math.PI / 2), metal, 0, hang, 0))
       shell.scale.y = h / r
       g.add(shell)
-      g.add(lens(ctx, new THREE.SphereGeometry(3.5, 16, 12)).translateY(hang + h * 0.3))
+      g.add(lens(ctx, sphereOf(3.5, 16, 12)).translateY(hang + h * 0.3))
       g.add(glow(ctx, r * 2.2, 0, hang + 1, 0))
-      spotLight(ctx, g, 0, hang + h * 0.25, 0, 10, 0.8)
-      pointLight(ctx, g, 0, hang + h * 0.3, 0, 2)
+      // (Its shade's solid: all of it comes out under it.)
+      spotLight(ctx, g, 0, hang + h * 0.25, 0, 11, 1, { size: 0.035, clear: (h * 0.25 + 3) * CM })
       break
     }
     case 'globe': {
       // A frosted glass sphere glowing all over, on a small cap.
       cord(hang + 2 * r)
-      g.add(mesh(new THREE.CylinderGeometry(2.5, 3.5, 3, 20), brass(), 0, hang + 2 * r - 1, 0))
-      g.add(lens(ctx, new THREE.SphereGeometry(r, 32, 20)).translateY(hang + r))
+      g.add(mesh(cylinderOf(2.5, 3.5, 3, 20), brass(), 0, hang + 2 * r - 1, 0))
+      g.add(lens(ctx, sphereOf(r, 32, 20)).translateY(hang + r))
       g.add(glow(ctx, r * 3, 0, hang + r, 0))
-      pointLight(ctx, g, 0, hang + r, 0, 5)
+      pointLight(ctx, g, 0, hang + r, 0, 5, r)
       break
     }
     case 'ring': {
@@ -431,13 +430,13 @@ function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, 
         g.add(rod(new THREE.Vector3(0, top - 2, 0), new THREE.Vector3(Math.cos(a) * (r - 1.5), hang + 1.5, Math.sin(a) * (r - 1.5)), 0.12, dark()))
       }
       g.add(ring(r - 1.5, 1.6, dark(), 0, hang + 1.5, 0))
-      const glowRing = lens(ctx, new THREE.TorusGeometry(r - 1.5, 0.9, 10, 64))
+      const glowRing = lens(ctx, torusOf(r - 1.5, 0.9, 10, 64))
       glowRing.rotation.x = Math.PI / 2
       glowRing.position.y = hang + 0.6
       g.add(glowRing)
       g.add(glow(ctx, r * 2.4, 0, hang, 0))
-      spotLight(ctx, g, 0, hang, 0, 10, 1)
-      pointLight(ctx, g, 0, hang + 1, 0, 3)
+      spotLight(ctx, g, 0, hang, 0, 9, 1.45, { penumbra: 1, size: r * CM * 0.7 })
+      pointLight(ctx, g, 0, hang + 1, 0, 1, r)
       break
     }
     case 'cluster': {
@@ -450,21 +449,20 @@ function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, 
         const b = Math.max(6, r * 0.25)
         const y = hang + drop
         cord(y + 2 * b, x, z)
-        g.add(lens(ctx, new THREE.SphereGeometry(b, 20, 14)).translateX(x).translateY(y + b).translateZ(z))
+        g.add(lens(ctx, sphereOf(b, 20, 14)).translateX(x).translateY(y + b).translateZ(z))
         g.add(glow(ctx, b * 3, x, y + b, z))
       })
-      pointLight(ctx, g, 0, hang + 15, 0, 5)
-      spotLight(ctx, g, 0, hang + 5, 0, 6, 1)
+      pointLight(ctx, g, 0, hang + 15, 0, 7, r * 0.6)
       break
     }
     case 'drum': {
       // A fabric drum shade lit from inside, with rims at the top and bottom.
       cord(hang + h)
-      g.add(twoSided(lens(ctx, new THREE.CylinderGeometry(r, r, h, 48, 1, true)).translateY(hang + h / 2)))
+      g.add(twoSided(lens(ctx, cylinderOf(r, r, h, 48, 1, true)).translateY(hang + h / 2)))
       for (const y of [hang, hang + h]) g.add(ring(r, 0.4, metal, 0, y, 0))
       g.add(glow(ctx, r * 2.6, 0, hang + h / 2, 0))
-      pointLight(ctx, g, 0, hang + h / 2, 0, 4)
-      spotLight(ctx, g, 0, hang + 2, 0, 7, 0.9)
+      pointLight(ctx, g, 0, hang + h / 2, 0, 4, r)
+      spotLight(ctx, g, 0, hang + 2, 0, 7, 0.9, { size: r * CM * 0.5 })
       break
     }
     case 'lantern': {
@@ -477,15 +475,15 @@ function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, 
         [1, 1],
         [-1, 1],
       ]) {
-        g.add(mesh(new THREE.BoxGeometry(1.2, h, 1.2), metal, (x * s) / 2, hang + h / 2, (z * s) / 2))
+        g.add(mesh(boxOf(1.2, h, 1.2), metal, (x * s) / 2, hang + h / 2, (z * s) / 2))
       }
-      g.add(mesh(new THREE.BoxGeometry(s + 2, 1.5, s + 2), metal, 0, hang, 0))
-      const cap = mesh(new THREE.ConeGeometry(s * 0.78, 9, 4), metal, 0, hang + h + 4.5, 0)
+      g.add(mesh(boxOf(s + 2, 1.5, s + 2), metal, 0, hang, 0))
+      const cap = mesh(coneOf(s * 0.78, 9, 4), metal, 0, hang + h + 4.5, 0)
       cap.rotation.y = Math.PI / 4
       g.add(cap)
-      g.add(lens(ctx, new THREE.BoxGeometry(s - 1.5, h - 3, s - 1.5)).translateY(hang + h / 2))
+      g.add(lens(ctx, boxOf(s - 1.5, h - 3, s - 1.5)).translateY(hang + h / 2))
       g.add(glow(ctx, s * 2, 0, hang + h / 2, 0))
-      pointLight(ctx, g, 0, hang + h / 2, 0, 4)
+      pointLight(ctx, g, 0, hang + h / 2, 0, 4, s / 2)
       break
     }
     case 'bell': {
@@ -500,21 +498,20 @@ function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, 
         [r * 0.3, h],
       ].map(([x, y]) => new THREE.Vector2(x, y))
       g.add(twoSided(lens(ctx, new THREE.LatheGeometry(profile, 40)).translateY(hang)))
-      g.add(mesh(new THREE.CylinderGeometry(r * 0.3, r * 0.34, 4, 24), metal, 0, hang + h + 1, 0))
+      g.add(mesh(cylinderOf(r * 0.3, r * 0.34, 4, 24), metal, 0, hang + h + 1, 0))
       g.add(ring(r, 0.35, metal, 0, hang, 0))
       g.add(glow(ctx, r * 2.4, 0, hang + h * 0.4, 0))
-      spotLight(ctx, g, 0, hang + h * 0.4, 0, 9, 0.85)
-      pointLight(ctx, g, 0, hang + h * 0.45, 0, 3)
+      spotLight(ctx, g, 0, hang + h * 0.4, 0, 9, 0.85, { size: 0.03, clear: (h * 0.4 + 3) * CM })
+      pointLight(ctx, g, 0, hang + h * 0.45, 0, 3, r)
       break
     }
     default: {
       // Cone: an industrial metal cone, the bulb inside.
       cord(hang + h)
-      g.add(twoSided(mesh(new THREE.CylinderGeometry(4, r, h, 32, 1, true), dark(), 0, hang + h / 2, 0)))
-      g.add(lens(ctx, new THREE.SphereGeometry(4, 16, 12)).translateY(hang + h * 0.35))
+      g.add(twoSided(mesh(cylinderOf(4, r, h, 32, 1, true), dark(), 0, hang + h / 2, 0)))
+      g.add(lens(ctx, sphereOf(4, 16, 12)).translateY(hang + h * 0.35))
       g.add(glow(ctx, r * 2.2, 0, hang + 2, 0))
-      spotLight(ctx, g, 0, hang + h * 0.3, 0, 10, 0.75)
-      pointLight(ctx, g, 0, hang + h * 0.3, 0, 2.5)
+      spotLight(ctx, g, 0, hang + h * 0.3, 0, 12, 0.9, { size: 0.04, clear: (h * 0.3 + 3) * CM })
     }
   }
 }
@@ -529,16 +526,18 @@ export function buildFixture(
   floor: Floor,
   base: number,
   handles: { lights: LightHandle[]; switches: SwitchHandle[] },
+  shapes: Shapes,
 ): THREE.Object3D | null {
+  shape = shapes
   const pose = symbolPose(sym, floor.rooms)
   const pick = { floorId: floor.id, kind: 'symbol' as const, id: sym.id }
 
   if (kind === 'switch') {
     const g = new THREE.Group()
-    const plate = mesh(new RoundedBoxGeometry(8.5, 12.5, 1.2, 2, 0.45), white())
+    const plate = mesh(roundedOf(8.5, 12.5, 1.2, 2, 0.45), white())
     const indicator = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1 })
-    plate.add(mesh(new RoundedBoxGeometry(5.2, 7.6, 1, 2, 0.35), white(), 0, -0.8, 0.5)) // rocker
-    plate.add(mesh(new THREE.BoxGeometry(1.2, 1.2, 0.6), indicator, 0, 4.6, 0.8))
+    plate.add(mesh(roundedOf(5.2, 7.6, 1, 2, 0.35), white(), 0, -0.8, 0.5)) // rocker
+    plate.add(mesh(boxOf(1.2, 1.2, 0.6), indicator, 0, 4.6, 0.8))
     g.add(plate)
     g.position.set(pose.x, base + (sym.height || 110), pose.y)
     // Local +Z is the symbol's local +y, which points into the room; the plate sits on the wall behind.
@@ -580,17 +579,17 @@ export function buildFixture(
       // Sized by its diameter (16 cm by default), in the chosen frame finish.
       const s = (w || 16) / 16
       const trim = frameMat(sym, white)
-      g.add(mesh(new THREE.CylinderGeometry(5 * s, 5 * s, 1.2, 24), trim, 0, top - 0.6, 0))
+      g.add(mesh(cylinderOf(5 * s, 5 * s, 1.2, 24), trim, 0, top - 0.6, 0))
       g.add(ring(4.6 * s, 0.45, trim, 0, top - 1.2, 0)) // trim
-      g.add(mesh(new THREE.CylinderGeometry(3.6 * s, 2.8 * s, 2.2, 24, 1, true), dark(), 0, top - 1.6, 0)) // recessed reflector
-      g.add(lens(ctx, new THREE.CylinderGeometry(3.4 * s, 3.4 * s, 0.4, 24)).translateY(top - 1.3))
+      g.add(mesh(cylinderOf(3.6 * s, 2.8 * s, 2.2, 24, 1, true), dark(), 0, top - 1.6, 0)) // recessed reflector
+      g.add(lens(ctx, cylinderOf(3.4 * s, 3.4 * s, 0.4, 24)).translateY(top - 1.3))
       g.add(glow(ctx, 22 * s, 0, top - 3, 0))
       spotLight(ctx, g, 0, top - 2, 0, 12, 0.5)
       break
     }
     case 'profile': {
-      g.add(mesh(new THREE.BoxGeometry(w, 2, d), new THREE.MeshStandardMaterial({ color: '#a1a1aa', metalness: 0.6, roughness: 0.35 }), 0, top - 1, 0))
-      g.add(lens(ctx, new THREE.BoxGeometry(w - 2, 0.4, d - 2)).translateY(top - 2.2))
+      g.add(mesh(boxOf(w, 2, d), new THREE.MeshStandardMaterial({ color: '#a1a1aa', metalness: 0.6, roughness: 0.35 }), 0, top - 1, 0))
+      g.add(lens(ctx, boxOf(w - 2, 0.4, d - 2)).translateY(top - 2.2))
       areaLight(ctx, g, w, d, 0, top - 2.6, 0, 40)
       break
     }
@@ -605,61 +604,61 @@ export function buildFixture(
       if (style === 'recessed' || style === 'trimless') {
         // Its channel up in the ceiling: its open underside (and a trim round it) at the ceiling.
         y0 = top - 0.3
-        if (style === 'recessed') g.add(mesh(new THREE.BoxGeometry(w + 2, 0.25, p.w + 2.4), body, 0, top - 0.125, 0))
-        g.add(mesh(new THREE.BoxGeometry(w, 0.3, p.w), body, 0, top - 0.15, 0))
-        g.add(mesh(new THREE.BoxGeometry(w - 0.4, 0.31, p.w * 0.45), dark(), 0, top - 0.15, 0))
+        if (style === 'recessed') g.add(mesh(boxOf(w + 2, 0.25, p.w + 2.4), body, 0, top - 0.125, 0))
+        g.add(mesh(boxOf(w, 0.3, p.w), body, 0, top - 0.15, 0))
+        g.add(mesh(boxOf(w - 0.4, 0.31, p.w * 0.45), dark(), 0, top - 0.15, 0))
       } else {
         if (style === 'suspended') y0 = Math.min(top - p.h - 5, base + (sym.elevation ?? TRACK_HANG))
-        g.add(mesh(new THREE.BoxGeometry(w, p.h, p.w), body, 0, y0 + p.h / 2, 0))
+        g.add(mesh(boxOf(w, p.h, p.w), body, 0, y0 + p.h / 2, 0))
         if (style === 'suspended') {
           // On fine wires from a small canopy on the ceiling, near each end (and the middle of a long one).
           const xs = w > 300 ? [-w / 2 + 15, 0, w / 2 - 15] : [-w / 2 + 15, w / 2 - 15]
           for (const x of xs) {
-            g.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, top - y0 - p.h, 6), dark(), x, (top + y0 + p.h) / 2, 0))
-            g.add(mesh(new THREE.CylinderGeometry(2.5, 2.5, 1, 16), body, x, top - 0.5, 0))
+            g.add(mesh(cylinderOf(0.1, 0.1, top - y0 - p.h, 6), dark(), x, (top + y0 + p.h) / 2, 0))
+            g.add(mesh(cylinderOf(2.5, 2.5, 1, 16), body, x, top - 0.5, 0))
           }
         }
       }
       for (const m of sym.modules ?? []) {
         const x = m.offset - w / 2
         if (m.kind === 'spot') {
-          g.add(mesh(new THREE.CylinderGeometry(3, 3, 11, 20), body, x, y0 - 6, 0))
-          g.add(lens(ctx, new THREE.CylinderGeometry(2.4, 2.4, 0.4, 20)).translateX(x).translateY(y0 - 11.7))
+          g.add(mesh(cylinderOf(3, 3, 11, 20), body, x, y0 - 6, 0))
+          g.add(lens(ctx, cylinderOf(2.4, 2.4, 0.4, 20)).translateX(x).translateY(y0 - 11.7))
           g.add(glow(ctx, 16, x, y0 - 13, 0))
           spotLight(ctx, g, x, y0 - 12, 0, 14, 0.38)
         } else if (m.kind === 'linear') {
-          g.add(mesh(new THREE.BoxGeometry(36, 4, 5), body, x, y0 - 2, 0))
-          g.add(lens(ctx, new THREE.BoxGeometry(34, 0.4, 3.6)).translateX(x).translateY(y0 - 4.2))
+          g.add(mesh(boxOf(36, 4, 5), body, x, y0 - 2, 0))
+          g.add(lens(ctx, boxOf(34, 0.4, 3.6)).translateX(x).translateY(y0 - 4.2))
           areaLight(ctx, g, 34, 3.6, x, y0 - 4.5, 0, 45)
         } else if (m.kind === 'folding') {
           // A linear head on a hinge below the track, folded over to one side.
-          g.add(mesh(new THREE.BoxGeometry(3, 5, 2), body, x, y0 - 2.5, 0))
+          g.add(mesh(boxOf(3, 5, 2), body, x, y0 - 2.5, 0))
           const head = new THREE.Group()
           head.position.set(x, y0 - 6, 0)
           head.rotation.x = 0.6
-          head.add(mesh(new THREE.BoxGeometry(24, 2.5, 5), body, 0, 0, 0))
-          head.add(lens(ctx, new THREE.BoxGeometry(22, 0.4, 3.6)).translateY(-1.4))
+          head.add(mesh(boxOf(24, 2.5, 5), body, 0, 0, 0))
+          head.add(lens(ctx, boxOf(22, 0.4, 3.6)).translateY(-1.4))
+          areaLight(ctx, head, 22, 3.6, 0, -1.8, 0, 60)
           g.add(head)
-          spotLight(ctx, g, x, y0 - 8, 1, 12, 0.7)
         } else if (m.kind === 'washer') {
           // A housing off to one side of the track, its lens slanted to light the wall beside it.
-          g.add(mesh(new THREE.BoxGeometry(30, 6, 4), body, x, y0 - 3, p.w / 2 + 2))
-          const slant = lens(ctx, new THREE.BoxGeometry(28, 4, 0.4))
+          g.add(mesh(boxOf(30, 6, 4), body, x, y0 - 3, p.w / 2 + 2))
+          const slant = lens(ctx, boxOf(28, 4, 0.4))
           slant.position.set(x, y0 - 4, p.w / 2 + 4.3)
           slant.rotation.x = -0.6
           g.add(slant)
-          spotLight(ctx, g, x, y0 - 6, p.w / 2 + 6, 12, 1)
+          spotLight(ctx, g, x, y0 - 6, p.w / 2 + 6, 12, 1).anchor.rotation.x = -0.7
         } else if (m.kind === 'pendant') {
           // A small cylinder shade on its cord, half a metre below the track.
           const drop = 50
-          g.add(mesh(new THREE.CylinderGeometry(0.2, 0.2, drop, 6), dark(), x, y0 - drop / 2, 0))
-          g.add(mesh(new THREE.CylinderGeometry(3.5, 5, 12, 24), body, x, y0 - drop - 6, 0))
-          g.add(lens(ctx, new THREE.CylinderGeometry(4.6, 4.6, 0.4, 24)).translateX(x).translateY(y0 - drop - 12.2))
+          g.add(mesh(cylinderOf(0.2, 0.2, drop, 6), dark(), x, y0 - drop / 2, 0))
+          g.add(mesh(cylinderOf(3.5, 5, 12, 24), body, x, y0 - drop - 6, 0))
+          g.add(lens(ctx, cylinderOf(4.6, 4.6, 0.4, 24)).translateX(x).translateY(y0 - drop - 12.2))
           g.add(glow(ctx, 18, x, y0 - drop - 13, 0))
           spotLight(ctx, g, x, y0 - drop - 13, 0, 12, 0.7)
         } else {
-          g.add(mesh(new THREE.BoxGeometry(28, 6, 8), body, x, y0 - 3, 0))
-          for (const o of [-8, 0, 8]) g.add(lens(ctx, new THREE.CylinderGeometry(2, 2, 0.4, 16)).translateX(x + o).translateY(y0 - 6.2))
+          g.add(mesh(boxOf(28, 6, 8), body, x, y0 - 3, 0))
+          for (const o of [-8, 0, 8]) g.add(lens(ctx, cylinderOf(2, 2, 0.4, 16)).translateX(x + o).translateY(y0 - 6.2))
           spotLight(ctx, g, x, y0 - 7, 0, 16, 0.6)
         }
       }
@@ -671,11 +670,11 @@ export function buildFixture(
     case 'linear-pendant': {
       const h = sym.height || 8
       for (const x of [-w / 2 + 10, w / 2 - 10]) {
-        g.add(mesh(new THREE.CylinderGeometry(3, 3, 1.5, 16), dark(), x, top - 0.75, 0))
-        g.add(mesh(new THREE.CylinderGeometry(0.25, 0.25, Math.max(1, top - (hang + h)), 6), dark(), x, (top + hang + h) / 2, 0))
+        g.add(mesh(cylinderOf(3, 3, 1.5, 16), dark(), x, top - 0.75, 0))
+        g.add(mesh(cylinderOf(0.25, 0.25, Math.max(1, top - (hang + h)), 6), dark(), x, (top + hang + h) / 2, 0))
       }
-      g.add(mesh(new THREE.BoxGeometry(w, h, d), dark(), 0, hang + h / 2, 0))
-      g.add(lens(ctx, new THREE.BoxGeometry(w - 4, 0.4, d - 4)).translateY(hang - 0.2))
+      g.add(mesh(boxOf(w, h, d), dark(), 0, hang + h / 2, 0))
+      g.add(lens(ctx, boxOf(w - 4, 0.4, d - 4)).translateY(hang - 0.2))
       areaLight(ctx, g, w - 4, d - 4, 0, hang - 0.5, 0, 45)
       break
     }
@@ -688,12 +687,12 @@ export function buildFixture(
       }
       const r = (w / 2) * 0.75
       const brass = new THREE.MeshStandardMaterial({ color: '#b08d57', metalness: 0.8, roughness: 0.3 })
-      g.add(mesh(new THREE.CylinderGeometry(0.6, 0.6, Math.max(1, top - (hang + h)), 8), brass, 0, (top + hang + h) / 2, 0))
-      g.add(mesh(new THREE.CylinderGeometry(6, 6, 2, 24), brass, 0, top - 1, 0)) // canopy
-      g.add(mesh(new THREE.SphereGeometry(3, 16, 12), brass, 0, hang + h * 0.3, 0)) // hub
-      g.add(mesh(new THREE.ConeGeometry(2, 5, 12), brass, 0, hang + h * 0.3 - 5, 0).rotateX(Math.PI)) // finial
-      g.add(mesh(new THREE.CylinderGeometry(0.8, 0.8, h * 0.7, 8), brass, 0, hang + h * 0.55, 0))
-      const ring = mesh(new THREE.TorusGeometry(r, 0.8, 8, 48), brass, 0, hang + h * 0.3, 0)
+      g.add(mesh(cylinderOf(0.6, 0.6, Math.max(1, top - (hang + h)), 8), brass, 0, (top + hang + h) / 2, 0))
+      g.add(mesh(cylinderOf(6, 6, 2, 24), brass, 0, top - 1, 0)) // canopy
+      g.add(mesh(sphereOf(3, 16, 12), brass, 0, hang + h * 0.3, 0)) // hub
+      g.add(mesh(coneOf(2, 5, 12), brass, 0, hang + h * 0.3 - 5, 0).rotateX(Math.PI)) // finial
+      g.add(mesh(cylinderOf(0.8, 0.8, h * 0.7, 8), brass, 0, hang + h * 0.55, 0))
+      const ring = mesh(torusOf(r, 0.8, 8, 48), brass, 0, hang + h * 0.3, 0)
       ring.rotation.x = Math.PI / 2
       g.add(ring)
       for (let i = 0; i < 6; i++) {
@@ -704,28 +703,33 @@ export function buildFixture(
         const hub = new THREE.Vector3(0, hang + h * 0.3, 0)
         const elbow = new THREE.Vector3(x * 0.55, hang + h * 0.3 - 6, z * 0.55)
         g.add(rod(hub, elbow, 0.5, brass), rod(elbow, new THREE.Vector3(x, hang + h * 0.3, z), 0.5, brass))
-        g.add(mesh(new THREE.CylinderGeometry(2.4, 1.4, 3, 12), brass, x, hang + h * 0.3 + 1.5, z))
-        g.add(lens(ctx, new THREE.SphereGeometry(3, 12, 10)).translateX(x).translateY(hang + h * 0.3 + 5).translateZ(z))
+        g.add(mesh(cylinderOf(2.4, 1.4, 3, 12), brass, x, hang + h * 0.3 + 1.5, z))
+        g.add(lens(ctx, sphereOf(3, 12, 10)).translateX(x).translateY(hang + h * 0.3 + 5).translateZ(z))
         g.add(glow(ctx, 18, x, hang + h * 0.3 + 5, z))
       }
-      pointLight(ctx, g, 0, hang + h * 0.35, 0, 9)
+      pointLight(ctx, g, 0, hang + h * 0.35, 0, 9, r * 0.5)
       break
     }
     case 'ceiling': {
-      g.add(mesh(new THREE.CylinderGeometry(w / 2, w / 2, 5, 32), white(), 0, top - 2.5, 0))
+      g.add(mesh(cylinderOf(w / 2, w / 2, 5, 32), white(), 0, top - 2.5, 0))
       g.add(ring(w / 2 - 0.6, 0.7, white(), 0, top - 5, 0)) // rim
-      g.add(lens(ctx, new THREE.CylinderGeometry(w / 2 - 2, w / 2 - 2, 0.4, 32)).translateY(top - 5.2))
+      g.add(lens(ctx, cylinderOf(w / 2 - 2, w / 2 - 2, 0.4, 32)).translateY(top - 5.2))
       g.add(glow(ctx, w * 1.6, 0, top - 8, 0))
-      pointLight(ctx, g, 0, top - 15, 0, 6)
+      // Flat on the ceiling: down and out, none of it back up.
+      spotLight(ctx, g, 0, top - 5.5, 0, 11, 1.5, { penumbra: 1, size: (w / 2) * CM })
       break
     }
     case 'wall': {
       const h = sym.height || 25
-      g.add(mesh(new RoundedBoxGeometry(w * 0.6, h, 4, 2, 1), dark(), 0, hang + h / 2, -d / 2 + 2))
+      g.add(mesh(roundedOf(w * 0.6, h, 4, 2, 1), dark(), 0, hang + h / 2, -d / 2 + 2))
       // Half cylinder bulging into the room (+Z).
-      g.add(lens(ctx, new THREE.CylinderGeometry(w / 2, w / 2, h * 0.8, 24, 1, false, -Math.PI / 2, Math.PI)).translateY(hang + h / 2).translateZ(-d / 2 + 3))
+      g.add(lens(ctx, cylinderOf(w / 2, w / 2, h * 0.8, 24, 1, false, -Math.PI / 2, Math.PI)).translateY(hang + h / 2).translateZ(-d / 2 + 3))
       g.add(glow(ctx, 40, 0, hang + h / 2, 4))
-      pointLight(ctx, g, 0, hang + h / 2, 12 - d / 2, 3)
+      // Out into the room through its shade, and out of its top and bottom, up and down the wall it's on.
+      stripLight(ctx, g, h * 0.8, [0, hang + h / 2, 4 - d / 2], 'y', [0, 0, 1], 420 / Math.max(10, h))
+      const open = { penumbra: 1, size: 4 * CM, clear: h * CM }
+      spotLight(ctx, g, 0, hang + h * 0.8, 9 - d / 2, 1.6, 1.15, open).anchor.rotation.x = Math.PI
+      spotLight(ctx, g, 0, hang + h * 0.2, 9 - d / 2, 1.6, 1.15, open)
       break
     }
   }
@@ -742,28 +746,28 @@ export function buildFixture(
 }
 
 /**
- * A cabinet's LED lighting (display cabinet, sideboard, coffee corner): lit strips and the spot lights they make, in
- * the cabinet's frame, switched like any light (see applyLightState).
+ * A cabinet's LED lighting (display cabinet, sideboard, coffee corner, niche, mirror): its strips and lamps, in the
+ * cabinet's frame, switched like any light (see applyLightState).
  */
 export function cabinetLights(
   sym: PlanSymbol,
-  leds: {
-    strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' | 'z' }[]
-    spots: { x: number; y: number; z: number; angle: number; intensity: number }[]
-    lenses?: THREE.BufferGeometry[]
-    halos?: { geo: THREE.BufferGeometry; map: THREE.Texture }[]
-  },
+  leds: CabinetLeds,
   floor: Floor,
   room: string | undefined,
   handles: { lights: LightHandle[] },
+  shapes: Shapes,
 ): THREE.Group {
+  shape = shapes
   const handle: LightHandle = { floorId: floor.id, id: sym.id, lights: [], emissive: [], glows: [], glowAt: [], glowColors: [] }
   const ctx: Ctx = { color: new THREE.Color(lightHex(sym.light)), brightness: sym.light?.brightness ?? 1, handle, room }
   handles.lights.push(handle)
   const g = new THREE.Group()
   for (const s of leds.strips) {
-    const geo = s.axis === 'x' ? new THREE.BoxGeometry(s.len, 0.6, 1) : s.axis === 'z' ? new THREE.BoxGeometry(1, 0.6, s.len) : new THREE.BoxGeometry(1, s.len, 0.6)
-    g.add(lens(ctx, geo).translateX(s.x).translateY(s.y).translateZ(s.z))
+    if (!s.unseen) {
+      const geo = s.axis === 'x' ? boxOf(s.len, 0.6, 1) : s.axis === 'z' ? boxOf(1, 0.6, s.len) : boxOf(1, s.len, 0.6)
+      g.add(lens(ctx, geo).translateX(s.x).translateY(s.y).translateZ(s.z))
+    }
+    if (s.candela !== 0) stripLight(ctx, g, s.len, [s.x, s.y, s.z], s.axis, s.way ?? [0, -1, 0], s.candela, (s.reach ?? STRIP_REACH) * CM)
   }
   for (const geo of leds.lenses ?? []) g.add(lens(ctx, geo))
   for (const h of leds.halos ?? []) g.add(halo(ctx, h.geo, h.map))
@@ -779,52 +783,59 @@ function chandelier(ctx: Ctx, g: THREE.Group, style: string, r: number, h: numbe
   const chrome = new THREE.MeshStandardMaterial({ color: '#d4d4d8', metalness: 0.9, roughness: 0.2 })
   const gold = brass()
   const black = dark()
-  const merged = (geos: THREE.BufferGeometry[], mat: THREE.Material) => {
+  const merged = (geos: THREE.BufferGeometry[]) => {
     const geo = mergeGeometries(geos.map((x) => (x.index ? x.toNonIndexed() : x)))
     geos.forEach((x) => x.dispose())
-    return new THREE.Mesh(geo!, mat)
+    return geo!
   }
   const at = (geo: THREE.BufferGeometry, x: number, y: number, z: number) => geo.translate(x, y, z)
   switch (style) {
     case 'crystal': {
       // Tiers of crystal drops hanging from chrome rings, candle bulbs on top.
-      g.add(mesh(new THREE.CylinderGeometry(6, 6, 2, 24), chrome, 0, top - 1, 0))
-      g.add(mesh(new THREE.CylinderGeometry(0.5, 0.5, Math.max(1, top - (hang + h)), 8), chrome, 0, (top + hang + h) / 2, 0))
-      g.add(mesh(new THREE.CylinderGeometry(0.8, 0.8, h, 8), chrome, 0, hang, 0))
-      const crystal = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.1, roughness: 0.02, transparent: true, opacity: 0.75, emissive: '#ffffff', emissiveIntensity: 0.15 })
-      const drops: THREE.BufferGeometry[] = []
+      g.add(mesh(cylinderOf(6, 6, 2, 24), chrome, 0, top - 1, 0))
+      g.add(mesh(cylinderOf(0.5, 0.5, Math.max(1, top - (hang + h)), 8), chrome, 0, (top + hang + h) / 2, 0))
+      g.add(mesh(cylinderOf(0.8, 0.8, h, 8), chrome, 0, hang, 0))
+      const crystal = new THREE.MeshStandardMaterial({ color: '#f8fafc', metalness: 0.1, roughness: 0.02, transparent: true, opacity: 0.75, emissive: ctx.color, emissiveIntensity: 0 })
+      // (Full of its candles' light, while they're on.)
+      crystal.userData.lens = crystal.userData.lamp = true
+      crystal.userData.lit = 0.15
+      ctx.handle.emissive.push(crystal)
       const tiers = [
         [1, h * 0.75],
         [0.72, h * 0.45],
         [0.42, h * 0.15],
       ] as const
-      for (const [f, y] of tiers) {
-        const rr = r * f
-        g.add(ring(rr, 0.5, chrome, 0, hang + y, 0))
-        const n = Math.max(10, Math.round(rr * 0.9))
-        for (let i = 0; i < n; i++) {
-          const a = (i / n) * Math.PI * 2
-          const len = 6 + (i % 3) * 3
-          drops.push(at(new THREE.OctahedronGeometry(1.4), Math.cos(a) * rr, hang + y - len, Math.sin(a) * rr))
-          drops.push(at(new THREE.CylinderGeometry(0.15, 0.15, len, 4), Math.cos(a) * rr, hang + y - len / 2, Math.sin(a) * rr))
+      for (const [f, y] of tiers) g.add(ring(r * f, 0.5, chrome, 0, hang + y, 0))
+      const drops = () => {
+        const all: THREE.BufferGeometry[] = []
+        for (const [f, y] of tiers) {
+          const rr = r * f
+          const n = Math.max(10, Math.round(rr * 0.9))
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2
+            const len = 6 + (i % 3) * 3
+            all.push(at(new THREE.OctahedronGeometry(1.4), Math.cos(a) * rr, hang + y - len, Math.sin(a) * rr))
+            all.push(at(new THREE.CylinderGeometry(0.15, 0.15, len, 4), Math.cos(a) * rr, hang + y - len / 2, Math.sin(a) * rr))
+          }
         }
+        return merged(all)
       }
-      g.add(merged(drops, crystal))
+      g.add(mesh(shape(`drops ${r} ${h} ${hang}`, drops), crystal))
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2
         const x = Math.cos(a) * r
         const z = Math.sin(a) * r
-        g.add(mesh(new THREE.CylinderGeometry(1.2, 1.2, 6, 10), chrome, x, hang + h * 0.75 + 3, z))
-        g.add(lens(ctx, new THREE.SphereGeometry(2.2, 10, 8)).translateX(x).translateY(hang + h * 0.75 + 8).translateZ(z))
+        g.add(mesh(cylinderOf(1.2, 1.2, 6, 10), chrome, x, hang + h * 0.75 + 3, z))
+        g.add(lens(ctx, sphereOf(2.2, 10, 8)).translateX(x).translateY(hang + h * 0.75 + 8).translateZ(z))
         g.add(glow(ctx, 14, x, hang + h * 0.75 + 8, z))
       }
-      pointLight(ctx, g, 0, hang + h * 0.5, 0, 9)
+      pointLight(ctx, g, 0, hang + h * 0.5, 0, 9, r * 0.6)
       break
     }
     case 'led-rings':
     case 'led-tilted': {
       // Glowing rings on thin wires: stacked level, or tilted around one another.
-      g.add(mesh(new THREE.CylinderGeometry(7, 7, 1.5, 32), black, 0, top - 0.75, 0))
+      g.add(mesh(cylinderOf(7, 7, 1.5, 32), black, 0, top - 0.75, 0))
       const rings = [
         [1, 0, 0, 0],
         [0.72, h * 0.35, 0.5, 0.2],
@@ -836,10 +847,10 @@ function chandelier(ctx: Ctx, g: THREE.Group, style: string, r: number, h: numbe
         const holder = new THREE.Group()
         holder.position.y = y
         if (style === 'led-tilted') holder.rotation.set(tx, i * 1.1, tz)
-        const band = new THREE.Mesh(new THREE.TorusGeometry(rr, 1.1, 10, 72), gold)
+        const band = new THREE.Mesh(torusOf(rr, 1.1, 10, 72), gold)
         band.rotation.x = Math.PI / 2
         holder.add(band)
-        const lit = lens(ctx, new THREE.TorusGeometry(rr, 0.7, 8, 72))
+        const lit = lens(ctx, torusOf(rr, 0.7, 8, 72))
         lit.rotation.x = Math.PI / 2
         lit.position.y = -0.9
         holder.add(lit)
@@ -853,62 +864,61 @@ function chandelier(ctx: Ctx, g: THREE.Group, style: string, r: number, h: numbe
         }
       })
       g.add(glow(ctx, r * 2.4, 0, hang + h * 0.3, 0))
-      pointLight(ctx, g, 0, hang + h * 0.3, 0, 6)
-      spotLight(ctx, g, 0, hang, 0, 8, 1.1)
+      pointLight(ctx, g, 0, hang + h * 0.3, 0, 9, r * 0.6)
       break
     }
     case 'led-cascade': {
       // Glowing tubes of different lengths hanging from a round plate, in a spiral.
-      g.add(mesh(new THREE.CylinderGeometry(r, r, 2, 48), gold, 0, top - 1, 0))
+      g.add(mesh(cylinderOf(r, r, 2, 48), gold, 0, top - 1, 0))
       const n = Math.max(12, Math.round(r * 0.6))
-      const tubes: THREE.BufferGeometry[] = []
-      const wires: THREE.BufferGeometry[] = []
       const span = top - hang
-      for (let i = 0; i < n; i++) {
+      const runs = Array.from({ length: n }, (_, i) => {
         const a = i * 2.4
         const rr = r * 0.9 * Math.sqrt((i + 0.5) / n)
         const x = Math.cos(a) * rr
         const z = Math.sin(a) * rr
         // Longest in the middle, shorter outward.
         const len = Math.max(20, h * (1 - rr / r) + 15)
-        const bottom = top - Math.min(span, h + 20) + (h - len) * 0.6
-        tubes.push(at(new THREE.CylinderGeometry(0.9, 0.9, len, 8), x, bottom + len / 2, z))
-        wires.push(at(new THREE.CylinderGeometry(0.06, 0.06, top - 2 - (bottom + len), 3), x, (top - 2 + bottom + len) / 2, z))
-      }
-      const lit = lens(ctx, new THREE.BufferGeometry())
-      lit.geometry = mergeGeometries(tubes.map((t) => t.toNonIndexed()))!
-      tubes.forEach((t) => t.dispose())
-      g.add(lit)
-      g.add(merged(wires, black))
+        return { x, z, len, bottom: top - Math.min(span, h + 20) + (h - len) * 0.6 }
+      })
+      const tubes = () => merged(runs.map(({ x, z, len, bottom }) => at(new THREE.CylinderGeometry(0.9, 0.9, len, 8), x, bottom + len / 2, z)))
+      const wires = () => merged(runs.map(({ x, z, len, bottom }) => at(new THREE.CylinderGeometry(0.06, 0.06, top - 2 - (bottom + len), 3), x, (top - 2 + bottom + len) / 2, z)))
+      g.add(lens(ctx, shape(`tubes ${r} ${h} ${hang} ${top}`, tubes)))
+      g.add(mesh(shape(`wires ${r} ${h} ${hang} ${top}`, wires), black))
       g.add(glow(ctx, r * 2.2, 0, hang + h * 0.5, 0))
-      pointLight(ctx, g, 0, hang + h * 0.5, 0, 7)
-      spotLight(ctx, g, 0, hang, 0, 7, 1.1)
+      pointLight(ctx, g, 0, hang + h * 0.5, 0, 9, r * 0.6)
       break
     }
     default: {
       // Sputnik: rods out in all directions from a ball, a bulb on each end.
       const cy = hang + h / 2
-      g.add(mesh(new THREE.CylinderGeometry(6, 6, 2, 24), gold, 0, top - 1, 0))
-      g.add(mesh(new THREE.CylinderGeometry(0.6, 0.6, Math.max(1, top - cy), 8), gold, 0, (top + cy) / 2, 0))
-      g.add(mesh(new THREE.SphereGeometry(4, 20, 14), gold, 0, cy, 0))
-      const rods: THREE.BufferGeometry[] = []
+      g.add(mesh(cylinderOf(6, 6, 2, 24), gold, 0, top - 1, 0))
+      g.add(mesh(cylinderOf(0.6, 0.6, Math.max(1, top - cy), 8), gold, 0, (top + cy) / 2, 0))
+      g.add(mesh(sphereOf(4, 20, 14), gold, 0, cy, 0))
       const n = 14
-      for (let i = 0; i < n; i++) {
+      const ways = Array.from({ length: n }, (_, i) => {
         // Spread evenly over a sphere.
         const yy = 1 - (2 * (i + 0.5)) / n
         const rad = Math.sqrt(1 - yy * yy) * 0.9
         const a = i * 2.4
-        const dir = new THREE.Vector3(Math.cos(a) * rad, yy * 0.6, Math.sin(a) * rad).normalize()
+        return new THREE.Vector3(Math.cos(a) * rad, yy * 0.6, Math.sin(a) * rad).normalize()
+      })
+      const rods = () =>
+        merged(
+          ways.map((dir) => {
+            const geo = new THREE.CylinderGeometry(0.4, 0.4, r - 6, 6)
+            geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
+            const mid = dir.clone().multiplyScalar((r - 6) / 2).add(new THREE.Vector3(0, cy, 0))
+            return at(geo, mid.x, mid.y, mid.z)
+          }),
+        )
+      for (const dir of ways) {
         const end = dir.clone().multiplyScalar(r - 4).add(new THREE.Vector3(0, cy, 0))
-        const geo = new THREE.CylinderGeometry(0.4, 0.4, r - 6, 6)
-        geo.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir))
-        const mid = dir.clone().multiplyScalar((r - 6) / 2).add(new THREE.Vector3(0, cy, 0))
-        rods.push(at(geo, mid.x, mid.y, mid.z))
-        g.add(lens(ctx, new THREE.SphereGeometry(2.2, 10, 8)).translateX(end.x).translateY(end.y).translateZ(end.z))
+        g.add(lens(ctx, sphereOf(2.2, 10, 8)).translateX(end.x).translateY(end.y).translateZ(end.z))
       }
-      g.add(merged(rods, gold))
+      g.add(mesh(shape(`rods ${r} ${cy}`, rods), gold))
       g.add(glow(ctx, r * 2.2, 0, cy, 0))
-      pointLight(ctx, g, 0, cy, 0, 8)
+      pointLight(ctx, g, 0, cy, 0, 8, r * 0.6)
     }
   }
 }
@@ -941,6 +951,8 @@ void main() {
   #include <colorspace_fragment>
 }`
 
+let glowMaterial: THREE.ShaderMaterial | undefined
+
 /**
  * All the fixtures' glow halos as one cloud of points: one draw call instead of one per sprite. Each light handle
  * keeps the indices of its points and their colors, to switch them with its lights (see applyLightState).
@@ -968,17 +980,19 @@ export function bakeGlows(root: THREE.Object3D, handles: LightHandle[]) {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(size.length * 3), 3))
   geo.setAttribute('size', new THREE.Float32BufferAttribute(size, 1))
-  const material = new THREE.ShaderMaterial({
+  // The same one for every scene: thrown away with the last, its shader would be compiled again at every edit.
+  const material = (glowMaterial ??= new THREE.ShaderMaterial({
     uniforms: { opacity: { value: 0.5 }, halfHeight: { value: 400 } },
     vertexShader: glowVertex,
     fragmentShader: glowFragment,
     blending: THREE.AdditiveBlending,
     transparent: true,
     depthWrite: false,
-  })
+  }))
   const cloud = new THREE.Points(geo, material)
   const buf = new THREE.Vector2()
-  cloud.onBeforeRender = (renderer) => (material.uniforms.halfHeight.value = renderer.getDrawingBufferSize(buf).y / 2)
+  // By what it is drawn to: the exposure is read from a tiny picture, which they would fill at the size they are on screen.
+  cloud.onBeforeRender = (renderer) => (material.uniforms.halfHeight.value = (renderer.getRenderTarget() ?? renderer.getDrawingBufferSize(buf)).height / 2)
   root.add(cloud)
   root.userData.glowCloud = cloud
 }
@@ -998,7 +1012,7 @@ export function applyLightState(
   for (const h of lights) {
     const on = isOn(h.floorId, h.id)
     for (const v of h.lights) v.intensity = on ? v.base : 0
-    for (const m of h.emissive) m.emissiveIntensity = on ? 2.2 : 0
+    for (const m of h.emissive) m.emissiveIntensity = on ? ((m.userData.lit as number | undefined) ?? 2.2) : 0
     h.glowAt.forEach((i, k) => {
       const c = h.glowColors[k]
       if (on) colors?.setXYZ(i, c.r, c.g, c.b)
@@ -1008,18 +1022,6 @@ export function applyLightState(
   if (cloud && colors) {
     colors.needsUpdate = true
     cloud.material.uniforms.opacity.value = glowOpacity
-  }
-  // Strip lights' washes, and curtains lit from a pocket: stronger at night.
-  const night = 0.35 + 0.65 * (1 - daylight)
-  for (const h of lights) {
-    const on = isOn(h.floorId, h.id)
-    for (const w of h.washes ?? []) {
-      ;(w.m as THREE.MeshBasicMaterial).opacity = on ? w.base * night : 0
-      w.m.visible = on
-    }
-  }
-  for (const w of (root.userData.curtainWashes ?? []) as { floorId: string; lightId: string; m: THREE.MeshStandardMaterial; base: number }[]) {
-    w.m.emissiveIntensity = isOn(w.floorId, w.lightId) ? w.base * night : 0
   }
   for (const s of switches) {
     const on = switchOn(s.id)

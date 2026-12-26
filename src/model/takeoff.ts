@@ -458,6 +458,12 @@ const doorSlatsRule: Rule = (sym, ctx) => {
     ] as const) {
       for (const { x0, x1, bottom, top } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, top, sign)
     }
+    // The door's frame gone on up to the ceiling round them, on the wall: its two legs, and its top between them.
+    const f = side.frame
+    if (f) {
+      clad(ctx, behind, wall, 2 * f.wide, f.head + f.wide, f.top, -1)
+      clad(ctx, behind, wall, f.x1 - f.x0 - 2 * f.wide, f.top - f.wide, f.top, -1)
+    }
   }
   hiddenLeaves(sym, ctx)
 }

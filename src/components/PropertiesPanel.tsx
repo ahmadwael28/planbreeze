@@ -3117,6 +3117,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const lookSummary = [
     STYLES[sym.type] ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
     hiddenDoor ? t('finished like the wall') : def?.frames ? t(frameOf(sym)?.name ?? '') : undefined,
+    sym.casing && !hiddenDoor ? t('White frame') : undefined,
     hasWorktop(sym) ? t(worktopOf(sym).name) : undefined,
     beamClad === 'walls' ? t('Like the walls') : beamClad === 'ceiling' ? t('Like the ceiling') : undefined,
   ]
@@ -3450,6 +3451,17 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             </p>
           )}
           {def?.frames && !hiddenDoor && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
+          {(WOOD_DOORS.has(sym.type) || sym.type === 'door-pocket') && !hiddenDoor && (
+            <Choice
+              label={t('Its frame')}
+              value={sym.casing ? 'white' : 'door'}
+              onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'white' ? (s.casing = '#f5f5f4') : delete s.casing))}
+              options={[
+                { value: 'door', label: t('Like the door') },
+                { value: 'white', label: t('White') },
+              ]}
+            />
+          )}
           {hasWorktop(sym) && <WorktopPicker sym={sym} label={sym.type === 'shower-bench' ? t('Top') : undefined} />}
           {beamClad && (
             <Choice

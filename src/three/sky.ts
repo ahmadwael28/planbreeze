@@ -50,10 +50,10 @@ void main() {
   float c = smoothstep(0.5, 0.86, cloud(q * 1.3 + 3.0)) * smoothstep(0.02, 0.22, h);
   blue = mix(blue, vec3(1.45, 1.43, 1.40), c * 0.75);
   // Night.
-  vec3 night = mix(vec3(0.030, 0.034, 0.052), vec3(0.004, 0.007, 0.018), pow(h, 0.45));
-  night += vec3(0.05, 0.03, 0.015) * pow(1.0 - h, 10.0);
+  vec3 night = mix(vec3(0.008, 0.010, 0.016), vec3(0.0014, 0.0024, 0.006), pow(h, 0.45));
+  night += vec3(0.013, 0.008, 0.004) * pow(1.0 - h, 10.0);
   vec2 cell = floor(d.xz / (h + 0.4) * 130.0);
-  night += vec3(0.5) * step(0.9975, hash(cell)) * smoothstep(0.15, 0.5, h);
+  night += vec3(0.25) * step(0.9975, hash(cell)) * smoothstep(0.15, 0.5, h);
   vec3 dusk = mix(vec3(1.0, 0.52, 0.26), vec3(0.16, 0.20, 0.42), pow(h, 0.35)) * 0.7;
   vec3 col = mix(night, dusk, smoothstep(0.0, 0.3, day));
   col = mix(col, blue, smoothstep(0.25, 0.85, day));
@@ -62,10 +62,10 @@ void main() {
   float far = 0.035 + 0.03 * noise(vec2(a * 5.0, 1.0)) + 0.012 * noise(vec2(a * 19.0, 4.0));
   float near = 0.012 + 0.03 * noise(vec2(a * 9.0, 9.0)) + 0.016 * noise(vec2(a * 60.0, 2.0)) + 0.006 * noise(vec2(a * 190.0, 7.0));
   float light = smoothstep(0.1, 0.9, day);
-  col = mix(col, mix(vec3(0.010, 0.012, 0.018), vec3(0.50, 0.60, 0.66), light), smoothstep(far, far - 0.004, d.y) * 0.85);
-  col = mix(col, mix(vec3(0.006, 0.008, 0.008), vec3(0.19, 0.27, 0.16), light), smoothstep(near, near - 0.004, d.y) * 0.9);
+  col = mix(col, mix(vec3(0.0030, 0.0036, 0.0055), vec3(0.50, 0.60, 0.66), light), smoothstep(far, far - 0.004, d.y) * 0.85);
+  col = mix(col, mix(vec3(0.0018, 0.0024, 0.0025), vec3(0.19, 0.27, 0.16), light), smoothstep(near, near - 0.004, d.y) * 0.9);
   // Below the horizon: the haze over the ground.
-  vec3 low = mix(vec3(0.016, 0.016, 0.02), vec3(1.02, 1.01, 0.95), smoothstep(0.0, 0.9, day));
+  vec3 low = mix(vec3(0.0045, 0.0045, 0.006), vec3(1.02, 1.01, 0.95), smoothstep(0.0, 0.9, day));
   col = mix(col, low, smoothstep(0.0, -0.05, d.y));
   col = mix(col, vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), pale);
   gl_FragColor = vec4(col * level, 1.0);
@@ -75,7 +75,8 @@ void main() {
     })
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 24), material)
     this.dome.frustumCulled = false
-    this.dome.renderOrder = -1
+    // After everything solid, so it's only worked out where it shows (it's behind it all anyway).
+    this.dome.renderOrder = 5
     this.dome.name = 'sky'
 
     // Solid under the home, thinning out into the haze.
@@ -93,12 +94,6 @@ void main() {
       new THREE.CircleGeometry(1, 64),
       new THREE.MeshStandardMaterial({ color: '#aaa79f', roughness: 0.95, transparent: true, alphaMap: this.fade }),
     )
-    // The lamps indoors don't reach it: the few real lights they're lent aren't stopped by walls (see lightPool).
-    this.ground.material.onBeforeCompile = (shader) => {
-      const lit = ['POINT', 'SPOT', 'RECT_AREA'].reduce((s, kind) => s.replace(`( NUM_${kind}_LIGHTS > 0 ) && defined`, '( 0 > 1 ) && defined'), THREE.ShaderChunk.lights_fragment_begin)
-      shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_begin>', lit)
-    }
-    this.ground.material.customProgramCacheKey = () => 'ground'
     this.ground.rotation.x = -Math.PI / 2
     this.ground.receiveShadow = true
     this.ground.renderOrder = -0.5

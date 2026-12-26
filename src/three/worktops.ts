@@ -177,6 +177,10 @@ export function roomUVs(obj: THREE.Object3D) {
   obj.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || !(o.material as THREE.Material).userData?.roomUV) return
     const geo = o.geometry as THREE.BufferGeometry
+    // Laid here already, the last time the scene was built (see ModelStore).
+    const at = o.matrixWorld.elements.join()
+    if (geo.userData.laidAt === at) return
+    geo.userData.laidAt = at
     const pos = geo.getAttribute('position')
     const nor = geo.getAttribute('normal')
     normalMatrix.getNormalMatrix(o.matrixWorld)

@@ -111,6 +111,8 @@ const METER = 16
 /** A picture's middle brightness as exposed, and how far exposure goes toward it (a dim room stays a little dim). */
 const MIDDLE = 0.4
 const ADAPT = 0.9
+/** How far eyes get used to the dark: past this, what's dark looks dark. */
+const DARKEST = 6
 
 /** Spread evenly, however many are taken (a Halton sequence). */
 function spread(i: number, base: number) {
@@ -123,16 +125,25 @@ function spread(i: number, base: number) {
   return r
 }
 
+/** What a picture of one size is made in. */
+interface Rig {
+  raw: THREE.WebGLRenderTarget
+  sum: THREE.WebGLRenderTarget
+  contact: Contact | null
+  bloom: UnrealBloomPass | null
+}
+
 export class Film {
   private renderer: THREE.WebGLRenderer
   private scene: THREE.Scene
   private camera: THREE.PerspectiveCamera
   private q: Quality
-  private raw: THREE.WebGLRenderTarget | null = null
-  private sum: THREE.WebGLRenderTarget | null = null
+  /** One for each part of the full size it's been drawn at, kept so going from one to another makes nothing new. */
+  private rigs = new Map<number, Rig>()
+  /** Drawn at this much of the screen's size each way (less while moving, on a slow device). */
+  scale = 1
+  private scaled = 1
   private meterTarget = new THREE.WebGLRenderTarget(METER, METER, { depthBuffer: false })
-  private contact: Contact | null = null
-  private bloom: UnrealBloomPass | null = null
   private quad = new FullScreenQuad()
   private join: THREE.ShaderMaterial
   private print: THREE.ShaderMaterial
@@ -151,14 +162,15 @@ export class Film {
   /** How bright it is out (0 … 1): an evening's pictures are kept a little darker than a day's. */
   day = 1
   private first = true
-  /** What the light's color is taken out by, as an eye (or a camera) does: a room lit warm is seen a little warm. */
+  /** What the light's color is taken out by, as an eye (or a camera) does: a room lit warm is seen a little warm. It gets there in a moment. */
   readonly white = new THREE.Vector3(1, 1, 1)
+  private whiteNow = new THREE.Vector3(1, 1, 1)
   /** How much of the color a whole picture leans to is taken out of it. */
   lean = 0.4
   private cast = new THREE.Vector3(1, 1, 1)
   private castNow = new THREE.Vector3(1, 1, 1)
-  /** Move the lamps and the sun a hair for a frame of a still picture (0 … 1 each way), or back where they are (null). */
-  jitter: (u: number, v: number, back: boolean) => void = () => {}
+  /** Move the lamps and the sun a hair for the `n`th frame of a still picture (0 … 1 each way), or back where they are (0). */
+  jitter: (n: number, u: number, v: number) => void = () => {}
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, q: Quality) {
     this.renderer = renderer
@@ -186,6 +198,12 @@ export class Film {
     this.release()
   }
 
+  /** The light changed: how bright it is now is seen to at once. */
+  relit() {
+    this.meteredAt = 0
+    this.restart()
+  }
+
   /** The scene changed: a still picture starts over. `cut`: it's another place, so the exposure jumps to suit. */
   restart(cut = false) {
     this.frames = 0
@@ -194,80 +212,79 @@ export class Film {
 
   /** A still picture has more to blend in, or the exposure hasn't got there. */
   get developing() {
-    return (this.q.film && this.frames < this.q.still) || Math.abs(this.exposure / this.aim - 1) > 0.01 || this.metering
+    return (this.q.film && this.frames < this.q.still) || Math.abs(this.exposure / this.aim - 1) > 0.01 || this.whiteNow.distanceTo(this.white) > 0.005 || this.metering
   }
 
-  private fit() {
-    this.renderer.getDrawingBufferSize(this.size)
-    const w = Math.max(1, this.size.x)
-    const h = Math.max(1, this.size.y)
-    if (this.raw && this.raw.width === w && this.raw.height === h) return
+  /** How big the picture's drawn now (px), before it's laid on the screen. */
+  drawnSize(to: THREE.Vector2) {
+    this.renderer.getDrawingBufferSize(to)
+    return this.q.film ? to.multiplyScalar(this.scale).floor() : to
+  }
+
+  private fit(): Rig {
+    const { x, y } = this.drawnSize(this.size)
+    const w = Math.max(1, x)
+    const h = Math.max(1, y)
+    if (this.scaled !== this.scale) this.frames = 0
+    this.scaled = this.scale
+    const had = this.rigs.get(this.scale)
+    if (had && had.raw.width === w && had.raw.height === h) return had
     this.frames = 0
-    this.print.uniforms.size.value.set(w, h)
-    if (this.raw) {
+    if (had) {
       // Only its size: what's drawn with stays.
-      this.raw.setSize(w, h)
-      this.sum!.setSize(w, h)
-      this.contact?.setSize(w, h)
-      this.bloom?.setSize(w / 2, h / 2)
-      return
+      had.raw.setSize(w, h)
+      had.sum.setSize(w, h)
+      had.contact?.setSize(w, h)
+      had.bloom?.setSize(w / 2, h / 2)
+      return had
     }
     const depthTexture = new THREE.DepthTexture(w, h)
     depthTexture.type = THREE.UnsignedIntType
-    this.raw = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.q.msaa, depthTexture })
-    this.sum = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false })
-    if (this.q.ao > 0) {
-      this.contact = new Contact(this.q.ao, this.q.aoSamples)
-      this.contact.setSize(w, h)
+    const rig: Rig = {
+      raw: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: this.q.msaa, depthTexture }),
+      sum: new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false }),
+      contact: this.q.ao > 0 ? new Contact(this.q.ao, this.q.aoSamples) : null,
+      bloom: this.q.bloom ? new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 1, 0.55, 1.6) : null,
     }
-    if (this.q.bloom) {
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w / 2, h / 2), 1, 0.55, 1.6)
-      this.bloom.setSize(w / 2, h / 2)
-    }
-  }
-
-  /** Ready the scene's shaders in the background, for the target it's drawn to. */
-  compile(): Promise<unknown> {
-    if (this.q.film) this.fit()
-    this.renderer.setRenderTarget(this.q.film ? this.raw : null)
-    const done = this.renderer.compileAsync(this.scene, this.camera)
-    this.renderer.setRenderTarget(null)
-    return done
+    rig.contact?.setSize(w, h)
+    rig.bloom?.setSize(w / 2, h / 2)
+    this.rigs.set(this.scale, rig)
+    return rig
   }
 
   private release() {
-    this.raw?.depthTexture?.dispose()
-    this.raw?.dispose()
-    this.sum?.dispose()
-    this.contact?.dispose()
-    this.bloom?.dispose()
-    this.raw = this.sum = null
-    this.contact = null
-    this.bloom = null
+    for (const r of this.rigs.values()) {
+      r.raw.depthTexture?.dispose()
+      r.raw.dispose()
+      r.sum.dispose()
+      r.contact?.dispose()
+      r.bloom?.dispose()
+    }
+    this.rigs.clear()
     this.frames = 0
   }
 
   /**
    * Draw the view. `still`: nothing's moved since the last frame, so this one's blended into it. `dt`: seconds since the
-   * last (for the exposure to follow). Draws to the screen.
+   * last (for the exposure to follow). `scene`: to draw in place of the view's own. Draws to the screen.
    */
-  render(still: boolean, dt: number) {
+  render(still: boolean, dt: number, scene: THREE.Scene = this.scene) {
     const r = this.renderer
     if (!this.q.film) {
       // Straight to the screen, exposed from a tiny picture of it taken every so often.
       if (this.first || (!this.metering && performance.now() - this.meteredAt > 350)) {
         this.small ??= new THREE.WebGLRenderTarget(96, 60, { type: THREE.HalfFloatType })
         r.setRenderTarget(this.small)
-        r.render(this.scene, this.camera)
+        r.render(scene, this.camera)
         this.meter(this.small.texture)
       }
       this.follow(dt)
       r.toneMappingExposure = this.exposure
       r.setRenderTarget(null)
-      r.render(this.scene, this.camera)
+      r.render(scene, this.camera)
       return
     }
-    this.fit()
+    const { raw, sum, contact, bloom } = this.fit()
     if (!still) this.frames = 0
     const blend = this.frames < Math.max(1, this.q.still)
     if (blend) {
@@ -275,52 +292,53 @@ export class Film {
       const e = this.camera.projectionMatrix.elements
       const was = [e[8], e[9]]
       if (n > 0) {
-        e[8] += ((spread(n, 2) - 0.5) * 2) / this.raw!.width
-        e[9] += ((spread(n, 3) - 0.5) * 2) / this.raw!.height
+        e[8] += ((spread(n, 2) - 0.5) * 2) / raw.width
+        e[9] += ((spread(n, 3) - 0.5) * 2) / raw.height
         this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
-        this.jitter(spread(n, 5), spread(n, 7), false)
+        this.jitter(n, spread(n, 5), spread(n, 7))
       }
-      r.setRenderTarget(this.raw)
-      r.render(this.scene, this.camera)
-      this.contact?.render(r, this.camera, this.raw!.depthTexture!, n)
+      r.setRenderTarget(raw)
+      r.render(scene, this.camera)
+      contact?.render(r, this.camera, raw.depthTexture!, n)
       if (n > 0) {
         e[8] = was[0]
         e[9] = was[1]
         this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert()
-        this.jitter(0, 0, true)
+        this.jitter(0, 0, 0)
       }
       const j = this.join
-      j.uniforms.tScene.value = this.raw!.texture
-      j.uniforms.tAO.value = this.contact?.texture ?? null
-      j.uniforms.tDepth.value = this.raw!.depthTexture
+      j.uniforms.tScene.value = raw.texture
+      j.uniforms.tAO.value = contact?.texture ?? null
+      j.uniforms.tDepth.value = raw.depthTexture
       j.uniforms.range.value.set(this.camera.near, this.camera.far)
-      j.uniforms.ao.value = this.contact ? 1 : 0
+      j.uniforms.ao.value = contact ? 1 : 0
       j.uniforms.weight.value = 1 / (n + 1)
-      this.pass(j, this.sum, false)
+      this.pass(j, sum, false)
       this.frames++
     }
-    this.meter(this.sum!.texture)
+    this.meter(sum.texture)
     this.follow(dt)
     const p = this.print
-    ;(p.uniforms.white.value as THREE.Vector3).copy(this.white).multiply(this.castNow)
-    p.uniforms.tScene.value = this.sum!.texture
+    ;(p.uniforms.white.value as THREE.Vector3).copy(this.whiteNow).multiply(this.castNow)
+    p.uniforms.tScene.value = sum.texture
+    p.uniforms.size.value.copy(this.size)
     p.uniforms.exposure.value = this.exposure
-    if (this.bloom) {
-      this.glow()
-      p.uniforms.tGlow.value = (this.bloom as unknown as { renderTargetsHorizontal: THREE.WebGLRenderTarget[] }).renderTargetsHorizontal[0].texture
+    if (bloom) {
+      this.glow(bloom, sum)
+      p.uniforms.tGlow.value = (bloom as unknown as { renderTargetsHorizontal: THREE.WebGLRenderTarget[] }).renderTargetsHorizontal[0].texture
       p.uniforms.glow.value = 0.04
     } else p.uniforms.glow.value = 0
     this.pass(p, null)
   }
 
   /** The glow round what's very bright, left in the bloom's own target (none of it's added to the frames blended). */
-  private glow() {
-    const b = this.bloom as unknown as { copyUniforms: { opacity: { value: number } } } & UnrealBloomPass
+  private glow(bloom: UnrealBloomPass, sum: THREE.WebGLRenderTarget) {
+    const b = bloom as unknown as { copyUniforms: { opacity: { value: number } } } & UnrealBloomPass
     b.copyUniforms.opacity.value = 0
     // Very bright as the picture's exposed.
     b.threshold = 2.4 / this.exposure
     const auto = this.renderer.autoClear
-    b.render(this.renderer, this.sum!, this.sum!, 0, false)
+    b.render(this.renderer, sum, sum, 0, false)
     this.renderer.autoClear = auto
   }
 
@@ -343,18 +361,21 @@ export class Film {
     const mid = spots.slice(Math.floor(spots.length * 0.15), Math.ceil(spots.length * 0.78))
     const mean = (of: (s: (typeof mid)[number]) => number) => mid.reduce((s, x) => s + of(x), 0) / mid.length
     const bright = Math.pow(2, mean((s) => s.l))
-    this.aim = THREE.MathUtils.clamp(Math.pow((MIDDLE * (0.72 + 0.28 * this.day)) / bright, ADAPT), 0.12, 24)
+    const wanted = Math.pow((MIDDLE * (0.72 + 0.28 * this.day)) / bright, ADAPT)
+    this.aim = Math.max(0.12, wanted / Math.hypot(1, wanted / DARKEST))
     // What color the whole picture leans to (a wooden floor's glow on white walls), partly taken out.
     const [r, g, b] = [0, 1, 2].map((k) => Math.pow(1 / 3 / Math.max(0.12, mean((s) => s.c[k])), this.lean))
     const l = 0.2126 * r + 0.7152 * g + 0.0722 * b
     this.cast.set(r / l, g / l, b / l)
   }
 
-  /** The exposure follows in about half a second. */
+  /** The exposure follows in about half a second; sooner to more light than to less, as eyes do. */
   private follow(dt: number) {
-    const k = 1 - Math.exp(-dt * 5)
+    const k = 1 - Math.exp(-dt * (this.aim < this.exposure ? 12 : 5))
     this.exposure *= Math.pow(this.aim / this.exposure, k)
     this.castNow.lerp(this.cast, k)
+    // (Slower than the brightness: a color that turns quickly is seen turning.)
+    this.whiteNow.lerp(this.white, 1 - Math.exp(-dt * 2.5))
   }
 
   /** See how bright the picture is, every so often, without waiting for it. */
@@ -371,6 +392,7 @@ export class Film {
       this.expose(data)
       this.exposure = this.aim
       this.castNow.copy(this.cast)
+      this.whiteNow.copy(this.white)
       this.first = false
       // One asked for before is of another place.
       this.asked++

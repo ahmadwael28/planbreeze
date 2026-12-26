@@ -78,7 +78,7 @@ import {
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
 import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
-import { doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
+import { doorCasing, doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 export const COLORS = {
@@ -1663,9 +1663,15 @@ function coffeeCorner(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) 
   return g
 }
 
-/** Where a cabinet's LEDs go, in its own frame: strips (lit lenses) and the spot lights they make. */
+/** Where a cabinet's LEDs go, in its own frame. */
 export interface CabinetLeds {
-  strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' | 'z' }[]
+  /**
+   * Strips: which way each shines (down, if left out) and how strongly for each meter of it (candela; an ordinary LED
+   * strip's if left out, 0 for one that only glows), and how far it's any use (cm), as what it's built into is in the
+   * way further off. `unseen`: only its light.
+   */
+  strips: { x: number; y: number; z: number; len: number; axis: 'x' | 'y' | 'z'; way?: [number, number, number]; candela?: number; reach?: number; unseen?: boolean }[]
+  /** Small round lamps, shining down. */
   spots: { x: number; y: number; z: number; angle: number; intensity: number }[]
   /** Glowing parts of other shapes (a band in a mirror's glass). */
   lenses?: THREE.BufferGeometry[]
@@ -1725,6 +1731,12 @@ function haloMap(shape: MirrorShape, w: number, h: number, spread: number) {
   return map
 }
 
+/** A niche's strip, at its front edge under its top: down and back into it. */
+const IN_NICHE: [number, number, number] = [0, -1, -0.45]
+const NICHE_LED = 1.5
+/** As far as it lights: a little past the niche's sill. */
+const nicheReach = (h: number) => Math.max(45, h * 1.5)
+
 export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): CabinetLeds | null {
   const { width: w, depth: d, height: h } = sym
   if (sym.type === 'wall-cabinet' && sym.corner) {
@@ -1735,15 +1747,12 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
         { x: (a - 2) / 2, y: -0.4, z: -d / 2 + a - 5, len: w - a - 4, axis: 'x' },
         { x: -w / 2 + a - 5, y: -0.4, z: (a - 2) / 2, len: d - a - 4, axis: 'z' },
       ],
-      spots: [
-        { x: (a - 2) / 2, y: -1, z: -d / 2 + a - 8, angle: 1.3, intensity: 2.5 },
-        { x: -w / 2 + a - 8, y: -1, z: (a - 2) / 2, angle: 1.3, intensity: 2.5 },
-      ],
+      spots: [],
     }
   }
   if (sym.type === 'wall-cabinet') {
     // Under it, along the front, lighting the counter.
-    return { strips: [{ x: 0, y: -0.4, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [{ x: 0, y: -1, z: d / 2 - 8, angle: 1.3, intensity: 4 }] }
+    return { strips: [{ x: 0, y: -0.4, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [] }
   }
   if (sym.type === 'toilet') {
     // Under the cabinet over a wall-hung toilet, along its front: in its open shelf, lighting that, or under it.
@@ -1752,27 +1761,27 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     const y = c.y0 + c.open
     return {
       strips: [{ x: 0, y: y - 0.4, z: -d / 2 + c.d - 4, len: c.w - 6, axis: 'x' }],
-      spots: [{ x: 0, y: y - 1, z: -d / 2 + c.d / 2, angle: 1.3, intensity: 2 }],
+      spots: [],
     }
   }
   if (sym.type === 'range-hood') {
     // Lamps under the canopy, lighting the hob.
     const xs = w >= 80 ? [-w / 4, w / 4] : [0]
     const z = styleOf(sym) === 'built-in' ? d / 2 - 8 : d / 6
-    return { strips: xs.map((x) => ({ x, y: -0.5, z, len: 5, axis: 'x' as const })), spots: xs.map((x) => ({ x, y: -1, z, angle: 0.9, intensity: 3 })) }
+    return { strips: xs.map((x) => ({ x, y: -0.5, z, len: 5, axis: 'x' as const, candela: 0 })), spots: xs.map((x) => ({ x, y: -1, z, angle: 0.9, intensity: 3 })) }
   }
   if (sym.type === 'alcove-niche') {
     // Along the top of each niche (under the ceiling), at the front, lighting what stands in it.
     const open = alcoveOpenings(sym, ceilingH)
     return {
-      strips: open.map(([, b]) => ({ x: 0, y: b - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x' as const })),
-      spots: open.map(([, b]) => ({ x: 0, y: b - 2, z: 0, angle: 1.2, intensity: 2 / open.length })),
+      strips: open.map(([a, b]) => ({ x: 0, y: b - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x' as const, way: IN_NICHE, candela: NICHE_LED, reach: nicheReach(b - a) })),
+      spots: [],
     }
   }
   if (NICHES.has(sym.type)) {
     // Along the top of the recess, lighting what stands in it.
     const r = nicheDepth(d)
-    return { strips: [{ x: 0, y: h - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x' }], spots: [{ x: 0, y: h - 2, z: d / 2 - r / 2, angle: 1.2, intensity: 2 }] }
+    return { strips: [{ x: 0, y: h - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x', way: r > 5 ? IN_NICHE : undefined, candela: NICHE_LED, reach: nicheReach(h) }], spots: [] }
   }
   if (sym.type === 'bath-vanity') {
     // On the wall over it (where it's really hung: see bathVanity): a halo round the mirror or cabinet, a band in the
@@ -1780,14 +1789,14 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     const wallZ = -d / 2 - wallGap
     const mirrors = vanityMirrors(sym, ceilingH)
     const light = vanityLight(sym)
-    // The light it gives the top, from just under each mirror (or its bar), down: none of it in front of the glass,
-    // where it would show in it as a bright patch.
-    const under = (z: number) => mirrors.map((m) => ({ x: m.x, y: m.y - 1, z, angle: 1.2, intensity: 3 / mirrors.length + 1 }))
+    // The light it gives the top, from just under each mirror, down: none of it in front of the glass, where it would
+    // show in it as a bright patch.
+    const under = (z: number) => mirrors.map((m) => ({ x: m.x, y: m.y - 1, z, len: m.w * 0.85, axis: 'x' as const, candela: 1.6, unseen: true }))
     if (light === 'back') {
       const spread = 34
       return {
-        strips: [],
-        spots: under(wallZ + 2),
+        strips: under(wallZ + 2),
+        spots: [],
         halos: mirrors.map((m) => ({
           geo: new THREE.PlaneGeometry(m.w + 2 * spread, m.h + 2 * spread).translate(m.x, m.y + m.h / 2, wallZ + 1.2),
           map: haloMap(m.shape, m.w, m.h, spread),
@@ -1796,39 +1805,41 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     }
     if (light === 'front') {
       const z = wallZ + mirrorOff(sym) + 0.7
-      return { strips: [], spots: under(z + 1.5), lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)) }
+      return { strips: [...under(z + 1.5), ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h - 4, z: z + 0.5, len: m.w * 0.8, axis: 'x' as const, way: [0, 0, 1] as [number, number, number], candela: 1.6, reach: 400, unseen: true }))], spots: [], lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)) }
     }
     if (light === 'bar') {
       return {
-        strips: mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const })),
-        spots: mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3, z: wallZ + 6, angle: 1.2, intensity: 3 / mirrors.length + 1 })),
+        strips: mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const, way: [0, -1, 0.7] as [number, number, number], candela: 3, reach: 400 })),
+        spots: [],
       }
     }
     if (mirrors.length) {
       const [m] = mirrors
-      return { strips: [{ x: m.x, y: m.y - 0.5, z: wallZ + 11, len: m.w - 8, axis: 'x' }], spots: [{ x: m.x, y: m.y - 1, z: wallZ + 10, angle: 1.2, intensity: 5 }] }
+      return { strips: [{ x: m.x, y: m.y - 0.5, z: wallZ + 11, len: m.w - 8, axis: 'x' }], spots: [] }
     }
     const bottom = styleOf(sym) === 'open' ? 18 : sym.onFloor ? 10 : 30
-    return { strips: [{ x: 0, y: bottom - 0.5, z: d / 2 - 6, len: w - 8, axis: 'x' }], spots: [{ x: 0, y: bottom - 1, z: 0, angle: 1.3, intensity: 2 }] }
+    return { strips: [{ x: 0, y: bottom - 0.5, z: d / 2 - 6, len: w - 8, axis: 'x', reach: 90 }], spots: [] }
   }
   if (sym.type === 'dressing-table') {
     // Around the mirror (its bulbs, for Hollywood style), lighting the face in front of it.
     const m = vanityMirror(sym)
     const z = -d / 2 + 6
     const y0 = h + m.bottom
-    const spots = [{ x: 0, y: y0 + m.h * 0.6, z: z + 4, angle: 1.3, intensity: 3 }]
+    const out: [number, number, number] = [0, 0, 1]
     if (styleOf(sym) === 'hollywood') {
       const strips: CabinetLeds['strips'] = []
-      for (let i = 0; i < 5; i++) for (const s of [-1, 1]) strips.push({ x: s * (m.w / 2 - 3), y: y0 + 8 + ((m.h - 16) * i) / 4, z: z + 1, len: 3, axis: 'x' })
-      return { strips, spots }
+      for (let i = 0; i < 5; i++) for (const s of [-1, 1]) strips.push({ x: s * (m.w / 2 - 3), y: y0 + 8 + ((m.h - 16) * i) / 4, z: z + 1, len: 3, axis: 'x', candela: 0 })
+      // (Each side's bulbs shine as one.)
+      for (const s of [-1, 1]) strips.push({ x: s * (m.w / 2 - 3), y: y0 + m.h / 2, z: z + 3, len: m.h - 12, axis: 'y', way: out, candela: 3, reach: 400, unseen: true })
+      return { strips, spots: [] }
     }
     return {
       strips: [
-        { x: 0, y: y0 + m.h + 0.5, z, len: m.w * (m.round ? 0.6 : 1), axis: 'x' },
-        { x: -m.w / 2 - 0.5, y: y0 + m.h / 2, z, len: m.h * (m.round ? 0.6 : 1), axis: 'y' },
-        { x: m.w / 2 + 0.5, y: y0 + m.h / 2, z, len: m.h * (m.round ? 0.6 : 1), axis: 'y' },
+        { x: 0, y: y0 + m.h + 0.5, z, len: m.w * (m.round ? 0.6 : 1), axis: 'x', way: out, candela: 1.4, reach: 400 },
+        { x: -m.w / 2 - 0.5, y: y0 + m.h / 2, z, len: m.h * (m.round ? 0.6 : 1), axis: 'y', way: out, candela: 1.4, reach: 400 },
+        { x: m.w / 2 + 0.5, y: y0 + m.h / 2, z, len: m.h * (m.round ? 0.6 : 1), axis: 'y', way: out, candela: 1.4, reach: 400 },
       ],
-      spots,
+      spots: [],
     }
   }
   if (sym.type === 'display-cabinet') {
@@ -1837,38 +1848,38 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     const y1 = h - 3.5
     return {
       strips: [
-        { x: -w / 2 + 3, y: (y0 + y1) / 2, z: d / 2 - 4, len: y1 - y0 - 2, axis: 'y' },
-        { x: w / 2 - 3, y: (y0 + y1) / 2, z: d / 2 - 4, len: y1 - y0 - 2, axis: 'y' },
+        { x: -w / 2 + 3, y: (y0 + y1) / 2, z: d / 2 - 4, len: y1 - y0 - 2, axis: 'y', way: [0.6, 0, -1], candela: 1, reach: 70 },
+        { x: w / 2 - 3, y: (y0 + y1) / 2, z: d / 2 - 4, len: y1 - y0 - 2, axis: 'y', way: [-0.6, 0, -1], candela: 1, reach: 70 },
         { x: 0, y: y1 - 1, z: d / 2 - 6, len: w - 8, axis: 'x' },
       ],
-      spots: [{ x: 0, y: y1 - 2, z: 0, angle: 1.2, intensity: 6 }],
+      spots: [],
     }
   }
   if (sym.type === 'sideboard') {
     // Inside under the top behind glass; under the cabinet (onto the floor) when the doors are solid.
-    if (hasGlass(sym)) return { strips: [{ x: 0, y: h - 5, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [{ x: 0, y: h - 6, z: 0, angle: 1.2, intensity: 5 }] }
-    return { strips: [{ x: 0, y: 13.5, z: d / 2 - 6, len: w - 10, axis: 'x' }], spots: [{ x: 0, y: 13, z: 0, angle: 1.3, intensity: 3 }] }
+    if (hasGlass(sym)) return { strips: [{ x: 0, y: h - 5, z: d / 2 - 5, len: w - 6, axis: 'x', reach: 80 }], spots: [] }
+    return { strips: [{ x: 0, y: 13.5, z: d / 2 - 6, len: w - 10, axis: 'x', reach: 60 }], spots: [] }
   }
   if (sym.type === 'coffee-corner' && styleOf(sym) === 'modern') {
     // Along the top of the niche, under the upper cabinet.
     const upper = Math.max(90 + 70, h - 55)
-    return { strips: [{ x: 0, y: upper - 1, z: d / 2 - 8, len: w - 10, axis: 'x' }], spots: [{ x: 0, y: upper - 2, z: 0, angle: 1.1, intensity: 7 }] }
+    return { strips: [{ x: 0, y: upper - 1, z: d / 2 - 8, len: w - 10, axis: 'x' }], spots: [] }
   }
   if (sym.type === 'coffee-corner' && styleOf(sym) === 'industrial') {
     const ys = [135, 175].filter((y) => y < h - 4)
-    return { strips: ys.map((y) => ({ x: 0, y: y - 0.4, z: d / 2 - 4, len: w - 8, axis: 'x' as const })), spots: [{ x: 0, y: (ys[0] ?? 135) - 1, z: 0, angle: 1.1, intensity: 6 }] }
+    return { strips: ys.map((y) => ({ x: 0, y: y - 0.4, z: d / 2 - 4, len: w - 8, axis: 'x' as const, reach: 70 })), spots: [] }
   }
   if (sym.type === 'coffee-corner' && styleOf(sym) === 'cart') {
     const ch = Math.min(h, 88)
-    return { strips: [{ x: 0, y: ch - 4, z: d / 2 - 3, len: w - 6, axis: 'x' }], spots: [{ x: 0, y: ch - 5, z: 0, angle: 1.2, intensity: 3 }] }
+    return { strips: [{ x: 0, y: ch - 4, z: d / 2 - 3, len: w - 6, axis: 'x', reach: 80 }], spots: [] }
   }
   if (sym.type === 'coffee-corner') {
     // Under each shelf, lighting the counter and the cups below.
     const z = -d / 2 + 1.5 + Math.min(26, d - 10) - 3
     const ys = [90 + 42, 90 + 76].filter((y) => y < h - 8)
     return {
-      strips: ys.map((y) => ({ x: 0, y: y - 0.4, z, len: w - 12, axis: 'x' as const })),
-      spots: [{ x: 0, y: (ys[0] ?? 130) - 1, z: z - 4, angle: 1.1, intensity: 6 }],
+      strips: ys.map((y) => ({ x: 0, y: y - 0.4, z, len: w - 12, axis: 'x' as const, reach: 70 })),
+      spots: [],
     }
   }
   return null
@@ -2334,7 +2345,7 @@ function washingMachine(k: Kit, sym: PlanSymbol, w: number, d: number, h: number
 }
 
 /** Finishes that are wood, for cabinets that come in VANITY_FINISHES. */
-const woodFinish = (hex: string) => ['#c19a6b', '#6e4b33'].includes(hex.toLowerCase())
+export const woodFinish = (hex: string) => ['#c19a6b', '#6e4b33'].includes(hex.toLowerCase())
 
 /**
  * A cabinet door, louvred (frame, slanted slats letting the air through, a bar handle) or plain (see front), `w` × `h`
@@ -3595,40 +3606,11 @@ function drape(x0: number, x1: number, z: number, top: number, fabric: number, m
 }
 
 /**
- * A vertical gradient, bright at the top and fading down: a strip light's wash on what it lights (walls, ceilings
- * and curtains), as a color map or an emissive one.
- */
-let washTexture: THREE.Texture | null = null
-export function washMap() {
-  if (washTexture) return washTexture
-  const c = document.createElement('canvas')
-  c.width = 2
-  c.height = 128
-  const ctx = c.getContext('2d')!
-  const grad = ctx.createLinearGradient(0, 0, 0, 128)
-  grad.addColorStop(0, 'rgb(255,255,255)')
-  grad.addColorStop(0.12, 'rgb(190,190,190)')
-  grad.addColorStop(0.4, 'rgb(70,70,70)')
-  grad.addColorStop(1, 'rgb(0,0,0)')
-  ctx.fillStyle = grad
-  ctx.fillRect(0, 0, 2, 128)
-  washTexture = new THREE.CanvasTexture(c)
-  washTexture.colorSpace = THREE.SRGBColorSpace
-  return washTexture
-}
-
-/** Curtains lit from a curtain pocket above: the light's color, and who to tell about the glowing fabric. */
-export interface CurtainWash {
-  color: THREE.Color
-  add: (m: THREE.MeshStandardMaterial) => void
-}
-
-/**
  * Curtains on tracks near the ceiling, a layer on each: from the window out, a sheer, a blackout and a curtain, two
  * panels each, or one across for curtains that open to one side. Their panels gather toward the ends as they open
- * (see poseDoor); a sheer stays drawn unless it's alone. Lit from a curtain pocket, the fabric glows from the top.
+ * (see poseDoor); a sheer stays drawn unless it's alone.
  */
-function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number, wash?: CurtainWash) {
+function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number) {
   const g = new THREE.Group()
   const color = frameOf(sym)?.hex ?? '#d9cfbf'
   const layers = curtainLayers(sym)
@@ -3638,19 +3620,7 @@ function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number, was
   layers.forEach((l, i) => {
     const z = -d / 2 + 3 + step * (i + 0.5)
     g.add(box(w, 2.5, 2.5, 0, top - 2.5, z, k.q('#d4d4d8', 'metal')))
-    let mat = l === 'sheer' ? k.sheer(i === layers.length - 1 && layers.length === 1 ? color : '#f8f6f1', 0.34) : k.q(l === 'blackout' && layers.includes('curtain') ? '#8b8378' : color, 'cloth')
-    if (wash) {
-      const lit = (mat as THREE.MeshStandardMaterial).clone()
-      lit.emissive = wash.color.clone()
-      // Down its whole length, on texture coordinates in cm.
-      const glow = washMap().clone()
-      glow.repeat.set(0.001, 1 / (top - 4.5))
-      glow.needsUpdate = true
-      lit.emissiveMap = glow
-      lit.emissiveIntensity = 0
-      wash.add(lit)
-      mat = lit
-    }
+    const mat = l === 'sheer' ? k.sheer(i === layers.length - 1 && layers.length === 1 ? color : '#f8f6f1', 0.34) : k.q(l === 'blackout' && layers.includes('curtain') ? '#8b8378' : color, 'cloth')
     const moves = l !== 'sheer' || layers.length === 1
     for (const { end, span } of curtainPanels(sym, w)) {
       // Built shut, hanging from its end of the track toward the other; the part gathers it toward its end.
@@ -4117,8 +4087,9 @@ function stairs(k: Kit, w: number, d: number, h: number) {
 
 // ---------- doors and windows ----------
 
-function doorFrame(k: Kit, g: THREE.Group, w: number, h: number, wallT: number) {
-  const frame = k.q(COLORS.frame, 'satin')
+/** A frame with architraves round it on each face of the wall, in its color. */
+function doorFrame(k: Kit, g: THREE.Group, w: number, h: number, wallT: number, color: string) {
+  const frame = k.q(color, woodFinish(color) ? 'wood' : 'satin')
   const jamb = 3
   const arch = 7
   for (const s of [-1, 1]) {
@@ -4368,7 +4339,8 @@ function pocketDoor(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
   const two = sym.leaves === 2
   const color = frameOf(sym)?.hex ?? COLORS.door
   const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
-  const frame = k.q(COLORS.frame, 'satin')
+  const casing = doorCasing(sym) ?? color
+  const frame = k.q(casing, woodFinish(casing) ? 'wood' : 'satin')
   const [jamb, arch, slot] = [3, 7, 5]
   const depth = wallT + 0.4
   for (const face of [-1, 1]) {
@@ -4562,7 +4534,6 @@ export function symbolModel(
   hasDef: boolean,
   rooms: Room[] = [],
   ceilingH = floorH,
-  wash?: CurtainWash,
   others: PlanSymbol[] = [],
   /** How far its back is from the wall behind it (into the wall if less than 0): for what hangs on the wall over it. */
   wallGap = 0,
@@ -4588,8 +4559,9 @@ export function symbolModel(
       const fit = doorFit(sym)
       const style = styleOf(sym) as DoorStyle
       const color = frameOf(sym)?.hex ?? COLORS.door
-      if (fit === 'architrave') doorFrame(k, g, w, h, wallT)
-      else slimFrame(k, g, w, h, wallT, fit === 'frame' ? color : null)
+      const casing = doorCasing(sym) ?? color
+      if (fit === 'architrave') doorFrame(k, g, w, h, wallT, casing)
+      else slimFrame(k, g, w, h, wallT, fit === 'frame' ? casing : null)
       const inset = fit === 'wall' ? HIDDEN_LEAF.side : 3
       // Up to just under its head (a classic leaf, with panels, a little lower).
       const top = fit === 'wall' ? h - HIDDEN_LEAF.top : h - 3.3
@@ -4772,7 +4744,7 @@ export function symbolModel(
       g = partition(k, sym, w, d, floorH, ceilingH)
       break
     case 'curtain':
-      g = curtain(k, sym, w, d, ceilingH, wash)
+      g = curtain(k, sym, w, d, ceilingH)
       break
     case 'display-cabinet':
       g = displayCabinet(k, sym, w, d, h)

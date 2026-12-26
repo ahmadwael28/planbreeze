@@ -1,10 +1,10 @@
 import { t } from '@/i18n'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as RPointerEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js'
 import { toast } from 'sonner'
+import { create } from 'zustand'
 import { Aperture, BookmarkPlus, Camera, DoorClosed, DoorOpen, Keyboard, Lightbulb, LightbulbOff, Moon, RotateCcw, SquareDashed, Sun, X } from 'lucide-react'
 import { ViewpointBar, ViewpointMarkers } from '@/components/Viewpoints'
 import {
@@ -31,24 +31,27 @@ import { cn } from '@/lib/utils'
 import { bbox, labelPoint, pointInPolygon } from '@/model/geometry'
 import { isLightOn, kelvinHex, kelvinOf, KELVINS, OTHER_LIGHTS, switchesFor, WIRE_COLORS, withKelvin } from '@/model/lighting'
 import { symbolPose, uid } from '@/model/project'
-import { startsShut, SYMBOL_MAP } from '@/model/symbols'
+import { givesLight, startsShut, SYMBOL_MAP } from '@/model/symbols'
 import { refsOf } from '@/model/items'
 import type { Selection } from '@/model/types'
 import { currentFloor, draftFloor, useEditor, useFloor } from '@/store/editor'
 import { useUi } from '@/store/ui'
-import { buildProjectGroup, SLAB } from '@/three/buildScene'
-import { loadImages } from '@/lib/images'
+import { buildProjectGroup, modelsAhead, SLAB } from '@/three/buildScene'
+import { loadImages, readyImage } from '@/lib/images'
 import type { FloorFilter, PickInfo } from '@/three/buildScene'
 import { KEY_HELP, KeyboardNav, NUMPAD_HELP } from '@/three/keyboardNav'
 import { poseDoor } from '@/three/furniture'
 import { applyLightState, DETAIL_DISTANCE } from '@/three/lighting3d'
+import { roomStoodIn } from '@/three/inView'
+import type { Doorway } from '@/three/lamps'
 import type { LightHandle } from '@/three/lighting3d'
-import type { PoolRoom, VirtualLight } from '@/three/lightPool'
 import { computeViewpoints, floorBase, LENSES, planFlight, stepFlight, verticalFov } from '@/three/viewpoints'
 import type { Flight, Lens, Viewpoint } from '@/three/viewpoints'
 import { setCapture3d } from '@/utils/snapshot'
 import { setRenderSource } from '@/three/renderSource'
+import { ModelStore } from '@/three/modelStore'
 import { Stage } from '@/three/stage'
+import { drawAhead } from '@/three/textureStore'
 import { TIER_NAMES, TIERS } from '@/three/quality'
 import type { QualitySetting, Tier } from '@/three/quality'
 import { PhoneSheet, usePhone } from '@/components/ui/phone-sheet'
@@ -70,6 +73,9 @@ interface Ctx {
   controls: OrbitControls
   /** Its light and picture (sun, sky, lamps, bounces, exposure). */
   stage: Stage
+  /** The items' models, kept for the next time it's built; and whether they've been made for the first time. */
+  models: ModelStore
+  modeled: 'no' | 'soon' | 'yes'
   content: THREE.Group | null
   dirty: boolean
   fitted: boolean
@@ -83,41 +89,37 @@ interface Ctx {
   flight: Flight | null
   /** The camera swinging round to the top view or back (see glideTo). */
   glide: Glide | null
+  /** The room the camera was last found in (see roomOfCamera). */
+  stoodIn: string | null
   /** Doors swinging or sliding open or shut: the part, from and to (0 shut … 1 open), and when it started (ms). */
   doorAnims: { part: THREE.Object3D; from: number; to: number; t0: number }[]
-  /** The few real lights (stage.pool) go to the fixtures that matter from where the camera is; again when it moves. */
-  poolDirty: boolean
-  poolAt: number
+  /** The camera's been moved: what goes with the room it's in, and what's near it, is seen to again (see updatePlace). */
+  placeDirty: boolean
+  placeAt: number
   /** Its first scene has been made ready to draw (see below). */
   readied: boolean
   /** Shaders are being compiled in the background (first build): nothing is drawn meanwhile. */
   compiling: boolean
   /** Shown (3D mode); hidden, it stays alive but doesn't draw, listen to keys or rebuild. */
   visible: boolean
-  /** The selection's meshes, showing highlighted copies of their materials (originals in userData.baseMat). */
+  /** The selection's meshes, picked out in blue (see Stage.highlight). */
   highlighted: THREE.Mesh[]
-  hlMats: Map<THREE.Material, THREE.Material>
   /** The middle of the selection, which the camera orbits round (see orbitAboutSelection); found when first needed. */
   pivot?: THREE.Vector3 | null
   /** The project last built, to frame a newly opened one. */
   projectId: string | null
-  /** The door in reach (see doorInReach), and who to tell when it changes. */
-  nearDoor: string | null
-  onNearDoor: (id: string | null) => void
   /** Standing in a room (not at a viewpoint): dragging looks around instead of orbiting (see updateWalking). */
   walking: boolean
   onWalking: (walking: boolean) => void
-  /** When the camera last moved (ms), and whether frames were slow while it moved: then it moves at a lower resolution. */
+  /** When the camera last moved (ms). */
   movedAt: number
-  frameMs: number
-  slow: boolean
 }
 
-/** How much of the resolution to draw at while moving on a slow machine (sharp again as soon as the camera stops). */
-const MOVING_RATIO = 0.6
+/** The door in reach (see doorInReach). Apart from the viewer, which walking past doors would otherwise render again. */
+const useReach = create<{ door: string | null }>(() => ({ door: null }))
 
-/** Hand out the real lights again, when the camera has moved or lights changed (at most every so often). */
-const POOL_EVERY_MS = 150
+/** See to where the camera is (see updatePlace) this often at most, while it moves. */
+const PLACE_EVERY_MS = 150
 
 /** Whether a door, curtain or blind is shut now: as toggled in 3D, or else as designed. */
 function isShut(id: string) {
@@ -178,17 +180,21 @@ function doorInReach(ctx: Ctx): string | null {
   return best
 }
 
-/**
- * Give the pool's real lights to the fixtures that matter most from where the camera is: fading over as it moves,
- * at once for a new scene or a switch flipped (`instant`).
- */
-/** The room of the floor being shown at this point (world units); `anyHeight` false: between its floor and ceiling. */
-function roomAt(v: THREE.Vector3, anyHeight: boolean) {
+/** The room of the floor being shown over or under this point (world units). */
+function roomAt(v: THREE.Vector3) {
+  const floor = currentFloor(useEditor.getState())
+  return floor.rooms.find((r) => pointInPolygon({ x: v.x / WORLD_SCALE, y: v.z / WORLD_SCALE }, r.points))
+}
+
+/** The room the camera stands in, a doorway being part of the one it came from (see roomStoodIn); none from outside or above. */
+function roomOfCamera(ctx: Ctx) {
   const st = useEditor.getState()
   const floor = currentFloor(st)
-  const h = v.y / WORLD_SCALE - floorBase(st.project, floor.id)
-  if (!anyHeight && (h < 0 || h > floor.height)) return undefined
-  return floor.rooms.find((r) => pointInPolygon({ x: v.x / WORLD_SCALE, y: v.z / WORLD_SCALE }, r.points))
+  const { x, y, z } = ctx.camera.position
+  const h = y / WORLD_SCALE - floorBase(st.project, floor.id)
+  const id = h < 0 || h > floor.height ? null : roomStoodIn({ x: x / WORLD_SCALE, y: z / WORLD_SCALE }, floor.rooms, ctx.stoodIn)
+  ctx.stoodIn = id
+  return floor.rooms.find((r) => r.id === id)
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -199,7 +205,7 @@ const UP = new THREE.Vector3(0, 1, 0)
  * the controls keep zooming and moving sideways.
  */
 function updateWalking(ctx: Ctx) {
-  const walking = !ctx.tour && !!roomAt(ctx.camera.position, false)
+  const walking = !ctx.tour && !!roomOfCamera(ctx)
   const looking = walking || !!ctx.tour
   if (ctx.controls.enableRotate === looking) {
     ctx.controls.enableRotate = !looking
@@ -234,40 +240,56 @@ function lookAround(ctx: Ctx, dx: number, dy: number) {
   // Turned here already, so the controls' next update doesn't count it as an orbit (see orbitAboutSelection).
   ctx.camera.lookAt(target)
   ctx.dirty = true
-  ctx.poolDirty = true
+  ctx.placeDirty = true
   ctx.movedAt = performance.now()
 }
 
-function updatePool(ctx: Ctx, instant = false) {
-  ctx.poolDirty = false
-  ctx.poolAt = performance.now()
+/** What goes with where the camera is: the room it's in, the door in reach, and small parts that only show close by. */
+function updatePlace(ctx: Ctx) {
+  ctx.placeDirty = false
+  ctx.placeAt = performance.now()
   const content = ctx.content
-  if (!content) return ctx.stage.pool.clear()
-  // The same list for the same scene, so the pool can tell a new scene from the camera moving.
-  const lights = (content.userData.poolLights ??= ((content.userData.lightHandles ?? []) as LightHandle[]).flatMap((h) => h.lights)) as VirtualLight[]
-  const rooms = (content.userData.poolRooms ?? []) as PoolRoom[]
-  // Walking in a room: light around the camera. Looking at the home from outside: around what it looks at.
-  const inside = roomAt(ctx.camera.position, false)
-  const focus = inside ? ctx.camera.position : ctx.controls.target
-  ctx.stage.pool.retarget(lights, rooms, focus, (inside ?? roomAt(ctx.controls.target, true))?.id ?? null, instant)
-  // Lamps lent to other fixtures throw their shadows from there.
-  ctx.renderer.shadowMap.needsUpdate = true
+  if (!content) return
+  const inside = roomOfCamera(ctx)
   ctx.stage.setPlace(inside?.id ?? null)
   const door = inside ? doorInReach(ctx) : null
-  if (door !== ctx.nearDoor) {
-    ctx.nearDoor = door
-    ctx.onNearDoor(door)
-  }
+  if (door !== useReach.getState().door) useReach.setState({ door })
   // Small fixture parts only near the camera; once shown, they stay a little further, so they don't blink at the edge.
   const at = new THREE.Vector3()
+  let changed = false
   for (const g of (content.userData.detailed ?? []) as THREE.Object3D[]) {
     const dist = g.getWorldPosition(at).distanceTo(ctx.camera.position)
     const near = dist < DETAIL_DISTANCE || (g.userData.near === true && dist < DETAIL_DISTANCE + 1.5)
     if (near === g.userData.near) continue
     g.userData.near = near
     for (const d of g.userData.details as THREE.Object3D[]) d.visible = near
+    changed = true
   }
+  if (changed) ctx.stage.partsShown()
   ctx.dirty = true
+}
+
+/** Its lights on or off, as they're switched. */
+function applyLights(content: THREE.Object3D) {
+  const { project, lightStates, settings } = useEditor.getState()
+  const floors = new Map(project.floors.map((f) => [f.id, f]))
+  applyLightState(
+    content,
+    (fid, id) => {
+      const f = floors.get(fid)
+      return f ? isLightOn(f, id, lightStates) : true
+    },
+    (id) => lightStates[id] ?? true,
+    settings.daylight,
+  )
+}
+
+/** Its doors, curtains and blinds open or shut, as they were left. */
+function poseDoors(content: THREE.Object3D) {
+  const { doorsClosed } = useEditor.getState()
+  content.traverse((o) => {
+    if (o.userData.door) poseDoor(o, (doorsClosed[pickedId(o)] ?? o.userData.door.startOpen === false) ? 0 : 1)
+  })
 }
 
 /**
@@ -292,36 +314,20 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   return blob
 }
 
-/** How strongly what's selected shows blue. */
-const HIGHLIGHT = 0.3
-
-/** Show the selected items highlighted, by swapping in highlighted copies of their materials (no rebuild needed). */
+/** Show the selected items picked out in blue (no rebuild needed). */
 function highlight(ctx: Ctx, sel: Selection | null) {
-  ctx.stage.plainMirrors()
-  for (const m of ctx.highlighted) {
-    m.material = m.userData.baseMat as THREE.Material
-    delete m.userData.baseMat
-  }
   ctx.highlighted = []
   ctx.pivot = undefined
   const keys = new Set(refsOf(sel).map((r) => `${r.kind}:${r.id}`))
-  if (!keys.size || !ctx.content) return
+  if (!keys.size || !ctx.content) return ctx.stage.highlight([])
   ctx.content.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
     const pick = o.userData.pick as PickInfo | undefined
     const mat = o.material
     if (!pick || !keys.has(`${pick.kind}:${pick.id}`) || !(mat instanceof THREE.MeshStandardMaterial) || mat.userData.lens) return
-    let hl = ctx.hlMats.get(mat)
-    if (!hl) {
-      const copy = mat.clone()
-      copy.emissive = new THREE.Color('#2563eb')
-      copy.emissiveIntensity = HIGHLIGHT
-      ctx.hlMats.set(mat, (hl = copy))
-    }
-    o.userData.baseMat = mat
-    o.material = hl
     ctx.highlighted.push(o)
   })
+  ctx.stage.highlight(ctx.highlighted)
 }
 
 const _q = new THREE.Quaternion()
@@ -504,8 +510,29 @@ function KelvinDots({ value, onChange, large }: { value: number | 'mixed'; onCha
   )
 }
 
+/** What Space does to the door in reach; by touch, a button for it. */
+function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, closed: boolean) => void }) {
+  const id = useReach((s) => s.door)
+  useEditor((s) => s.doorsClosed)
+  if (!id) return null
+  const shut = isShut(id)
+  if (touch) {
+    return (
+      <Button size="lg" className="absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-lg" onClick={() => onSwing(id, !shut)}>
+        {shut ? <DoorOpen /> : <DoorClosed />} {nearLabel(id, shut)}
+      </Button>
+    )
+  }
+  return (
+    <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground/85 px-3 py-1.5 text-xs text-background shadow">
+      <Kbd className="bg-background/20 text-background">{t('Space')}</Kbd>
+      {nearLabel(id, shut)}
+    </div>
+  )
+}
+
 /** Switches, light colors and time of day. */
-function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (px: number) => void }) {
+const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (px: number) => void }) {
   const floor = useFloor()
   const states = useEditor((s) => s.lightStates)
   const setLightState = useEditor((s) => s.setLightState)
@@ -521,11 +548,13 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
   }, [open, onCover])
 
   const switches = floor.symbols.filter((s) => s.type === 'switch')
-  const lights = floor.symbols.filter((s) => {
-    const f = SYMBOL_MAP.get(s.type)?.fixture
-    return f && f !== 'switch'
-  })
+  // Fixtures, and the LEDs built into niches, cabinets and mirrors.
+  const lights = floor.symbols.filter(givesLight)
   const other = lights.filter((l) => !switchesFor(floor, l.id).length)
+  const builtIn = other.some((l) => !SYMBOL_MAP.get(l.type)?.fixture)
+  const countOf = (n: number) => (n === 1 ? t('1 light') : t('{n} lights', { n }))
+  // Every light's off, by day: what's still seen is seen by daylight, which isn't obvious.
+  const byDay = daylight > 0.15 && lights.length > 0 && lights.every((l) => !isLightOn(floor, l.id, states))
   const kelvinOfGroup = (ids: string[]): number | 'mixed' => {
     const ks = new Set(lights.filter((l) => ids.includes(l.id)).map((l) => kelvinOf(l.light)))
     return ks.size === 1 ? [...ks][0] : 'mixed'
@@ -573,6 +602,9 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
                   </button>
                 ))}
               </div>
+              {byDay && (
+                <p className="text-[13px] leading-snug text-muted-foreground">{t('Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.')}</p>
+              )}
             </div>
             {switches.length === 0 && other.length === 0 ? (
               <p className="px-4 text-[15px] text-muted-foreground">
@@ -580,6 +612,21 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
               </p>
             ) : (
               <div className="pb-page">
+                {other.length > 0 && (
+                  <div className="pb-row block! space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-medium">{t('Lights without a switch')}</span>
+                        <span className="block text-[13px] text-muted-foreground">
+                          {countOf(other.length)}
+                          {builtIn && <> · {t('with LEDs in niches, cabinets and mirrors')}</>}
+                        </span>
+                      </span>
+                      <Switch checked={states[OTHER_LIGHTS] ?? true} onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)} aria-label={t('Lights without a switch')} />
+                    </div>
+                    <KelvinDots large value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
+                  </div>
+                )}
                 {switches.map((sw, i) => {
                   const ids = sw.controls ?? []
                   return (
@@ -602,18 +649,6 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
                     </div>
                   )
                 })}
-                {other.length > 0 && (
-                  <div className="pb-row block! space-y-2.5">
-                    <div className="flex items-center gap-3">
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{t('Not on a switch')}</span>
-                        <span className="block text-[13px] text-muted-foreground">{other.length === 1 ? t('1 light') : t('{n} lights', { n: other.length })}</span>
-                      </span>
-                      <Switch checked={states[OTHER_LIGHTS] ?? true} onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)} aria-label={t('Lights without a switch')} />
-                    </div>
-                    <KelvinDots large value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
-                  </div>
-                )}
               </div>
             )}
             <div className="pb-page">
@@ -668,12 +703,34 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
             <LightbulbOff /> {t('All off')}
           </Button>
         </div>
+        {byDay && <p className="text-xs text-muted-foreground">{t('Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.')}</p>}
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
         {switches.length === 0 && other.length === 0 && (
           <p className="px-1 py-2 text-xs text-muted-foreground">
             {t('No lights on this floor yet. Add spots, pendants or a cove light from the Library, then switches to control them.')}
           </p>
+        )}
+        {other.length > 0 && (
+          <div className="rounded-lg px-2 py-1.5 hover:bg-muted/60">
+            <div className="flex items-center justify-between gap-2">
+              <span className="min-w-0 text-sm">
+                <span className="font-medium">{t('Lights without a switch')}</span>
+                <span className="block text-xs text-muted-foreground">
+                  {countOf(other.length)}
+                  {builtIn && <> · {t('with LEDs in niches, cabinets and mirrors')}</>}
+                </span>
+              </span>
+              <Switch
+                checked={states[OTHER_LIGHTS] ?? true}
+                onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)}
+                aria-label={t('Lights without a switch')}
+              />
+            </div>
+            <div className="mt-1.5">
+              <KelvinDots value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
+            </div>
+          </div>
         )}
         {switches.map((sw, i) => {
           const on = states[sw.id] ?? true
@@ -698,24 +755,6 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
             </div>
           )
         })}
-        {other.length > 0 && (
-          <div className="rounded-lg px-2 py-1.5 hover:bg-muted/60">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm">
-                <span className="font-medium">{t('Not on a switch')}</span>{' '}
-                <span className="text-xs text-muted-foreground">{other.length}</span>
-              </span>
-              <Switch
-                checked={states[OTHER_LIGHTS] ?? true}
-                onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)}
-                aria-label={t('Lights without a switch')}
-              />
-            </div>
-            <div className="mt-1.5">
-              <KelvinDots value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
-            </div>
-          </div>
-        )}
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
         <label className="flex items-center gap-2 text-xs">
@@ -729,7 +768,7 @@ function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (
       <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">{tip}</p>
     </div>
   )
-}
+})
 
 export default function Viewer3D() {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -754,7 +793,8 @@ export default function Viewer3D() {
   const [walking, setWalking] = useState(false)
   const [looked, setLooked] = useState(false)
   const [built, setBuilt] = useState(0)
-  const [compiling, setCompiling] = useState(true)
+  /** Its shaders are being made ready: nothing to show yet, or a simpler picture meanwhile. */
+  const [compiling, setCompiling] = useState<'blank' | 'rough' | null>('blank')
   const [tier, setTier] = useState<Tier | null>(null)
   /** What the scene was last built from, so showing the view again doesn't rebuild an unchanged scene. */
   const builtFrom = useRef<unknown[]>([])
@@ -766,9 +806,8 @@ export default function Viewer3D() {
 
   // ---------- one-time setup ----------
   useEffect(() => {
-    RectAreaLightUniformsLib.init()
     const host = hostRef.current!
-    const renderer = new THREE.WebGLRenderer({ antialias: true })
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
     host.appendChild(renderer.domElement)
     renderer.domElement.style.display = 'block'
     renderer.domElement.style.touchAction = 'none'
@@ -778,9 +817,9 @@ export default function Viewer3D() {
     const stage = new Stage(renderer, camera)
     stage.setSetting(useEditor.getState().settings.quality3d)
     const { scene } = stage
+    // What's built isn't drawn itself, but as the stage draws it: it isn't in the scene.
     const world = new THREE.Group()
     world.scale.setScalar(WORLD_SCALE)
-    scene.add(world)
 
     const controls = new OrbitControls(camera, renderer.domElement)
     controls.enableDamping = true
@@ -795,6 +834,8 @@ export default function Viewer3D() {
       camera,
       controls,
       stage,
+      models: new ModelStore(),
+      modeled: 'no',
       content: null,
       dirty: true,
       fitted: false,
@@ -806,21 +847,17 @@ export default function Viewer3D() {
       flight: null,
       glide: null,
       doorAnims: [],
-      poolDirty: true,
-      poolAt: 0,
+      stoodIn: null,
+      placeDirty: true,
+      placeAt: 0,
       readied: false,
       compiling: false,
       visible: false,
       highlighted: [],
-      hlMats: new Map(),
       projectId: null,
       movedAt: 0,
-      frameMs: 0,
-      slow: false,
       inset: 0,
       insetNow: 0,
-      nearDoor: null,
-      onNearDoor: () => {},
       walking: false,
       onWalking: () => {},
     }
@@ -828,12 +865,8 @@ export default function Viewer3D() {
     stage.onTier = (tier) => {
       setTier(tier)
       ctx.dirty = true
-      ctx.poolDirty = true
-      ctx.poolAt = 0
-    }
-    // The blue of what's selected isn't light in the room.
-    stage.onCapture = (taking) => {
-      for (const m of ctx.hlMats.values()) if (m instanceof THREE.MeshStandardMaterial) m.emissiveIntensity = taking ? 0 : HIGHLIGHT
+      ctx.placeDirty = true
+      ctx.placeAt = 0
     }
     // Every turn the controls make (they also update from inside their own pointer handlers) goes round the selection:
     // a drag with the mouse or a finger. Turns made elsewhere (walking and looking with the keys, walking inside,
@@ -848,7 +881,7 @@ export default function Viewer3D() {
     }
     controls.addEventListener('change', () => {
       ctx.dirty = true
-      ctx.poolDirty = true
+      ctx.placeDirty = true
       ctx.movedAt = performance.now()
       updateWalking(ctx)
     })
@@ -863,16 +896,17 @@ export default function Viewer3D() {
       },
     })
     ctx.nav = nav
-    if (import.meta.env.DEV) Object.assign(window, { __viewer: { ctx, nav, updatePool: () => updatePool(ctx, true) } })
+    if (import.meta.env.DEV) Object.assign(window, { __viewer: { ctx, nav, updatePlace: () => updatePlace(ctx) } })
     setCapture3d(() => snapshot3d(ctx))
     setRenderSource(() => ({
       objects: [ctx.content, plainGround(ctx.stage.sky.ground)].filter((o): o is THREE.Group | THREE.Mesh => !!o),
       lights: ((ctx.content?.userData.lightHandles ?? []) as LightHandle[]).flatMap((h) => h.lights),
+      doorways: (ctx.content?.userData.doorways ?? []) as Doorway[],
       camera: ctx.camera,
       ...(() => {
-        const inside = roomAt(ctx.camera.position, false)
+        const inside = roomOfCamera(ctx)
         return {
-          room: (inside ?? roomAt(ctx.controls.target, true))?.id ?? null,
+          room: (inside ?? roomAt(ctx.controls.target))?.id ?? null,
           inside: !!inside,
           focus: (inside ? ctx.camera.position : ctx.controls.target).clone(),
         }
@@ -893,8 +927,6 @@ export default function Viewer3D() {
     const resize = () => {
       const { clientWidth: w, clientHeight: h } = host
       if (!w || !h) return
-      ctx.slow = false
-      ctx.frameMs = 0
       stage.resize(w, h)
       camera.aspect = w / h
       applyLens(ctx)
@@ -906,15 +938,15 @@ export default function Viewer3D() {
 
     renderer.setAnimationLoop(() => {
       const dt = clock.getDelta()
-      if (!ctx.visible || ctx.compiling || stage.preparing) return
+      if (!ctx.visible || !ctx.content) return
       const now = performance.now()
       if (nav.update(dt)) {
         ctx.dirty = true
-        ctx.poolDirty = true
+        ctx.placeDirty = true
         ctx.movedAt = now
       }
       if (ctx.flight) {
-        ctx.poolDirty = true
+        ctx.placeDirty = true
         ctx.movedAt = now
         if (stepFlight(ctx.flight, camera, controls.target)) {
           ctx.flight = null
@@ -923,7 +955,7 @@ export default function Viewer3D() {
         ctx.dirty = true
       }
       if (ctx.glide) {
-        ctx.poolDirty = true
+        ctx.placeDirty = true
         ctx.movedAt = now
         if (stepGlide(ctx, now)) {
           ctx.glide = null
@@ -933,35 +965,26 @@ export default function Viewer3D() {
       }
       if (ctx.doorAnims.length) {
         const now = performance.now()
+        const moving: THREE.Object3D[] = []
         ctx.doorAnims = ctx.doorAnims.filter((a) => {
           const u = Math.min(1, (now - a.t0) / DOOR_MS)
           const eased = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2
           poseDoor(a.part, a.from + (a.to - a.from) * eased)
+          a.part.updateWorldMatrix(false, true)
+          moving.push(a.part)
           return u < 1
         })
-        stage.shadowsDirty()
+        stage.partsMoving(moving)
         // The light through it, once it's open or shut.
-        if (!ctx.doorAnims.length) stage.lightChanged()
+        if (!ctx.doorAnims.length) stage.partsMoved()
         ctx.dirty = true
       }
       controls.update()
-      if (ctx.poolDirty && now - ctx.poolAt > POOL_EVERY_MS) updatePool(ctx)
-      // Lights handed over to other fixtures fade across.
-      if (stage.pool.animating) {
-        stage.pool.step(Math.min(dt, 0.1))
-        renderer.shadowMap.needsUpdate = true
-        ctx.dirty = true
-      }
+      if (ctx.placeDirty && now - ctx.placeAt > PLACE_EVERY_MS) updatePlace(ctx)
       // Frames too slow while moving: move at a lower resolution, sharp again once the camera stops.
       const moving = now - ctx.movedAt < 300
-      if (moving && ctx.dirty) {
-        const ms = Math.min(dt * 1000, 200)
-        ctx.frameMs = ctx.frameMs * 0.8 + ms * 0.2
-        // Still too slow at a lower resolution: the view goes down a quality.
-        stage.moved(ms, ctx.slow)
-      }
-      if (moving && ctx.frameMs > 26) ctx.slow = true
-      if (stage.setRatio(moving && ctx.slow ? MOVING_RATIO : 1)) ctx.dirty = true
+      if (moving && ctx.dirty) stage.moved(Math.min(dt * 1000, 200))
+      if (stage.ease(moving)) ctx.dirty = true
       // A sheet coming up over the bottom of the view, or going: the view eases up above it, or back.
       if (ctx.insetNow !== ctx.inset) {
         const d = ctx.inset - ctx.insetNow
@@ -973,6 +996,8 @@ export default function Viewer3D() {
         ctx.dirty = false
         stage.frame(moved, moving, dt)
         if (moved) placeMarkers(ctx)
+        // The simplified copy's showing: its finer materials are on their way.
+        if (ctx.compiling && stage.showing) setCompiling((c) => (c === 'blank' ? 'rough' : c))
       }
     })
 
@@ -987,6 +1012,7 @@ export default function Viewer3D() {
       renderer.dispose()
       renderer.domElement.remove()
       ctxRef.current = null
+      useReach.setState({ door: null })
     }
   }, [])
 
@@ -997,7 +1023,7 @@ export default function Viewer3D() {
     ctx.visible = visible
     if (!visible) return
     ctx.dirty = true
-    ctx.poolDirty = true
+    ctx.placeDirty = true
     // Walk with the keyboard only while the 3D view is showing.
     return ctx.nav?.attach()
   }, [visible])
@@ -1241,14 +1267,33 @@ export default function Viewer3D() {
     }
     const from = [project, floorId, filter, theme, showCeilings]
     if (ctx.content && from.every((x, i) => x === builtFrom.current[i])) return
+    // So are the textures it needs: by workers, so nothing waits for them meanwhile.
+    const drawing = drawAhead(project, (s) => (s.image ? readyImage(project.images?.find((i) => i.id === s.image)) : undefined))
+    if (drawing) {
+      void drawing.then(() => setPhotos((n) => n + 1))
+      return
+    }
+    const opts = { floorId, filter, selection: null, theme, showCeilings }
+    // And the first time, its models: a few at a time.
+    if (ctx.modeled !== 'yes') {
+      if (ctx.modeled === 'no') {
+        ctx.modeled = 'soon'
+        void modelsAhead(project, opts, ctx.models).finally(() => {
+          ctx.modeled = 'yes'
+          setPhotos((n) => n + 1)
+        })
+      }
+      return
+    }
     builtFrom.current = from
     highlight(ctx, null)
-    for (const m of ctx.hlMats.values()) m.dispose()
-    ctx.hlMats.clear()
-    ctx.content?.userData.dispose?.()
-    if (ctx.content) ctx.world.remove(ctx.content)
+    const last = ctx.content
+    if (last) ctx.world.remove(last)
     // Selection is shown by swapping materials (see `highlight`), so selecting doesn't rebuild the scene.
-    const content = buildProjectGroup(project, { floorId, filter, selection: null, theme, showCeilings })
+    const content = buildProjectGroup(project, opts, ctx.models)
+    applyLights(content)
+    poseDoors(content)
+    ctx.doorAnims = []
     ctx.world.add(content)
     ctx.content = content
     if (ctx.projectId !== project.id) {
@@ -1258,7 +1303,9 @@ export default function Viewer3D() {
 
     // Set out the sun, its shadow, the ground and the rooms' light for it (world units are meters).
     ctx.world.updateMatrixWorld(true)
+    ctx.stage.setDay(useEditor.getState().settings.daylight)
     ctx.stage.setContent(content, (-SLAB - 0.5) * WORLD_SCALE)
+    last?.userData.dispose?.()
     const walls = (content.userData.walls as THREE.Object3D[]) ?? []
     ctx.wallTop = walls.length ? walls.reduce((top, w) => Math.max(top, new THREE.Box3().setFromObject(w).max.y), -Infinity) + 0.05 : -Infinity
 
@@ -1266,17 +1313,17 @@ export default function Viewer3D() {
       ctx.fitted = true
       frame('perspective')
     }
-    ctx.poolDirty = true
-    ctx.poolAt = 0
+    ctx.placeDirty = true
+    ctx.placeAt = 0
     // The first time, compile the shaders in the background instead of freezing the page on the first frame.
     if (!ctx.readied) {
       ctx.readied = true
       ctx.compiling = true
-      updatePool(ctx, true)
+      updatePlace(ctx)
       void ctx.stage.prepare().then(() => {
         ctx.compiling = false
         ctx.dirty = true
-        setCompiling(false)
+        setCompiling(null)
         setTier(ctx.stage.tier)
       })
     }
@@ -1296,33 +1343,11 @@ export default function Viewer3D() {
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx?.content) return
-    const floors = new Map(project.floors.map((f) => [f.id, f]))
-    applyLightState(
-      ctx.content,
-      (fid, id) => {
-        const f = floors.get(fid)
-        return f ? isLightOn(f, id, lightStates) : true
-      },
-      (id) => lightStates[id] ?? true,
-      daylight,
-    )
+    applyLights(ctx.content)
     ctx.stage.setDay(daylight)
-    ctx.stage.shadowsDirty()
-    updatePool(ctx, true)
-  }, [built, project, lightStates, daylight])
-
-  // ---------- doors open or shut, kept as they were across rebuilds ----------
-  useEffect(() => {
-    const ctx = ctxRef.current
-    if (!ctx?.content) return
-    const closed = useEditor.getState().doorsClosed
-    ctx.doorAnims = []
-    ctx.content.traverse((o) => {
-      if (o.userData.door) poseDoor(o, (closed[pickedId(o)] ?? o.userData.door.startOpen === false) ? 0 : 1)
-    })
-    ctx.stage.shadowsDirty()
+    ctx.stage.lightChanged()
     ctx.dirty = true
-  }, [built])
+  }, [lightStates, daylight])
 
   // What covers the bottom of the view (the lights sheet, on a phone): it centres itself above that.
   const cover = useCallback((px: number) => {
@@ -1332,6 +1357,11 @@ export default function Viewer3D() {
     const r = host.getBoundingClientRect()
     ctx.inset = px > 0 ? Math.min(r.height * 0.75, Math.max(0, px - (window.innerHeight - r.bottom))) : 0
   }, [])
+
+  const goInside = useCallback(() => {
+    exitTour()
+    walkInside()
+  }, [exitTour, walkInside])
 
   /** Swing or slide these doors open or shut. */
   const moveDoors = (ids: string[], closed: boolean) => swingDoors(ctxRef.current, ids, closed)
@@ -1343,15 +1373,12 @@ export default function Viewer3D() {
   const anyOpen = doorIds.some((id) => !doorsClosed[id])
 
   // ---------- Space opens or closes the door you're close to, like in a game ----------
-  const [nearDoor, setNearDoor] = useState<string | null>(null)
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx) return
-    ctx.onNearDoor = setNearDoor
     ctx.onWalking = setWalking
     setWalking(ctx.walking)
     return () => {
-      ctx.onNearDoor = () => {}
       ctx.onWalking = () => {}
     }
   }, [])
@@ -1360,7 +1387,7 @@ export default function Viewer3D() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.target instanceof Element && e.target.closest('input, textarea, select, button, [role="dialog"], [role="menu"], [role="listbox"]')) return
-      const id = ctxRef.current?.nearDoor
+      const id = useReach.getState().door
       if (!id) return
       e.preventDefault()
       swingDoors(ctxRef.current, [id], !isShut(id))
@@ -1453,22 +1480,14 @@ export default function Viewer3D() {
         onPointerUp={onPointerUp}
         onPointerCancel={onLookEnd}
       />
-      {nearDoor && !compiling && touch && (
-        <Button
-          size="lg"
-          className="absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-lg"
-          onClick={() => swingDoors(ctxRef.current, [nearDoor], !isShut(nearDoor))}
-        >
-          {isShut(nearDoor) ? <DoorOpen /> : <DoorClosed />} {nearLabel(nearDoor, isShut(nearDoor))}
-        </Button>
-      )}
-      {nearDoor && !compiling && !touch && (
-        <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground/85 px-3 py-1.5 text-xs text-background shadow">
-          <Kbd className="bg-background/20 text-background">{t('Space')}</Kbd>
-          {nearLabel(nearDoor, isShut(nearDoor))}
+      {!compiling && <NearDoor touch={touch} onSwing={(id, closed) => swingDoors(ctxRef.current, [id], closed)} />}
+      {compiling === 'rough' && (
+        <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
+          <Loader className="size-3.5" label={t('Adding the materials')} />
+          {t('Adding the materials…')}
         </div>
       )}
-      {compiling && (
+      {compiling === 'blank' && (
         <div className="absolute inset-0 z-20 grid place-items-center bg-background/80 backdrop-blur-sm">
           <div className="flex flex-col items-center gap-3 text-sm text-muted-foreground">
             <Loader brand className="size-14 text-foreground" label={t('Preparing the 3D view')} />
@@ -1477,13 +1496,7 @@ export default function Viewer3D() {
         </div>
       )}
       {tour && <ViewpointMarkers points={viewpoints} onGo={goTo} register={registerMarker} />}
-      <LightingPanel
-        onCover={cover}
-        onInside={() => {
-          exitTour()
-          walkInside()
-        }}
-      />
+      <LightingPanel onCover={cover} onInside={goInside} />
       <div className="absolute top-3 right-3 flex items-center gap-1.5 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur" data-tour="camera3d">
         {floorCount > 1 && (
           <Select value={filter} onValueChange={(v) => setSettings({ floors3d: v as FloorFilter })}>

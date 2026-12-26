@@ -12,6 +12,14 @@ interface Pane {
   normal: THREE.Vector3
   size: number
   plain: THREE.Material
+  /** Its two ends, seen from above (left out: it lies flat). */
+  ends?: [THREE.Vector3, THREE.Vector3]
+}
+
+/** What a mirror's camera looks in through: where the glass is, and its ends (see `Stage.look`). */
+export interface Through {
+  at: THREE.Vector3
+  ends?: [THREE.Vector3, THREE.Vector3]
 }
 
 /** Further than this (m) a mirror's too small to matter. */
@@ -58,16 +66,10 @@ export class Mirrors {
     s.pane = null
   }
 
-  /** The flat mirrors in a new scene. */
-  collect(content: THREE.Object3D) {
+  /** The flat mirrors among a new scene's (as they're drawn: see drawn). */
+  collect(mirrors: THREE.Mesh[]) {
     for (const s of this.slots) s.pane = null
-    this.panes = []
-    content.updateWorldMatrix(true, true)
-    content.traverse((o) => {
-      if (!(o instanceof THREE.Mesh) || Array.isArray(o.material) || !(o.material as THREE.Material).userData.mirror) return
-      const pane = this.flat(o)
-      if (pane) this.panes.push(pane)
-    })
+    this.panes = mirrors.map((m) => this.flat(m)).filter((p): p is Pane => !!p)
   }
 
   /** The way most of its area faces, if it's one flat pane (its edges, thin, face other ways). */
@@ -97,7 +99,15 @@ export class Mirrors {
     const back = new THREE.Vector3(0, 0, 1).transformDirection(mesh.matrixWorld)
     const best = [...areas.values()].sort((x, y) => y.area * (1.02 + 0.02 * y.normal.dot(back)) - x.area * (1.02 + 0.02 * x.normal.dot(back)))[0]
     if (!best || best.area < all * 0.35) return null
-    return { mesh, at: best.at.multiplyScalar(1 / best.area), normal: best.normal, size: Math.sqrt(best.area), plain: mesh.material as THREE.Material }
+    const middle = best.at.multiplyScalar(1 / best.area)
+    const along = new THREE.Vector3(-best.normal.z, 0, best.normal.x)
+    let ends: Pane['ends']
+    if (along.lengthSq() > 0.25) {
+      along.normalize()
+      const far = Array.from({ length: n }, (_, i) => at(i).sub(middle).dot(along))
+      ends = [middle.clone().addScaledVector(along, Math.min(...far)), middle.clone().addScaledVector(along, Math.max(...far))]
+    }
+    return { mesh, at: middle, normal: best.normal, size: Math.sqrt(best.area), plain: mesh.material as THREE.Material, ends }
   }
 
   /** Leave the mirrors' own pictures out (or show them again): nothing's to show itself. */
@@ -105,8 +115,8 @@ export class Mirrors {
     for (const s of this.slots) if (s.pane && !s.pane.mesh.userData.baseMat) s.pane.mesh.material = on ? s.pane.plain : s.material
   }
 
-  /** Draw what the mirrors nearest the camera show from where it is. */
-  update() {
+  /** Draw what the mirrors nearest the camera show from where it is, `size` px across and down. */
+  update(size: THREE.Vector2) {
     if (!this.slots.length || !this.panes.length) return
     this.camera.updateMatrixWorld()
     const eye = this.camera.getWorldPosition(new THREE.Vector3())
@@ -126,12 +136,11 @@ export class Mirrors {
     }
     // None shows another's picture while they're drawn.
     this.hide(true)
-    for (const s of this.slots) if (s.pane) this.draw(s, s.pane, eye)
+    for (const s of this.slots) if (s.pane) this.draw(s, s.pane, eye, size)
     this.hide(false)
   }
 
-  private draw(s: (typeof this.slots)[number], p: Pane, eye: THREE.Vector3) {
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(0.75).floor()
+  private draw(s: (typeof this.slots)[number], p: Pane, eye: THREE.Vector3, size: THREE.Vector2) {
     if (s.target.width !== size.x || s.target.height !== size.y) s.target.setSize(Math.max(16, size.x), Math.max(16, size.y))
     // The camera, seen in the mirror.
     const cam = this.virtual
@@ -158,6 +167,7 @@ export class Mirrors {
     e[10] = clip.z + 1 - 0.0015
     e[14] = clip.w
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
+    cam.userData.through = { at: p.at.clone().addScaledVector(p.normal, 0.05), ends: p.ends } satisfies Through
     const r = this.renderer
     r.setRenderTarget(s.target)
     r.render(this.scene, cam)

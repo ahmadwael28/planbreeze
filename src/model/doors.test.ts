@@ -1,6 +1,6 @@
 /** Wood slats round a door, laid out piece by piece and slat by slat, against numbers worked out by hand. */
 import { describe, expect, it } from 'vitest'
-import { doorSlats, flushSide, pocketRoom, slatsAlong } from './doors'
+import { doorCasing, doorSlats, flushSide, pocketRoom, slatsAlong } from './doors'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import type { Floor, PlanSymbol } from './types'
 
@@ -115,6 +115,37 @@ describe('a pocket door', () => {
     const thin = newFloor('Ground floor')
     thin.rooms.push(newRoom(thin, rectPoints(0, 0, 300, 200), 8))
     expect(pocketRoom(pocket(thin, 150), thin).thick).toBe(false)
+  })
+})
+
+describe('a wooden door’s frame', () => {
+  it('is in the door’s own finish, whatever its style, unless it’s been given another', () => {
+    const f = room()
+    for (const style of ['panels', 'flush', 'glazed', 'flush-frame']) {
+      expect(doorCasing(onWall(f, 'door', 150, { style, frame: '#6e4b33' }))).toBe('#6e4b33')
+      expect(doorCasing(onWall(f, 'door', 150, { style, frame: '#6e4b33', casing: '#f5f5f4' }))).toBe('#f5f5f4')
+    }
+    // (Light oak, as doors are to start with.)
+    expect(doorCasing(onWall(f, 'door', 150))).toBe('#d6c3a5')
+  })
+
+  it('goes on up to the ceiling round slats over it, a gypsum one’s where there is', () => {
+    const f = room()
+    const d = door(f, 150, { width: 0, style: 'over' })
+    f.symbols.push(d)
+    const at = () => {
+      const [side] = doorSlats(d, f)
+      return { frame: side.frame, pieces: side.pieces }
+    }
+    // Its architraves, 7 cm wide and 51 either side of its middle: its head 209…216, its top under the ceiling.
+    expect(at()).toEqual({ frame: { x0: -51, x1: 51, wide: 7, head: 209, top: 250 }, pieces: [{ x0: -44, x1: 44, bottom: 216, top: 243 }] })
+    // Asked to go past it, they're on the wall over it, and the frame's as it was.
+    d.slats!.width = 20
+    expect(at()).toEqual({ frame: undefined, pieces: [{ x0: -71, x1: 71, bottom: 216, top: 250 }] })
+    // Under a ceiling with no room for any over it, neither.
+    d.slats!.width = 0
+    f.height = 225
+    expect(at().frame).toBeUndefined()
   })
 })
 

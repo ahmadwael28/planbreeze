@@ -217,15 +217,22 @@ describe('takeoff', () => {
       expect(two('both')).toEqual([23468, 23468])
     })
 
-    it('go only over it, from its frame up, and as far past it as asked', () => {
-      const over = (width: number) => {
+    it('go only over it, inside its frame gone on up to the ceiling, or as far past it as asked', () => {
+      const over = (width: number, more: Partial<PlanSymbol> = {}) => {
         const f = floorOf(rectPoints(0, 0, 300, 200))
-        f.symbols.push(door(f.rooms[0], 0, 150, { slats: { width, style: 'over' } }))
-        return slatted(f, f.rooms[0])
+        f.symbols.push(door(f.rooms[0], 0, 150, { slats: { width, style: 'over' }, ...more }))
+        return [slatted(f, f.rooms[0]), surfaces(f).walls]
       }
-      // Over its frame, 102 cm across from 216 up to 250: 3468. 20 cm past it either side: 142 × 34 = 4828.
-      expect(over(0)).toBe(3468)
-      expect(over(20)).toBe(4828)
+      // Its frame's 102 cm across, 7 wide, from 216 up to 250: inside it 88 cm across, 216…243: 88 × 27 = 2376 cm². The
+      // frame covers the rest of the wall there (102 × 34 = 3468, less 2376: 1092 cm²): 25 − 1.89 − 0.1092 = 23.0008.
+      expect(over(0)).toEqual([2376, 23.0008])
+      // Flush to a slim frame, 1 cm round the opening and 4 wide: 92 − 8 = 84 across, 211…246: 2940. The frame covers
+      // 92 × 39 − 2940 = 648 cm².
+      expect(over(0, { style: 'flush-frame' })).toEqual([2940, 23.0452])
+      // Frameless, straight over its opening: 90 × 40.
+      expect(over(0, { style: 'flush-wall' })[0]).toBe(3600)
+      // 20 cm past it either side, on the wall: 142 × 34 = 4828.
+      expect(over(20)).toEqual([4828, 23.11])
     })
 
     it('go only beside it, either side', () => {

@@ -544,11 +544,15 @@ export default {
   'Keyboard controls': 'التحكم بلوحة المفاتيح',
   'Walk with the keyboard': 'التحرك بلوحة المفاتيح',
   'Lights without a switch': 'إضاءة بلا مفتاح',
-  'Not on a switch': 'غير موصلة بمفتاح',
+  'with LEDs in niches, cabinets and mirrors': 'مع إضاءة LED في الكوات والخزائن والمرايا',
+  'Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.':
+    'كل الإضاءة مطفأة: ما تراه هو ضوء النهار من النوافذ. اختر «مساء» لرؤية الغرف من دونه.',
   'No lights on this floor yet. Add spots, pendants or a cove light from the Library, then switches to control them.':
     'لا توجد إضاءة في هذا الطابق بعد. أضف سبوتات أو نجفًا أو إضاءة مخفية من المكتبة، ثم مفاتيح للتحكم بها.',
   'Preparing the 3D view': 'جارٍ تجهيز العرض ثلاثي الأبعاد',
   'Preparing the 3D view…': 'جارٍ تجهيز العرض ثلاثي الأبعاد…',
+  'Adding the materials': 'جارٍ إضافة الخامات',
+  'Adding the materials…': 'جارٍ إضافة الخامات…',
   'Reset camera': 'إعادة ضبط الكاميرا',
   'Save this view': 'حفظ هذه اللقطة',
   Space: 'مسافة',

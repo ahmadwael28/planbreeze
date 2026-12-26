@@ -22,15 +22,17 @@ export interface Quality {
   ratio: number
   megapixels: number
   sunMap: number
-  /** Lamps that throw shadows, and how finely. */
-  spotShadows: number
-  spotMap: number
+  /** How finely lamps' shadows are drawn (px across what each lights; 0: none). */
+  lampMap: number
   /** Metres between light probes (0: none), and how big the picture things reflect is. */
   probes: number
   env: number
   /** Frames blended into a still view, each from a slightly different spot: smooth edges, and shadows soft as a lamp's size makes them. */
   still: number
-  /** Mirrors that show the room as it is (at most this many at a time). */
+  /**
+   * Mirrors that show the room as it is (at most this many at a time). At least one: a plain one shows what's round the
+   * camera, so looked at from the next room it shows that room instead of its own.
+   */
   mirrors: number
 }
 
@@ -38,11 +40,15 @@ export const TIERS: Tier[] = ['light', 'balanced', 'high', 'ultra']
 
 export const TIER_NAMES: Record<Tier, string> = { light: 'Basic', balanced: 'Balanced', high: 'High', ultra: 'Ultra' }
 
+/**
+ * Those with the picture pipeline have as big a picture to reflect: shaders are made for just so big a one, so going from
+ * one to another makes none again.
+ */
 export const QUALITY: Record<Tier, Quality> = {
-  light: { film: false, ao: 0, aoSamples: 0, bloom: false, msaa: 4, ratio: 1.5, megapixels: 1.6, sunMap: 1024, spotShadows: 0, spotMap: 512, probes: 1.7, env: 64, still: 0, mirrors: 0 },
-  balanced: { film: true, ao: 0.5, aoSamples: 8, bloom: true, msaa: 4, ratio: 2, megapixels: 2.4, sunMap: 2048, spotShadows: 2, spotMap: 512, probes: 1.3, env: 128, still: 16, mirrors: 1 },
-  high: { film: true, ao: 0.5, aoSamples: 16, bloom: true, msaa: 4, ratio: 2, megapixels: 4.5, sunMap: 2048, spotShadows: 4, spotMap: 1024, probes: 1.05, env: 256, still: 32, mirrors: 1 },
-  ultra: { film: true, ao: 1, aoSamples: 16, bloom: true, msaa: 4, ratio: 3, megapixels: 9, sunMap: 4096, spotShadows: 6, spotMap: 1024, probes: 0.8, env: 256, still: 64, mirrors: 2 },
+  light: { film: false, ao: 0, aoSamples: 0, bloom: false, msaa: 4, ratio: 1.5, megapixels: 1.6, sunMap: 1024, lampMap: 0, probes: 1.7, env: 64, still: 0, mirrors: 1 },
+  balanced: { film: true, ao: 0.5, aoSamples: 8, bloom: true, msaa: 4, ratio: 2, megapixels: 2.4, sunMap: 2048, lampMap: 256, probes: 1.3, env: 256, still: 16, mirrors: 1 },
+  high: { film: true, ao: 0.5, aoSamples: 16, bloom: true, msaa: 4, ratio: 2, megapixels: 4.5, sunMap: 2048, lampMap: 512, probes: 1.05, env: 256, still: 32, mirrors: 1 },
+  ultra: { film: true, ao: 1, aoSamples: 16, bloom: true, msaa: 4, ratio: 3, megapixels: 9, sunMap: 4096, lampMap: 512, probes: 0.8, env: 256, still: 64, mirrors: 2 },
 }
 
 /** Pixels per page pixel for a view of this size (page px), at a quality. */
@@ -51,7 +57,8 @@ export function ratioFor(q: Quality, width: number, height: number, device = win
   return Math.max(0.75, Math.min(device, q.ratio, fits))
 }
 
-const KEY = 'planbreeze.gpu'
+/** (A new one whenever drawing gets much cheaper or dearer: what was found before says nothing any more.) */
+const KEY = 'planbreeze.gpu2'
 
 interface Known {
   gpu: string
@@ -86,7 +93,7 @@ function remember(k: Known) {
 
 /**
  * How fast the graphics chip is: millions of texture reads (with the sums that go with them) a millisecond, drawing the
- * kind of picture the view's made of. Takes a few hundredths of a second.
+ * kind of picture the view's made of. Takes a tenth of a second or two.
  */
 function measure(renderer: THREE.WebGLRenderer): number {
   const SIZE = 320
@@ -142,6 +149,9 @@ void main() {
     times *= 2
     ms = run(times)
   }
+  // An idle chip takes a moment to come up to speed: what counts is how fast it gets.
+  const until = performance.now() + 100
+  while (performance.now() < until) ms = Math.min(ms, run(times))
   renderer.setRenderTarget(was)
   target.dispose()
   tex.dispose()
@@ -151,11 +161,13 @@ void main() {
 }
 
 /** The tier to start at on this device: as found last time, or by a quick measurement. */
-export function benchmark(renderer: THREE.WebGLRenderer): { tier: Tier; score: number } {
+export function benchmark(renderer: THREE.WebGLRenderer): { tier: Tier; score: number; found: boolean } {
   const gpu = gpuName(renderer)
-  const k = known(gpu) ?? { gpu, score: measure(renderer) }
-  if (!k.tier) remember(k)
-  return { tier: k.tier ?? tierFor(k.score), score: k.score }
+  const k = known(gpu) ?? { gpu, score: 0 }
+  if (k.tier) return { tier: k.tier, score: k.score, found: true }
+  // Something else may have kept it busy, or asleep, the last time: only ever faster than it was found.
+  if (tierFor(k.score) !== 'ultra') remember(Object.assign(k, { score: Math.max(k.score, measure(renderer)) }))
+  return { tier: tierFor(k.score), score: k.score, found: false }
 }
 
 /** What a chip of this speed (see measure) should manage. */
@@ -179,16 +191,35 @@ export class Governor {
   /** Tiers found too slow here: not gone back up to. */
   private ceiling = TIERS.length - 1
   private smooth = 0
+  /** Its tier's known from moving around a plan, not only from the measurement. */
+  private found: boolean
 
   constructor(renderer: THREE.WebGLRenderer) {
     this.renderer = renderer
-    const { tier, score } = benchmark(renderer)
+    const { tier, score, found } = benchmark(renderer)
     this.tier = tier
     this.score = score
+    this.found = found
+  }
+
+  /** There's a tier above this one that hasn't been too slow. */
+  get couldRise() {
+    return TIERS.indexOf(this.tier) < this.ceiling
+  }
+
+  /** Before there's anything to draw: a chip that seemed slow, measured again now that it's awake. True if the tier went up. */
+  again(): boolean {
+    if (this.found || TIERS.indexOf(this.tier) >= TIERS.indexOf('high')) return false
+    const was = this.tier
+    const { tier, score } = benchmark(this.renderer)
+    this.tier = tier
+    this.score = score
+    return tier !== was
   }
 
   private set(tier: Tier) {
     this.tier = tier
+    this.found = true
     this.slowFor = 0
     this.smooth = 0
     remember({ gpu: gpuName(this.renderer), score: this.score, tier })

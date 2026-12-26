@@ -15,6 +15,8 @@ import { GrainFilter, albedoMaterials, drawGuides } from './renderFilter'
 import type { Guides, Lens } from './renderFilter'
 import { TUNING, rememberSpeed, tracedSize } from './renderQuality'
 import type { RenderTuning } from './renderQuality'
+import { fluxOf, openness, placeOf, reaches } from './lamps'
+import type { VirtualLight } from './lamps'
 import { renderSource } from './renderSource'
 import type { RenderSource } from './renderSource'
 
@@ -144,9 +146,9 @@ function copyScene(src: RenderSource, tune: RenderTuning) {
   }
 
   // The lights that light what's seen: those on in the room the camera's in (or, from outside, nearest what it looks
-  // at), and a few others close by (through a door). The path tracer takes one light at random at each bounce: a light
+  // at), and a few of those next door that shine in, the strongest there. The path tracer takes one light at random at each bounce: a light
   // that can't reach what's seen only makes the rest show less often, and the picture grainier. They're placed as the
-  // view places its real ones (see lightPool): spots shining straight down, round enough for soft shadows.
+  // view has them (see lamps), round enough for soft shadows.
   const at = new THREE.Vector3()
   const q = new THREE.Quaternion()
   const on = src.lights
@@ -154,14 +156,16 @@ function copyScene(src: RenderSource, tune: RenderTuning) {
     .map((v) => ({ v, d: v.anchor.getWorldPosition(new THREE.Vector3()).distanceTo(src.focus) }))
     .sort((a, b) => a.d - b.d)
   const mine = src.inside && src.room ? on.filter((x) => x.v.room === src.room) : on
-  const others = src.inside && src.room ? on.filter((x) => x.v.room !== src.room && x.d < 3.5).slice(0, 3) : []
+  const ways = src.doorways.filter((d) => src.room && d.rooms.includes(src.room) && openness(d) > 0.05)
+  const shinesIn = (v: VirtualLight) => v.room && v.room !== src.room && ways.some((d) => d.rooms.includes(v.room!) && reaches(v, d))
+  const others = src.inside ? on.filter((x) => shinesIn(x.v)).sort((a, b) => fluxOf(b.v) / b.d ** 2 - fluxOf(a.v) / a.d ** 2).slice(0, 4) : []
   const near = [...mine, ...others].slice(0, tune.maxLights).map((x) => x.v)
   for (const v of near) {
     v.anchor.getWorldPosition(at)
     if (v.kind === 'spot') {
       const l = new THREE.SpotLight(v.color, v.intensity, 0, v.angle ?? 0.5, v.penumbra ?? 0.65, 2)
       l.position.copy(at)
-      l.target.position.set(at.x, at.y - 1, at.z)
+      l.target.position.copy(at).add(placeOf(v).way)
       Object.assign(l, { radius: 0.05 })
       scene.add(l, l.target)
     } else if (v.kind === 'point') {

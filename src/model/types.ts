@@ -363,6 +363,8 @@ export interface PlanSymbol {
   floating?: boolean
   /** Frame / trim color (hex) for items that come in several finishes: spots, tracks, aluminium doors. */
   frame?: string
+  /** Wooden doors: their frame's color (hex), where it isn't the door's own finish (see doorCasing). */
+  casing?: string
   /** Magnetic tracks: the modules clipped into them. */
   modules?: TrackModule[]
   /** Magnetic tracks: a slim (15 mm) or wide (35 mm) profile, not the usual 20 mm (see TRACK_PROFILES). */

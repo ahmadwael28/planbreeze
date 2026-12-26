@@ -8,7 +8,7 @@ import { FINISHES } from './finishes'
 import { pointInPolygon, projectOnSegment } from './geometry'
 import { ceilingHeightAt } from './lighting'
 import { symbolPose } from './project'
-import { NICHES, styleOf, SYMBOL_MAP } from './symbols'
+import { frameOf as finishOf, NICHES, styleOf, SYMBOL_MAP } from './symbols'
 import type { Floor, PlanSymbol, Room, Units, WallSurface } from './types'
 import { formatLength } from './units'
 
@@ -58,6 +58,19 @@ export interface SlatPiece {
   top: number
 }
 
+/**
+ * A door's frame gone on up to the ceiling on one face of its wall: from x0 to x1 across the door (its middle at 0), its
+ * legs, its head over the door and its top under the ceiling each `wide`, the head from `head` up. The slats fill what's
+ * between the head and the top.
+ */
+export interface FrameUp {
+  x0: number
+  x1: number
+  wide: number
+  head: number
+  top: number
+}
+
 /** The slats round a door on one face of its wall. */
 export interface SlatSide {
   /** Which face: 1 the room the door's in (its plan's +y), -1 the other. */
@@ -70,6 +83,8 @@ export interface SlatSide {
    * the ceiling on that side (a gypsum one's, where there is).
    */
   pieces: SlatPiece[]
+  /** The door's own frame, where it goes on up to the ceiling round them (see framedOver). */
+  frame?: FrameUp
   /** Whether a door, window, opening or niche next to it in the wall stopped them short of where they'd go. */
   stopped: boolean
   /** Whether another door in the wall has slats over the whole of it on this face: these are those (none of its own). */
@@ -115,6 +130,18 @@ export const hiddenLeaf = (sym: PlanSymbol) => ({ w: sym.width - 2 * HIDDEN_LEAF
  */
 export const frameRound = (sym: PlanSymbol) => (WOOD_DOORS.has(sym.type) ? { architrave: 6, frame: 1, wall: 0 }[doorFit(sym)] : 1)
 const frameOf = frameRound
+
+/** The color of a wooden door's frame: the door's own finish, unless it's been given another. */
+export const doorCasing = (sym: PlanSymbol) => sym.casing ?? finishOf(sym)?.hex
+
+/** How wide a wooden door's frame is, seen on the wall (cm): its architrave, or the slim one it's flush to. */
+const FRAME_FACE = { architrave: 7, frame: 4, wall: 0 }
+
+/**
+ * Whether a door's frame goes on up to the ceiling round the slats over it: slats only over it and no wider than its
+ * frame, on a wooden door that has one.
+ */
+export const framedOver = (sym: PlanSymbol) => !!sym.slats && slatStyle(sym.slats) === 'over' && sym.slats.width <= 0.5 && WOOD_DOORS.has(sym.type) && doorFit(sym) !== 'wall'
 
 /** Which faces of its wall a door's slats are on: 1 its own room's, -1 the other. */
 const facesOf = (s: NonNullable<PlanSymbol['slats']>): (1 | -1)[] => (s.side === 'both' ? [1, -1] : s.side === 'other' ? [-1] : [1])
@@ -262,7 +289,8 @@ function wholeWall(lo: number, hi: number, holes: { x0: number; x1: number; y0: 
 /**
  * The slats round a door, on each face of its wall it has them on, in its style: beside it as far as asked, up from the
  * floor; over it from its frame; over it and that far past it either side; or over the whole wall. Up to the ceiling
- * there, clear of its frame (a wooden door's architrave, 6 cm round it), and stopping at the wall's ends on that side
+ * there (inside the door's own frame gone on up to it, where they're only over it: see framedOver), clear of its frame (a
+ * wooden door's architrave, 6 cm round it), and stopping at the wall's ends on that side
  * and at the doors, windows and openings next to it, where there's no wall to fix them to; meeting another door's slats
  * halfway. Over the whole wall, round them all; on a face another door's slats cover the whole of, none of its own.
  */
@@ -331,6 +359,12 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
     }
     const top = Math.max(doorTop, ceilingAt(0))
     const pieces: SlatPiece[] = []
+    // Only over it: inside its frame, which goes on up to the ceiling round them (where there's room for any).
+    const wide = FRAME_FACE[doorFit(sym)]
+    if (framedOver(sym) && top - wide - doorTop > 5) {
+      const frame = { x0: -e, x1: e, wide, head: doorTop - wide, top }
+      return { ...side, frame, pieces: [{ x0: wide - e, x1: e - wide, bottom: doorTop, top: top - wide }], stopped: false, covered: false }
+    }
     const piece = (p: number, q: number, bottom: number) => {
       if (q - p > 0.5 && top - bottom > 0.5) pieces.push({ x0: p, x1: q, bottom, top })
     }

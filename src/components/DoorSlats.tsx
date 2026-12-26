@@ -1,7 +1,7 @@
 import { t } from '@/i18n'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { doorSlats, SLATS_BESIDE, slatSideNames, slatStyle } from '@/model/doors'
+import { doorSlats, framedOver, SLATS_BESIDE, slatSideNames, slatStyle } from '@/model/doors'
 import type { SlatStyle } from '@/model/doors'
 import { FINISHES } from '@/model/finishes'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
@@ -65,7 +65,9 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
           {style === 'round'
             ? t('Fluted wood on a dark backing, beside the door from the floor and over it, up to the ceiling.')
             : style === 'over'
-              ? t('Fluted wood on a dark backing over the door, from its frame up to the ceiling.')
+              ? framedOver(sym)
+                ? t('Wood slats over the door, inside its frame, which goes on up to the ceiling round them.')
+                : t('Fluted wood on a dark backing over the door, from its frame up to the ceiling.')
               : style === 'beside'
                 ? t('Fluted wood on a dark backing either side of the door, from the floor up to the ceiling.')
                 : style === 'wall'

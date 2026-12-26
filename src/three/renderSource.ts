@@ -3,13 +3,15 @@
  * only loaded to render.
  */
 import type * as THREE from 'three'
-import type { VirtualLight } from './lightPool'
+import type { Doorway, VirtualLight } from './lamps'
 
 export interface RenderSource {
   /** What's shown: the rooms and everything in them, and the ground round them. */
   objects: THREE.Object3D[]
   /** The fixtures' lights (on, or off: at 0). */
   lights: VirtualLight[]
+  /** The ways between the rooms, for those in the next room that shine in. */
+  doorways: Doorway[]
   camera: THREE.PerspectiveCamera
   /** The room the camera's in (walking inside), or what it looks at from outside; and where that is (world). */
   room: string | null
