@@ -10,6 +10,9 @@
  * Moving a part needs nothing but its own matrix (`updateWorldMatrix`), which its stand-in shares.
  */
 import * as THREE from 'three'
+import type { Doorway } from './lamps'
+import { roomFaced } from './sides'
+import type { Sides } from './sides'
 
 /** Triangles of one mesh in one material, and the room they're in (null: outside, or in none). */
 export interface Part {
@@ -24,6 +27,8 @@ export interface Part {
   moves: boolean
   /** One of a fixture's small parts, shown only from close by (all of a room's, if any is). */
   detail: boolean
+  /** One side of a door (1: its front), in the room it faces, which is another as it's opened or shut (see sides). */
+  faces?: { way: Doorway; side: 1 | -1 }
 }
 
 /** Gives a material the light of a room (see RoomLight.light). */
@@ -33,33 +38,41 @@ interface Switched {
   lightHandles?: { emissive: THREE.Material[] }[]
   switchHandles?: { indicator: THREE.Material }[]
   detailed?: THREE.Object3D[]
+  doorways?: Doorway[]
 }
 
-/** Every part of a scene that's seen, with the room it's in by `roomOf` (where its mesh is). */
+/** Every part of a scene that's seen, with the room it's in by `roomOf` (where its mesh is); a door's two sides, each a part, in the room it faces. */
 export function partsOf(content: THREE.Object3D, roomOf: (at: THREE.Vector3) => string | null): Part[] {
   const details = new Set<THREE.Object3D>()
   for (const g of (content.userData as Switched).detailed ?? []) for (const d of g.userData.details as THREE.Object3D[]) d.traverse((o) => details.add(o))
+  const doors = new Map(((content.userData as Switched).doorways ?? []).filter((d) => d.of).map((d) => [d.of!, d]))
   const parts: Part[] = []
   const at = new THREE.Vector3()
-  const visit = (o: THREE.Object3D, moves: boolean) => {
+  const visit = (o: THREE.Object3D, moves: boolean, way: Doorway | undefined) => {
     moves ||= !!o.userData.door
+    way = doors.get(o) ?? way
     if (o instanceof THREE.Mesh && !o.userData.unseen && o.geometry.getAttribute('position')) {
       const all = (o.geometry.index ?? o.geometry.getAttribute('position')).count
       at.setFromMatrixPosition(o.matrixWorld)
       // (What's part of no room, like walls' outer faces and a balcony's floor, is left where the plan starts, which may be in one.)
       const room = at.x === 0 && at.z === 0 ? null : roomOf(at)
       const detail = details.has(o)
-      const add = (material: THREE.Material | undefined, start: number, count: number) => {
+      const add = (material: THREE.Material | undefined, start: number, count: number, side?: 1 | -1) => {
         // (A face hidden on purpose, like the top of a gypsum box.)
         if (!material || count < 3 || (!material.visible && !material.transparent)) return
-        parts.push({ mesh: o, material, start, count, room, detail, moves, loose: moves || material.transparent || !!material.userData.mirror || material.side === THREE.BackSide || !plain(o.geometry) })
+        const faces = way && side && { way, side }
+        parts.push({ mesh: o, material, start, count, room: faces ? roomFaced(way!, sides!, side!, o.matrixWorld) : room, detail, moves, loose: moves || material.transparent || !!material.userData.mirror || material.side === THREE.BackSide || !plain(o.geometry), ...(faces && { faces }) })
       }
+      const sides = o.userData.sides as Sides | undefined
       if (Array.isArray(o.material)) for (const g of o.geometry.groups) add(o.material[g.materialIndex ?? 0], g.start, Math.min(g.count, all - g.start))
-      else add(o.material as THREE.Material, 0, all)
+      else if (way && sides) {
+        add(o.material as THREE.Material, 0, sides.front, 1)
+        add(o.material as THREE.Material, sides.front, all - sides.front, -1)
+      } else add(o.material as THREE.Material, 0, all)
     }
-    for (const c of o.children) visit(c, moves)
+    for (const c of o.children) visit(c, moves, way)
   }
-  visit(content, false)
+  visit(content, false, undefined)
   return parts
 }
 
@@ -286,7 +299,7 @@ function sourceOf(p: Part, color: THREE.Color | null): Source {
   return { arrays, start: p.start, count: p.count, at: [...p.mesh.matrixWorld.elements], color: color && color.clone() }
 }
 
-function alike(a: ArrayLike<number> | undefined, b: ArrayLike<number> | undefined) {
+export function alike(a: ArrayLike<number> | undefined, b: ArrayLike<number> | undefined) {
   if (a === b) return true
   if (!a || !b || a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
@@ -330,16 +343,24 @@ export class Drawn {
   private glows = new Map<THREE.MeshStandardMaterial, { glow: THREE.BufferAttribute; to: [number, number] }[]>()
   private details: { mesh: THREE.Mesh; parts: Part[] }[] = []
   private skins = new Map<string, { from: THREE.Material; to: THREE.Material; own: boolean }>()
-  private standIns = new Map<THREE.Mesh, { mesh: THREE.Mesh; part: Part }[]>()
+  /** The last scene's: those of the materials it still has go on being drawn with, their shaders found already. */
+  private worn: Drawn['skins'] | undefined
+  /** The materials that weren't: their shaders are still to be found. */
+  readonly fresh = new Set<THREE.Material>()
+  /** (`spare`: a door's other side, while both face the same room and the first draws the two.) */
+  private standIns = new Map<THREE.Mesh, { mesh: THREE.Mesh; part: Part; spare?: boolean }[]>()
   private shadowOnly: { of: THREE.Mesh; mesh: THREE.Mesh }[] = []
   private depth: THREE.Mesh[] = []
   private made: (THREE.BufferGeometry | THREE.Material)[] = []
   private poured = new Map<string | null, Poured>()
+  /** What's picked out (see `highlight`), and which part of it each is. */
+  private picked: THREE.Mesh[] = []
   private blues: { mesh: THREE.Mesh; back: THREE.Material | null; material: THREE.MeshStandardMaterial }[] = []
 
   /** `last`: what was drawn until now. Its rooms that are still the same are taken over, not poured again. */
   constructor(content: THREE.Object3D, roomOf: (at: THREE.Vector3) => string | null, light: Lighter, last?: Drawn | null) {
     this.light = light
+    this.worn = last?.skins
     this.group.name = 'drawn'
     this.group.matrixAutoUpdate = false
     const known = content.userData as Switched
@@ -380,6 +401,8 @@ export class Drawn {
         this.of(null).add(halos)
       }
     })
+    this.worn = undefined
+    for (const list of this.standIns.values()) this.join(list)
     this.refresh()
     this.sync()
   }
@@ -465,13 +488,52 @@ export class Drawn {
     this.standIns.set(p.mesh, list)
   }
 
+  /** A door's two sides are drawn as one while they face the same room: one that's open costs no more than anything else. */
+  private join(list: { mesh: THREE.Mesh; part: Part; spare?: boolean }[]) {
+    const [a, b] = list
+    if (!b?.part.faces) return
+    b.spare = a.part.room === b.part.room
+    a.mesh.geometry.setDrawRange(a.part.start, a.part.count + (b.spare ? b.part.count : 0))
+    b.mesh.visible = !b.spare && shown(b.part.mesh)
+  }
+
+  /** Doors have moved: each side of them takes the light of the room it faces now. True if any's another. */
+  face(): boolean {
+    let any = false
+    for (const [mesh, list] of this.standIns) {
+      let other = false
+      for (const { part: p } of list) {
+        if (!p.faces || !p.moves) continue
+        const room = roomFaced(p.faces.way, mesh.userData.sides as Sides, p.faces.side, mesh.matrixWorld)
+        if (room === p.room) continue
+        p.room = room
+        other = true
+      }
+      if (!other) continue
+      // (What's picked out is put back in its own first, and picked out again in the new light.)
+      if (!any && this.blues.length) this.highlight([], true)
+      any = true
+      for (const { mesh: m, part } of list) m.material = this.skin(part.material, part.room, false)
+      this.join(list)
+    }
+    if (any && this.picked.length) this.highlight(this.picked)
+    return any
+  }
+
   /** A material as it's drawn in a room: with its light, its color left to the corners (`colored`). */
   private skin(m: THREE.Material, room: string | null, colored: boolean): THREE.Material {
     if (!(m instanceof THREE.MeshStandardMaterial)) return m
     const key = `${m.uuid}|${room}|${colored}`
     const hit = this.skins.get(key)
     if (hit) return hit.to
+    const had = this.worn?.get(key)
+    if (had) {
+      this.worn!.delete(key)
+      this.skins.set(key, had)
+      return had.to
+    }
     const to = m.clone()
+    this.fresh.add(to)
     to.vertexColors = true
     if (colored) {
       to.color.setRGB(1, 1, 1)
@@ -516,7 +578,7 @@ export class Drawn {
 
   /** Parts were shown or hidden in the scene (small ones, by how near they are). */
   refresh() {
-    for (const list of this.standIns.values()) for (const { mesh, part } of list) mesh.visible = shown(part.mesh)
+    for (const list of this.standIns.values()) for (const { mesh, part, spare } of list) mesh.visible = !spare && shown(part.mesh)
     for (const { mesh, parts } of this.details) mesh.visible = parts.some((p) => shown(p.mesh))
     for (const s of this.shadowOnly) {
       s.mesh.visible = shown(s.of)
@@ -529,8 +591,9 @@ export class Drawn {
     for (const m of this.depth) m.visible = on
   }
 
-  /** Pick these of the scene's meshes out in blue (none: nothing). */
-  highlight(meshes: THREE.Mesh[]) {
+  /** Pick these of the scene's meshes out in blue (none: nothing; `soon`: only till they're picked out again). */
+  highlight(meshes: THREE.Mesh[], soon = false) {
+    if (!soon) this.picked = meshes
     for (const b of this.blues) {
       if (b.back) {
         b.mesh.material = b.back
@@ -558,7 +621,8 @@ export class Drawn {
       }
       return m
     }
-    const rooms = new Map(this.parts.map((p) => [p.mesh, p.room]))
+    const parts = new Map<THREE.Mesh, Part[]>()
+    for (const p of this.parts) parts.set(p.mesh, [...(parts.get(p.mesh) ?? []), p])
     for (const o of meshes) {
       const list = this.standIns.get(o)
       if (list) {
@@ -571,11 +635,15 @@ export class Drawn {
           this.blues.push({ mesh, back, material })
         }
       } else if (o.material instanceof THREE.MeshStandardMaterial) {
-        const material = blue(o.material, rooms.get(o) ?? null, true)
-        const mesh = standIn(o, material)
-        mesh.castShadow = false
-        this.group.add(mesh)
-        this.blues.push({ mesh, back: null, material })
+        // (A door's frame: each side in its own room's light.)
+        const own = parts.get(o) ?? []
+        for (const p of own[0]?.faces ? own : [undefined]) {
+          const material = blue(o.material, (p ?? own[0])?.room ?? null, true)
+          const mesh = standIn(o, material, p)
+          mesh.castShadow = false
+          this.group.add(mesh)
+          this.blues.push({ mesh, back: null, material })
+        }
       }
     }
   }

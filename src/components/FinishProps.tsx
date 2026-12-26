@@ -1,5 +1,5 @@
 import { t, tc } from '@/i18n'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
 import { ImagePlus, LayoutDashboard, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,6 +19,7 @@ import { draftFloor, useEditor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { hasMix, tileGrid } from '@/model/tiles'
 import { Choice } from './Choice'
+import { ColorInput } from './ColorInput'
 import { keepColor } from '@/store/palette'
 import { KeptColors } from './KeptColors'
 import { LengthInput, NumberInput } from './LengthInput'
@@ -113,20 +114,6 @@ function Swatch({ color, name, on, onClick, small }: { color: string; name: stri
  * picker closed), `onPicked` with it.
  */
 function CustomColor({ value, on, onChange, onPicked }: { value: string; on: boolean; onChange: (c: string, first: boolean) => void; onPicked?: (c: string) => void }) {
-  const started = useRef(false)
-  const input = useRef<HTMLInputElement>(null)
-  const picked = useRef(onPicked)
-  useEffect(() => {
-    picked.current = onPicked
-  })
-  // React's onChange is every move in the picker; the input's own change event is the color it's left at.
-  useEffect(() => {
-    const el = input.current
-    if (!el) return
-    const done = () => picked.current?.(el.value)
-    el.addEventListener('change', done)
-    return () => el.removeEventListener('change', done)
-  }, [])
   return (
     <label
       title={t('Any color')}
@@ -136,18 +123,7 @@ function CustomColor({ value, on, onChange, onPicked }: { value: string; on: boo
       )}
       style={{ background: on ? value : 'conic-gradient(#f87171, #facc15, #4ade80, #22d3ee, #818cf8, #e879f9, #f87171)' }}
     >
-      <input
-        ref={input}
-        type="color"
-        aria-label={t('Any color')}
-        className="absolute inset-0 size-full cursor-pointer opacity-0"
-        value={value}
-        onFocus={() => (started.current = false)}
-        onChange={(e) => {
-          onChange(e.target.value, !started.current)
-          started.current = true
-        }}
-      />
+      <ColorInput aria-label={t('Any color')} className="absolute inset-0 size-full cursor-pointer opacity-0" value={value} onChange={onChange} onPicked={onPicked} />
     </label>
   )
 }

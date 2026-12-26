@@ -14,7 +14,7 @@ interface UiState {
   /** The realistic render's dialog (see RenderDialog). */
   renderOpen: boolean
   importTarget: ImportTarget | null
-  /** A viewpoint the 3D viewer should go to as soon as it's ready (`saved:<view id>` or `room:<room id>`). */
+  /** What the 3D viewer should go to as soon as it's ready: a viewpoint (`saved:<view id>`, `room:<room id>`), or where an item's seen well from (`item:<its id>`). */
   pendingView: string | null
   /** Library categories the user has folded away (all open by default). */
   libraryCollapsed: string[]

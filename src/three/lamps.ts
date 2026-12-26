@@ -60,6 +60,8 @@ export interface Doorway {
   top: number
   /** What shuts it: open as far as the most open of these (always, with none). */
   leaves?: THREE.Object3D[]
+  /** The door (or window, or opening) itself, as built: each side of a door is lit by the room it faces (see sides). */
+  of?: THREE.Object3D
 }
 
 /** A room's lamps, as its surfaces' shaders read them. */
@@ -439,14 +441,17 @@ export class Lamps {
     return r
   }
 
-  /** A new scene's lamps, its rooms, and the ways between them. `size`: how finely shadows are drawn (0: none). */
-  set(lights: VirtualLight[], rooms: LitRoom[], doorways: Doorway[], size: number) {
+  /**
+   * A new scene's lamps, its rooms, and the ways between them. `size`: how finely shadows are drawn (0: none); `same`: they're
+   * all where they were, and as they were, so where in a room each reaches is too.
+   */
+  set(lights: VirtualLight[], rooms: LitRoom[], doorways: Doorway[], size: number, same = false) {
     this.lights = lights
     this.known = rooms
     // (Not those to outside: what gets out of a window by night is hardly seen from in here.)
     this.doorways = doorways.filter((d) => d.rooms[0] && d.rooms[1])
     this.windows = doorways.filter((d) => !d.rooms[0] || !d.rooms[1])
-    this.grids.clear()
+    if (!same) this.grids.clear()
     this.numbers = new Map([...lights, ...doorways].map((x, i) => [x, i]))
     this.layOut(size)
   }

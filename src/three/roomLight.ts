@@ -56,6 +56,8 @@ interface Grid {
   boxy: boolean
   /** How many of its probes haven't been taken since the light changed. */
   stale: number
+  /** Which change of light its own last was (see `version`). */
+  since: number
   /** Where its reflections are taken from: its middle, or, round the corner of an L, somewhere in it. */
   eye: THREE.Vector3
 }
@@ -214,7 +216,10 @@ export class RoomLight {
     m.customProgramCacheKey = () => key
   }
 
-  /** The rooms of a new scene, `box` round it all (m). `spacing`: metres between probes, 0 for none. */
+  /**
+   * The rooms of a new scene, `box` round it all (m). `spacing`: metres between probes, 0 for none. Then say what light's
+   * changed (`invalidate`).
+   */
   setRooms(rooms: LitRoom[], box: THREE.Box3, spacing: number, envSize: number) {
     // The same rooms (something in them changed): the light there was is a good start.
     const old = new Map(this.grids.map((g) => [g.id, g]))
@@ -247,7 +252,6 @@ export class RoomLight {
       g.last?.dispose()
     }
     this.share()
-    this.invalidate()
   }
 
   private add(old: Map<string, Grid>, id: string, size: THREE.Vector3, centre: THREE.Vector3, res: [number, number, number], room: LitRoom | null) {
@@ -282,10 +286,11 @@ export class RoomLight {
       grid,
       last,
       probes: res[0] * res[1] * res[2],
-      left: 0,
+      left: same ? was.left : 0,
       baked: same && was.baked,
       stale: same ? was.stale : 0,
-      at: 0,
+      since: same ? was.since : 0,
+      at: same ? was.at : 0,
       centre: centre.clone(),
       boxy,
       eye: boxy || !room ? centre.clone() : new THREE.Vector3(labelPoint(room.points).x * CM, centre.y, labelPoint(room.points).y * CM),
@@ -361,20 +366,24 @@ export class RoomLight {
 
   /**
    * The light changed (or what's in the rooms): take it all again. `left`: how much of its light a room still has. What
-   * bounced round it, and what it reflects, is taken down to that until it's taken again: or a room that's gone dark, seen with eyes used to the
-   * dark, would glow with the light that was.
+   * bounced round it, and what it reflects, is taken down to that until it's taken again: or a room that's gone dark, seen
+   * with eyes used to the dark, would glow with the light that was. `only`: the rooms where it did, if not in all (one
+   * that's never been taken is, all the same).
    */
-  invalidate(left: (room: string | null) => number = () => 1) {
+  invalidate(left: (room: string | null) => number = () => 1, only?: Set<string | null>) {
     this.version++
+    const did = (id: string) => !only || only.has(id === OUTSIDE ? null : id)
     for (const g of this.grids) {
+      if (!did(g.id) && g.baked) continue
+      g.since = this.version
       this.dim(g, left(g.id === OUTSIDE ? null : g.id))
       g.stale = g.probes
       this.weigh(g)
       // One being taken carries on with the light as it is now; the rounds after it even it out.
       g.left = Math.max(g.left, (g.id === this.focus ? ROUNDS.here : ROUNDS.elsewhere) + (g.baked ? 0 : FIRST))
     }
-    for (const [id, e] of this.envs) this.darken(e.target, 1, left(id === OUTSIDE ? null : id))
-    const shown = this.envShown && this.envs.get(this.envShown.id)
+    for (const [id, e] of this.envs) if (did(id)) this.darken(e.target, 1, left(id === OUTSIDE ? null : id))
+    const shown = this.envShown && did(this.envShown.id) && this.envs.get(this.envShown.id)
     if (shown) this.show(this.envShown!.id, shown)
   }
 
@@ -490,7 +499,7 @@ export class RoomLight {
     for (const { g } of rooms) {
       if (!g.baked || g.at || g.stale) continue
       const e = this.envs.get(g.id)
-      if (!e || e.version !== this.version || (!e.whole && !g.left)) return { g, fine: false }
+      if (!e || e.version !== g.since || (!e.whole && !g.left)) return { g, fine: false }
     }
     if (!this.finely) return null
     const next = rooms.find(({ g, near }) => near && !g.left && this.envs.get(g.id)?.fine === false)
@@ -514,7 +523,7 @@ export class RoomLight {
     }
     if (moving || !spare) return false
     // The real scene, side by side.
-    const of = `${g.id}|${this.version}`
+    const of = `${g.id}|${g.since}`
     if (this.sideOf !== of) {
       this.sideOf = of
       this.side = 0
@@ -558,7 +567,7 @@ export class RoomLight {
   /** The picture just taken is what this room reflects. */
   private take(g: Grid, fine: boolean) {
     const target = this.pmrem.fromCubemap((fine ? this.fine : this.cube)!.texture, this.envs.get(g.id)?.target ?? null)
-    const e = { target, version: this.version, fine, whole: !g.left }
+    const e = { target, version: g.since, fine, whole: !g.left }
     this.envs.set(g.id, e)
     if (g === this.here) this.show(g.id, e)
     const kept = new Set(this.mirrored().map((x) => x.g.id))

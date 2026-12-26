@@ -21,7 +21,9 @@ import { laid } from './surfaces'
 import { cabinetLeds, COLORS, personModel, railingModel, symbolModel, woodFinish } from './furniture'
 import { isKept, ModelStore } from './modelStore'
 import { personSupport } from '@/model/people'
-import type { LeafFace } from './furniture'
+import type { LeafFace, Materials } from './furniture'
+import { onSide, openingSides, some } from './sides'
+import type { Sides, Through } from './sides'
 import { ceilingHeightAt } from '@/model/lighting'
 import { floorMaterial, wallMaterial } from './finishTextures'
 import type { Photos } from './finishTextures'
@@ -105,21 +107,7 @@ function insideOut(geo: THREE.BufferGeometry, room: Room): { inside: THREE.Buffe
     const outer = nor.getY(i) > 0.7 || (far > room.wallThickness * 0.9 && away)
     ;(outer ? out : inn).push(i, i + 1, i + 2)
   }
-  const pick = (idx: number[]) => {
-    if (!idx.length) return null
-    const g = new THREE.BufferGeometry()
-    for (const name of ['position', 'normal', 'uv']) {
-      const a = geo.getAttribute(name)
-      if (!a) continue
-      const arr = new Float32Array(idx.length * a.itemSize)
-      idx.forEach((from, to) => {
-        for (let k = 0; k < a.itemSize; k++) arr[to * a.itemSize + k] = a.getComponent(from, k)
-      })
-      g.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize))
-    }
-    return g
-  }
-  return { inside: pick(inn), outside: pick(out) }
+  return { inside: inn.length ? some(geo, inn) : null, outside: out.length ? some(geo, out) : null }
 }
 
 /** Every face moved `by` back, the way it doesn't look. `geo` isn't indexed. */
@@ -275,6 +263,101 @@ function undersideTri(ps: THREE.Vector3[], u0: number) {
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(pts.flatMap((p) => [u0 + p.x, p.z]), 2))
   geo.computeVertexNormals()
   return geo
+}
+
+/** The doors with a leaf on a floor, as ways through its walls (see `openingSides`), and the room on each side of them, their own first. */
+function doorsThrough(floor: Floor, base: number) {
+  return floor.symbols.flatMap((sym) => {
+    if (!sym.wall || !sym.type.startsWith('door')) return []
+    const faces = wallFaces(sym, floor)
+    if (!faces.length) return []
+    const pose = symbolPose(sym, floor.rooms)
+    const r = (pose.rotation * Math.PI) / 180
+    const deep = (pose.wallThickness ?? sym.depth) / 2 + 1
+    const bottom = base + (sym.elevation ?? 0)
+    // One that slides along the wall shuts at its face; the rest, in it.
+    const plane = sym.type === 'door-barn' ? (sym.flipY ? -deep : deep) : 0
+    const through: Through = { x: pose.x, z: pose.y, n: [-Math.sin(r), Math.cos(r)], width: sym.width, bottom, top: bottom + sym.height, deep, plane }
+    return [{ through, rooms: faces.map((f) => (f.room && !isOutdoor(f.room) ? f.room : null)) }]
+  })
+}
+
+/** The middle of a room, at eye height: where what's part of it belongs. */
+function middleOf(room: Room, floor: Floor, base: number) {
+  const c = labelPoint(room.points)
+  return new THREE.Vector3(c.x, base + Math.min(120, floor.height / 2), c.y)
+}
+
+/**
+ * A floor's walls, a room's together, with its skirting boards; a balcony's railing instead (left off where it meets the
+ * building). What the walk-through camera collides with is `solid`. `picked`: rooms that are selected. (Kept from build to
+ * build, so all they're made from is what's handed in: see ModelStore.part.)
+ */
+function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Material, picked: Set<string>): THREE.Object3D[] {
+  const out: THREE.Object3D[] = []
+  const openings = wallOpenings(floor)
+  const doors = doorsThrough(floor, base)
+  for (const room of floor.rooms) {
+    if (room.points.length < 3) continue
+    const hl = picked.has(room.id)
+    const pick: PickInfo = { floorId: floor.id, kind: 'room', id: room.id }
+    if (isOutdoor(room)) {
+      const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base)
+      railing.traverse((o) => {
+        o.userData.pick = pick
+        o.userData.solid = true
+      })
+      out.push(railing)
+      continue
+    }
+    const skirts = skirting(room, floor.rooms, openings, base)
+    const boards = skirts.length ? mergeGeometries(skirts) : null
+    skirts.forEach((g) => g.dispose())
+    if (boards) out.push(rooted(mesh(boards, mats.get(COLORS.white, false, 'satin')), middleOf(room, floor, base)))
+    const geos = roomWalls(room, openings, floor.height, base)
+    const merged = geos.length ? mergeGeometries(geos) : null
+    geos.forEach((g) => g.dispose())
+    if (!merged) continue
+    const faces = insideOut(merged, room)
+    const { outside } = faces
+    let { inside } = faces
+    // Round its doors, each side of the door is lit by the room there, as the door itself is (see sides).
+    const beyond = new Map<Room | null, THREE.BufferGeometry[]>()
+    for (const d of inside ? doors : []) {
+      const cut = openingSides(inside!, d.through)
+      if (!cut) continue
+      inside!.dispose()
+      inside = cut.rest
+      cut.round.forEach((geo, k) => {
+        if (geo.getAttribute('position').count) beyond.set(d.rooms[k], [...(beyond.get(d.rooms[k]) ?? []), geo])
+      })
+    }
+    for (const [at, geos] of beyond) {
+      const w = mesh(mergeGeometries(geos)!, mats.get(COLORS.wall, hl, 'plaster'), pick)
+      geos.forEach((g) => g.dispose())
+      w.castShadow = false
+      w.userData.solid = true
+      out.push(at ? rooted(w, middleOf(at, floor, base)) : w)
+    }
+    // What keeps the sun out: the walls again, unseen, every face a little inside the wall, so it closes the corners and
+    // never shades the faces themselves.
+    const blind = new THREE.Mesh(sunk(merged, 2), unseen)
+    blind.userData.unseen = true
+    blind.castShadow = true
+    blind.raycast = () => {}
+    out.push(blind)
+    for (const part of [inside, outside]) {
+      if (!part) continue
+      // Behind the next room's own face of the wall they share.
+      if (part === outside) sunk(part, 0.15)
+      const w = mesh(part, mats.get(COLORS.wall, hl, 'plaster'), pick)
+      w.castShadow = false
+      w.userData.solid = true
+      if (part === inside) rooted(w, middleOf(room, floor, base))
+      out.push(w)
+    }
+  }
+  return out
 }
 
 /** Skirting boards along the inside of a room's walls (and any other's standing into it), broken at doorways. */
@@ -452,16 +535,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
     const below = idx > 0 ? stairOpenings(project.floors[idx - 1]) : []
     const above = idx < project.floors.length - 1 ? stairOpenings(floor) : []
 
-    // The middle of each room, at eye height: where what's part of it belongs.
-    const middles = new Map<string, THREE.Vector3>()
-    const middle = (room: Room) => {
-      let m = middles.get(room.id)
-      if (!m) {
-        const c = labelPoint(room.points)
-        middles.set(room.id, (m = new THREE.Vector3(c.x, floorBase + Math.min(120, floor.height / 2), c.y)))
-      }
-      return m
-    }
+    const middle = (room: Room) => middleOf(room, floor, floorBase)
 
     // Slab under every room (outer outline) and colored floor surfaces.
     const slabGeos = floor.rooms
@@ -518,58 +592,17 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
     }
 
     // Walls (merged per room so each room stays pickable), with skirting boards.
-    const openings = wallOpenings(floor)
-    for (const room of floor.rooms) {
-      if (room.points.length < 3 || isOutdoor(room)) continue
-      const skirts = skirting(room, floor.rooms, openings, floorBase)
-      if (!skirts.length) continue
-      const merged = mergeGeometries(skirts)
-      skirts.forEach((g) => g.dispose())
-      if (merged) group.add(rooted(mesh(merged, mats.get(COLORS.white, false, 'satin')), middle(room)))
-    }
-    for (const room of floor.rooms) {
-      if (room.points.length < 3) continue
-      if (isOutdoor(room)) {
-        // A railing instead of walls, left off where the balcony meets the building.
-        const hl = isSelected(sel, 'room', room.id)
-        const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, floorBase)
-        const pick: PickInfo = { floorId: floor.id, kind: 'room', id: room.id }
-        railing.traverse((o) => {
-          o.userData.pick = pick
-          if (o instanceof THREE.Mesh) walls.push(o)
-        })
-        group.add(railing)
-        continue
-      }
-      const geos = roomWalls(room, openings, floor.height, floorBase)
-      if (!geos.length) continue
-      const merged = mergeGeometries(geos)
-      geos.forEach((g) => g.dispose())
-      const hl = isSelected(sel, 'room', room.id)
-      if (merged) {
-        const { inside, outside } = insideOut(merged, room)
-        // What keeps the sun out: the walls again, unseen, every face a little inside the wall, so it closes the
-        // corners and never shades the faces themselves.
-        const blind = new THREE.Mesh(sunk(merged, 2), unseen)
-        blind.userData.unseen = true
-        blind.castShadow = true
-        blind.raycast = () => {}
-        group.add(blind)
-        for (const part of [inside, outside]) {
-          if (!part) continue
-          // Behind the next room's own face of the wall they share.
-          if (part === outside) sunk(part, 0.15)
-          const w = mesh(part, mats.get(COLORS.wall, hl, 'plaster'), { floorId: floor.id, kind: 'room', id: room.id })
-          w.castShadow = false
-          if (part === inside) rooted(w, middle(room))
-          walls.push(w) // the walk-through camera collides with these
-          group.add(w)
-        }
-      }
+    const picked = floor.rooms.filter((r) => isSelected(sel, 'room', r.id)).map((r) => r.id)
+    for (const o of models.part(`walls|${floor.id}|${floorBase}|${picked.join()}`, floor, (f) => wallsOf(f, floorBase, mats, unseen, new Set(picked)))) {
+      group.add(o)
+      // The walk-through camera collides with these.
+      o.traverse((x) => {
+        if (x instanceof THREE.Mesh && x.userData.solid) walls.push(x)
+      })
     }
 
     // Paint, wallpaper and tiles on the walls.
-    const walled = wallFinishMeshes(floor, openings, floorBase, wallMat, (room) => ({ floorId: floor.id, kind: 'room', id: room.id }))
+    const walled = wallFinishMeshes(floor, wallOpenings(floor), floorBase, wallMat, (room) => ({ floorId: floor.id, kind: 'room', id: room.id }))
     for (const m of walled.meshes) {
       const room = floor.rooms.find((r) => r.id === (m.userData.pick as PickInfo).id)
       group.add(room ? rooted(m, middle(room)) : m)
@@ -577,7 +610,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
 
     // Gypsum ceilings (seen from inside the rooms).
     if (opts.showCeilings) {
-      for (const obj of buildCeilings(floor, floorBase, above)) group.add(obj)
+      group.add(...models.part(`ceilings|${floor.id}|${floorBase}|${JSON.stringify(above)}`, floor, (f) => buildCeilings(f, floorBase, above)))
     }
 
     // Doors, windows, furniture and light fixtures.
@@ -625,6 +658,22 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       const obj = sym.type === 'person' ? models.model(sym, [hl, seat], [], [], (s) => personModel(s, mats, hl, seat)) : model(made)
       const way = wayThrough(sym, floor, floorBase, obj)
       if (way) doorways.push(way)
+      // The floor in a doorway, either side of where its door shuts (or of the middle of its wall): lit by the room there, not
+      // as outside, as the slab is.
+      if (way && (sym.elevation ?? def?.sill ?? 0) < 1) {
+        const r = (pose.rotation * Math.PI) / 180
+        const half = (pose.wallThickness ?? sym.depth) / 2
+        const shutAt = Math.max(-half, Math.min(half, ((obj.userData.shutAt as number | undefined) ?? 0) * (sym.flipY ? -1 : 1)))
+        for (const { face, room } of wallFaces(sym, floor)) {
+          const deep = half - shutAt * face
+          if (!room || isOutdoor(room) || deep < 0.5) continue
+          const along = new THREE.Vector3(Math.cos(r) * face, 0, Math.sin(r) * face)
+          const out = new THREE.Vector3(-Math.sin(r) * face, 0, Math.cos(r) * face)
+          const sill = mesh(rectGeo(new THREE.Vector3(pose.x, floorBase + 0.3, pose.y).addScaledVector(along, -sym.width / 2).addScaledVector(out, half), along, out.clone().negate(), sym.width, deep), mats.get(COLORS.slab), { floorId: floor.id, kind: 'symbol', id: sym.id })
+          sill.castShadow = false
+          group.add(rooted(sill, middle(room)))
+        }
+      }
       if (!obj.children.length) continue
       const up = new THREE.Vector3(0, 1, 0)
       const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
@@ -718,6 +767,12 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
             continue
           }
           const parent = plate.parent!
+          // (All it's clad in is on that side of the door: see sides.)
+          const sides = plate.userData.sides as Sides | undefined
+          const clad = (m: THREE.Mesh) => {
+            if (sides) onSide(m, lf.face, sides)
+            parent.add(m)
+          }
           // Seen from outside it, left to right; just off the plate.
           const along = v3(0, 0, -lf.out)
           const at = (y: number) => v3(lf.x + lf.out * 0.02, y, lf.out < 0 ? lf.z0 : lf.z1)
@@ -729,7 +784,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
             const xb = lf.x + lf.out * (look.backing ? SLAT_BACKING : 0)
             if (look.backing) {
               const board = new THREE.BoxGeometry(SLAT_BACKING, lf.y1 - lf.y0, lf.z1 - lf.z0).translate((lf.x + xb) / 2, (lf.y0 + lf.y1) / 2, (lf.z0 + lf.z1) / 2)
-              parent.add(mesh(laid([board]), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+              clad(mesh(laid([board]), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
             }
             // Where the leaf is across the door, shut: its hinge (z 0) at hx, reaching `side` (out = -side on its own room's face).
             const side = lf.face === 1 ? -lf.out : lf.out
@@ -741,14 +796,14 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
               // Laid as on the wall (across, and out along z), turned to stand out along the leaf's x.
               if (z - look.slat / 2 >= lf.z0 && z + look.slat / 2 <= lf.z1) wood.push(slatGeo(look, 0, lf.y0, lf.y1, 0, lf.out).rotateY(Math.PI / 2).translate(xb, 0, z))
             }
-            if (wood.length) parent.add(mesh(laid(wood), woodMat))
+            if (wood.length) clad(mesh(laid(wood), woodMat))
           }
           // Clad like the wall, with no slats; with open battens, the wall's finish between them.
           if (!look || !look.backing) {
             for (const band of wallBands(surfaceOf(face), floor.height)) {
               const y0 = Math.max(band.z0, lf.y0)
               const y1 = Math.min(band.z1, lf.y1)
-              if (y1 - y0 >= 0.5) parent.add(mesh(rectGeo(at(y0), along, up, lf.z1 - lf.z0, y1 - y0, 0, y0), wallMat(band.surface)))
+              if (y1 - y0 >= 0.5) clad(mesh(rectGeo(at(y0), along, up, lf.z1 - lf.z0, y1 - y0, 0, y0), wallMat(band.surface)))
             }
           }
           plate.visible = false
@@ -769,6 +824,11 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
             const f = sd.face
             const look = sd.look
             const wallZ = (f * t) / 2
+            // (Lit by the room on that side: see sides.)
+            const add = (m: THREE.Mesh) => {
+              onSide(m, f, { n: [0, 0, 1], at: [0, 0, 0], fixed: true })
+              slats.add(m)
+            }
             // On their backing (a dark felt, or a fluted panel's board in their wood); open battens, straight on the wall.
             const back = look.backing ? sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, p.top, wallZ, wallZ + f * SLAT_BACKING)) : []
             const z0 = wallZ + f * (look.backing ? SLAT_BACKING : 0)
@@ -790,10 +850,10 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
                 block(inner[0], inner[1], fr.head, fr.head + fr.wide, wallZ, z1),
                 block(inner[0], inner[1], fr.top - fr.wide, fr.top, wallZ, z1),
               ]
-              slats.add(mesh(laid(parts), mats.get(casing, hl, woodFinish(casing) ? 'wood' : 'satin')))
+              add(mesh(laid(parts), mats.get(casing, hl, woodFinish(casing) ? 'wood' : 'satin')))
             }
-            if (back.length) slats.add(mesh(laid(back), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
-            if (wood.length) slats.add(mesh(laid(wood), woodMat))
+            if (back.length) add(mesh(laid(back), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
+            if (wood.length) add(mesh(laid(wood), woodMat))
           }
           obj.add(slats)
         }

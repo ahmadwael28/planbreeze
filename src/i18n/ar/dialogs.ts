@@ -544,6 +544,9 @@ export default {
   'Keyboard controls': 'التحكم بلوحة المفاتيح',
   'Walk with the keyboard': 'التحرك بلوحة المفاتيح',
   'Lights without a switch': 'إضاءة بلا مفتاح',
+  '{n} of {total} on': '{n} من {total} مضاءة',
+  'All the lights of {name}': 'كل إضاءات {name}',
+  'Not in a room': 'خارج الغرف',
   'with LEDs in niches, cabinets and mirrors': 'مع إضاءة LED في الكوات والخزائن والمرايا',
   'Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.':
     'كل الإضاءة مطفأة: ما تراه هو ضوء النهار من النوافذ. اختر «مساء» لرؤية الغرف من دونه.',

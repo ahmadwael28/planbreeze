@@ -1,0 +1,269 @@
+import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { describe, expect, it } from 'vitest'
+import { newFloor, newRoom, newSymbol, rectPoints } from '@/model/project'
+import type { Floor, PlanSymbol, Room } from '@/model/types'
+import { wayThrough } from './doorways'
+import { Drawn, partsOf } from './drawn'
+import type { Part } from './drawn'
+import { poseDoor, symbolModel } from './furniture'
+import type { Materials } from './furniture'
+import { middleOf, onSide, openingSides, roomFaced, sorted } from './sides'
+import type { Sides } from './sides'
+
+/** How big a stretch of a geometry's triangles is altogether, and the least and most of it along z. */
+function measure(geo: THREE.BufferGeometry, from: number, to: number) {
+  const p = geo.getAttribute('position')
+  const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3())
+  let area = 0
+  let [lo, hi] = [Infinity, -Infinity]
+  for (let i = from; i < to; i += 3) {
+    ;[a, b, c].forEach((v, k) => {
+      v.fromBufferAttribute(p, i + k)
+      lo = Math.min(lo, v.z)
+      hi = Math.max(hi, v.z)
+    })
+    area += b.sub(a).cross(c.sub(a)).length() / 2
+  }
+  return { area, lo, hi }
+}
+const box = (w: number, h: number, d: number, z = 0) => new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(0, 0, z)
+const Z: Sides['n'] = [0, 0, 1]
+
+describe("a door's two sides", () => {
+  it('of a frame are cut where the leaf shuts in it', () => {
+    // 10 wide, 20 high, 12 deep (z −6 … 6), cut at 2: 4 deep in front, 8 behind.
+    const { geo, front } = sorted(box(10, 20, 12), Z, 2)
+    const all = geo.getAttribute('position').count
+    const [f, b] = [measure(geo, 0, front), measure(geo, front, all)]
+    // Its face, and round it: 2 × (10 + 20) = 60 for each cm deep.
+    expect(f.area).toBeCloseTo(200 + 60 * 4)
+    expect(b.area).toBeCloseTo(200 + 60 * 8)
+    expect([f.lo, f.hi, b.lo, b.hi].map((v) => +v.toFixed(3))).toEqual([2, 6, -6, 2])
+    // Cut through a triangle's side, its corners still have all they had (here, how far across the picture).
+    expect(geo.getAttribute('uv').count).toBe(all)
+  })
+
+  it('of a leaf are its two faces, its outer edges all on the side it stands at', () => {
+    const leaf = box(80, 200, 4, 3)
+    const mid = middleOf([leaf], Z)
+    expect(mid).toBeCloseTo(3)
+    leaf.computeBoundingBox()
+    const { geo, front } = sorted(leaf, Z, mid, 1, leaf.boundingBox!)
+    const all = geo.getAttribute('position').count
+    expect(all).toBe(36)
+    expect(measure(geo, 0, front).area).toBeCloseTo(80 * 200 + 2 * (80 + 200) * 4)
+    expect(measure(geo, front, all).area).toBeCloseTo(80 * 200)
+    // A rail in it, with edges that aren't the leaf's: half of them each.
+    const rail = sorted(box(60, 10, 4, 3), Z, mid, 1, leaf.boundingBox!)
+    expect(measure(rail.geo, 0, rail.front).area).toBeCloseTo(60 * 10 + 2 * (60 + 10) * 2)
+  })
+
+  it('go by the way a thin pane faces, and by where a handle is', () => {
+    // A pane of glass 0.8 thick, not quite in the middle; and a handle standing 6 off it, its back to the door.
+    const pane = sorted(box(50, 100, 0.8, 1), Z, 0)
+    expect(measure(pane.geo, pane.front, 36).hi).toBeCloseTo(0.6)
+    expect(sorted(box(2, 2, 2, 6), Z, 0).front).toBe(36)
+    expect(sorted(box(2, 2, 2, -6), Z, 0).front).toBe(0)
+  })
+})
+
+/** Finishes with no pictures on them (drawing those takes a browser), one for each color. */
+function plainMaterials() {
+  const kept = new Map<string, THREE.Material>()
+  const get = (key: string, look: THREE.MeshStandardMaterialParameters = {}) => kept.get(key) ?? kept.set(key, new THREE.MeshStandardMaterial(look)).get(key)!
+  return { get: (color: string) => get(color, { color }), glass: () => get('glass', { transparent: true, opacity: 0.1 }) } as unknown as Materials
+}
+const room = (id: string, x: number, y: number, w: number, h: number): Room => ({ ...newRoom(newFloor('Ground'), rectPoints(x, y, w, h), 10), id })
+/** Two rooms, one over the other, with a door between them in the wall at y 300 … 310; or, `out`, in the lower one's outer wall. */
+function plan(type: string, more: Partial<PlanSymbol> = {}, out = false) {
+  const floor: Floor = { ...newFloor('Ground'), rooms: [room('up', 0, 0, 400, 300), room('down', 0, 310, 400, 300)] }
+  const door = { ...newSymbol(type, 200, 305), wall: { roomId: out ? 'down' : 'up', edge: 2, offset: 200 }, ...more }
+  floor.symbols.push(door)
+  const obj = symbolModel(door, plainMaterials(), false, 10, 270, true, floor.rooms, 270, floor.symbols)
+  const way = wayThrough(door, floor, 0, obj)!
+  obj.position.set(200, 0, out ? 615 : 305)
+  obj.rotation.y = Math.PI
+  obj.scale.set(door.flipX ? -1 : 1, 1, door.flipY ? -1 : 1)
+  const world = new THREE.Group()
+  world.scale.setScalar(0.01)
+  world.add(obj)
+  world.userData.doorways = [way]
+  const pose = (open: number) => {
+    obj.traverse((o) => {
+      if (o.userData.door) poseDoor(o, open)
+    })
+    world.updateMatrixWorld(true)
+  }
+  return { world, door, way, pose }
+}
+/**
+ * Which rooms what's seen of a door is lit by, looking at it from the room up the plan and from the one down it: straight
+ * on, and at a slant from either side. (Round it there's the wall.)
+ */
+function seen({ world, door }: Pick<ReturnType<typeof plan>, 'world' | 'door'>, parts: Part[]) {
+  const ray = new THREE.Raycaster()
+  const [w, h] = [door.width / 100, door.height / 100]
+  // (A hair over the door's edges, that are against it.)
+  const wall: THREE.Object3D[] = [-1, 1].map((s) => new THREE.Mesh(new THREE.BoxGeometry(2.002, 4, 0.1).translate(2 + s * (1 + w / 2), 2, 3.05)))
+  wall.push(new THREE.Mesh(new THREE.BoxGeometry(w, 1, 0.1).translate(2, h + 0.5, 3.05)))
+  return [-1, 1].map((from) => {
+    const rooms = new Set<string | null>()
+    for (const slant of [-0.9, 0, 0.9]) {
+      for (let x = 2 - w / 2 - 0.06; x <= 2 + w / 2 + 0.06; x += 0.043) {
+        // (Not over the leaf, where there's a gap to see through.)
+        for (const y of [0.05, 0.6, 1.01, 1.4, 1.97, h + 0.03]) {
+          const way = new THREE.Vector3(slant, 0, -from).normalize()
+          ray.set(new THREE.Vector3(x, y, 3.05).addScaledVector(way, -2), way)
+          const hit = ray.intersectObjects([world, ...wall])[0]
+          if (!hit || wall.includes(hit.object)) continue
+          const at = hit.faceIndex! * 3
+          rooms.add(parts.find((p) => p.mesh === hit.object && at >= p.start && at < p.start + p.count)!.room)
+        }
+      }
+    }
+    return [...rooms]
+  })
+}
+
+const KINDS: [string, string, Partial<PlanSymbol>][] = [
+  ['a hinged door', 'door', { style: 'panels' }],
+  ['one opening the other way', 'door', { style: 'flush', flipY: true }],
+  ['a mirrored one', 'door', { style: 'recessed', flipX: true }],
+  ['a glazed one', 'door', { style: 'glazed' }],
+  ['one flush to its frame', 'door', { style: 'flush-frame' }],
+  ['one flush to the wall', 'door', { style: 'flush-wall' }],
+  ['a double door', 'door-double', {}],
+  ['a sliding door', 'door-sliding', {}],
+  ['a barn door', 'door-barn', {}],
+  ['a pocket door', 'door-pocket', {}],
+  ['an aluminium door', 'door-alu', {}],
+  ['a double aluminium one', 'door-alu-double', {}],
+  ['a sliding aluminium one', 'door-alu-sliding', {}],
+]
+
+describe('the room each side of a door is lit by', () => {
+  it.each(KINDS)('is the one it faces, for %s that is shut', (_, type, more) => {
+    const p = plan(type, more)
+    p.pose(0)
+    // (Its frame, or the panel beside it, too.)
+    expect(seen(p, partsOf(p.world, () => 'up'))).toEqual([['up'], ['down']])
+  })
+
+  it.each(KINDS.filter(([, type]) => /^door(-double|-alu|-alu-double)?$/.test(type)))('is the one it stands in, for %s that is open', (_, type, more) => {
+    const { world, pose } = plan(type, more)
+    pose(1)
+    const into = more.flipY ? 'down' : 'up'
+    // (By `faces`, not by where its hinge is.)
+    expect(new Set(partsOf(world, () => 'elsewhere').filter((p) => p.moves).map((p) => p.room))).toEqual(new Set([into]))
+  })
+
+  it('is the one on the wall it slides over, for a barn door that is open', () => {
+    const { world, pose } = plan('door-barn')
+    pose(1)
+    expect(new Set(partsOf(world, () => 'elsewhere').filter((p) => p.moves).map((p) => p.room))).toEqual(new Set(['up']))
+  })
+
+  it('is outside, on the outside of an outer door', () => {
+    const { world, pose } = plan('door-alu', {}, true)
+    pose(0)
+    expect(new Set(partsOf(world, () => 'down').map((p) => p.room))).toEqual(new Set(['down', null]))
+  })
+
+  it('is left as it was for a door that is between no two rooms', () => {
+    const { world, way, pose } = plan('door')
+    pose(0)
+    world.userData.doorways = []
+    expect(way.rooms).toEqual(['up', 'down'])
+    expect(new Set(partsOf(world, () => 'here').map((p) => p.room))).toEqual(new Set(['here']))
+  })
+})
+
+describe('a door as it is drawn', () => {
+  it('changes light as it is opened, and is drawn as one piece while it stands in one room', () => {
+    const { world, pose } = plan('door')
+    pose(0)
+    const wears = new Map<THREE.Material, string | null>()
+    const d = new Drawn(world, () => 'up', (m, r) => wears.set(m, r))
+    const leaf = () =>
+      d.casters
+        .filter((o): o is THREE.Mesh => o instanceof THREE.Mesh && o.visible && d.parts.some((p) => p.moves && p.mesh.matrixWorld === o.matrixWorld))
+        .map((m) => ({ room: wears.get(m.material as THREE.Material), corners: m.geometry.drawRange.count }))
+    const shut = leaf()
+    expect(new Set(shut.map((x) => x.room))).toEqual(new Set(['up', 'down']))
+    const corners = shut.reduce((n, x) => n + x.corners, 0)
+    // Nothing's another while it hasn't moved.
+    expect(d.face()).toBe(false)
+
+    pose(1)
+    expect(d.face()).toBe(true)
+    const open = leaf()
+    expect(new Set(open.map((x) => x.room))).toEqual(new Set(['up']))
+    expect(open.length).toBe(shut.length / 2)
+    // All of it's still drawn.
+    expect(open.reduce((n, x) => n + x.corners, 0)).toBe(corners)
+
+    pose(0)
+    d.refresh()
+    expect(d.face()).toBe(true)
+    expect(leaf()).toEqual(shut)
+  })
+
+  it('picked out in blue stays so as it is opened', () => {
+    const { world, pose } = plan('door')
+    pose(0)
+    const d = new Drawn(world, () => 'up', () => {})
+    const meshes = [...new Set(d.parts.map((p) => p.mesh))]
+    d.highlight(meshes)
+    const blue = () => d.group.children.flatMap((g) => [g, ...g.children]).filter((o) => o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).emissive?.getHexString() === '2563eb').length
+    const had = blue()
+    expect(had).toBeGreaterThan(0)
+    pose(1)
+    d.face()
+    expect(blue()).toBe(had)
+    d.highlight([])
+    expect(blue()).toBe(0)
+  })
+})
+
+describe('what is added to a side', () => {
+  it('is all on it', () => {
+    const { way } = plan('door')
+    const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1))
+    onSide(m, 1, { n: [0, 0, 1], at: [0, 0, 0], fixed: true })
+    expect((m.userData.sides as Sides).front).toBe(36)
+    onSide(m, -1, { n: [0, 0, 1], at: [0, 0, 0], fixed: true })
+    expect((m.userData.sides as Sides).front).toBe(0)
+    // Its front toward the door's own room (up the plan), as the door's turned.
+    const turned = new THREE.Matrix4().makeRotationY(Math.PI).setPosition(2, 0, 3.05)
+    expect(roomFaced(way, m.userData.sides as Sides, 1, turned)).toBe('up')
+    expect(roomFaced(way, m.userData.sides as Sides, -1, turned)).toBe('down')
+  })
+})
+
+describe("the wall's faces round a door", () => {
+  // Two stretches of wall 10 thick (z −5 … 5) and 250 high, 80 apart, and what's over the door between them, from 210 up.
+  const piece = (x0: number, x1: number, y0: number, y1: number) => new THREE.BoxGeometry(x1 - x0, y1 - y0, 10).toNonIndexed().translate((x0 + x1) / 2, (y0 + y1) / 2, 0)
+  const wall = () => mergeGeometries([piece(-140, -40, 0, 250), piece(40, 140, 0, 250), piece(-40, 40, 210, 250)])!
+  const door = { x: 0, z: 0, n: [0, 1] as [number, number], width: 80, bottom: 0, top: 210, deep: 6 }
+  const size = (g: THREE.BufferGeometry) => measure(g, 0, g.getAttribute('position').count)
+
+  it('are parted where it shuts, and the rest of the wall is left', () => {
+    const all = size(wall()).area
+    const cut = openingSides(wall(), { ...door, plane: 1 })!
+    // Its two ends, as high as the wall (and those of what's over the door, against them), and under what's over it: for each cm deep.
+    const each = 2 * 250 + 2 * 40 + 80
+    expect(size(cut.round[0]).area).toBeCloseTo(each * 4)
+    expect(size(cut.round[1]).area).toBeCloseTo(each * 6)
+    expect(size(cut.rest).area).toBeCloseTo(all - each * 10)
+  })
+
+  it('are all on the other side of one that slides along the wall', () => {
+    const { round } = openingSides(wall(), { ...door, plane: 6 })!
+    expect(round.map((g) => g.getAttribute('position').count > 0)).toEqual([false, true])
+  })
+
+  it('are left alone in a wall with no door', () => {
+    expect(openingSides(wall(), { ...door, x: 90, width: 60, plane: 0 })).toBeNull()
+  })
+})

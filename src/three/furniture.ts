@@ -33,8 +33,12 @@ import {
 import type { ColumnBox, GlassRun, HeadPlace, Stretch, WallPoint } from '@/model/shower'
 import { cmUVs, dress, roundOf } from './surfaces'
 import type { Feel } from './surfaces'
+import { figure } from './person'
+import type { Stuff } from './person'
 import { bent, cover, cushion, drapery, leaf, pillow, piping, taper, tube } from './shapes'
 import type { CushionLook } from './shapes'
+import { middleOf as middleOfLeaf, onSide, sorted } from './sides'
+import type { Sides } from './sides'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { WALL_WHITE } from '@/model/finishes'
@@ -58,7 +62,6 @@ import {
   panelWidth,
   seatsAlong,
   SOFA,
-  startsShut,
   styleOf,
   vanityMirror,
   vanityLight,
@@ -77,6 +80,8 @@ import {
   worktopOf,
 } from '@/model/symbols'
 import { toiletCabinet } from '@/model/toilet'
+import { doorsAcross, drawnClear } from '@/model/curtains'
+import type { Across } from '@/model/curtains'
 import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
 import { doorCasing, doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
@@ -467,24 +472,73 @@ export function compact(g: THREE.Group): THREE.Group {
   return out
 }
 
-/** Like `compact`, but moving door parts (see `DoorPart`) stay separate pieces, so they can still open and close. */
-function compactModel(g: THREE.Group): THREE.Group {
-  const parts = g.children.filter((c) => c.userData.door)
+/**
+ * Like `compact`, but moving door parts (see `DoorPart`) stay separate pieces, so they can still open and close. A door in
+ * a wall (`wallT` thick) has each piece's two sides told apart, to be lit by the room each faces (see sides), and says how
+ * far out of the middle of its wall it shuts (`shutAt`).
+ */
+function compactModel(g: THREE.Group, wallT?: number): THREE.Group {
+  const parts = g.children.filter((c) => c.userData.door || c.userData.panel)
   if (!parts.length) return compact(g)
   parts.forEach((p) => g.remove(p))
   const out = compact(g)
+  // Where the leaves are through the wall, shut.
+  const planes: number[] = []
+  const frame = [...out.children] as THREE.Mesh[]
   for (const p of parts) {
     const wrap = new THREE.Group()
     wrap.add(...p.children)
     const piece = new THREE.Group()
     piece.position.copy(p.position)
     piece.rotation.copy(p.rotation)
-    piece.userData.door = p.userData.door
-    const merged = compact(wrap).children
+    if (p.userData.door) piece.userData.door = p.userData.door
+    const merged = compact(wrap).children as THREE.Mesh[]
+    if (wallT) planes.push(p.position.z + leafSides(merged, p.userData.door as DoorPart | undefined, p.position.z, wallT))
     if (merged.length) piece.add(...merged)
     out.add(piece)
   }
+  if (wallT) {
+    out.userData.shutAt = planes.reduce((a, b) => a + b, 0) / planes.length
+    frameSides(frame, out.userData.shutAt as number, wallT)
+  }
   return out
+}
+
+/** Tell the two sides of a door's leaf (or a fixed panel, `door` left out) apart; how far its middle is from its piece's own, toward its own room. */
+function leafSides(meshes: THREE.Mesh[], door: DoorPart | undefined, z: number, wallT: number) {
+  // Its front faces its own room (the model's +z) shut: a leaf that turns is built open.
+  const turn = door?.angle ?? 0
+  const n: Sides['n'] = [-Math.sin(turn), 0, Math.cos(turn)]
+  const mid = middleOfLeaf(meshes.map((m) => m.geometry), n)
+  const box = new THREE.Box3()
+  for (const m of meshes) box.union(new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute))
+  const at = box.getCenter(new THREE.Vector3())
+  at.addScaledVector(new THREE.Vector3(...n), mid - at.dot(new THREE.Vector3(...n)))
+  const sides = { n, at: at.toArray() as Sides['at'], ...(!door && { fixed: true }) }
+  for (const m of meshes) {
+    const face = (m.userData.wallFace as LeafFace | undefined)?.face
+    if (face) onSide(m, face, sides)
+    else sortSides(m, sides, mid, z + mid >= 0 ? 1 : -1, z + mid > wallT / 2 ? undefined : box)
+  }
+  return mid
+}
+
+/** The same for what stays put round it: its frame, cut where the leaf shuts in it, and a track, on the side of the wall it's on. */
+function frameSides(meshes: THREE.Mesh[], plane: number, wallT: number) {
+  const sides = { n: [0, 0, 1] as Sides['n'], at: [0, 0, 0] as Sides['at'], fixed: true }
+  const reach = Math.max(0, ...meshes.map((m) => new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute).max.z))
+  for (const m of meshes) {
+    if (plane > wallT / 2) onSide(m, 1, sides)
+    // (All of a slim one may be behind a leaf that shuts at the wall's face: but its front.)
+    else sortSides(m, sides, Math.min(plane, reach))
+  }
+}
+
+function sortSides(m: THREE.Mesh, sides: Omit<Sides, 'front'>, mid: number, edge?: 1 | -1, box?: THREE.Box3) {
+  const { geo, front } = sorted(m.geometry, sides.n, mid, edge, box)
+  m.geometry.dispose()
+  m.geometry = geo
+  m.userData.sides = { ...sides, front } satisfies Sides
 }
 
 /**
@@ -497,10 +551,9 @@ export interface DoorPart {
   slide?: number
   /** Which way a panel slides (x unless said). */
   slideAxis?: 'x' | 'z'
-  gather?: { span: number; fabric: number; openTo: number }
-  roll?: { full: number; openTo: number; bar?: boolean; y0?: number }
-  /** Starts shut (curtains and blinds drawn so as designed); doors start open. */
-  startOpen?: boolean
+  /** (`clear`: where it hangs drawn clear of a door that's open through it, from its end of the track, at `x0`.) */
+  gather?: { span: number; fabric: number; openTo: number; clear?: { x0: number; end: -1 | 1; offset: number; width: number } }
+  roll?: { full: number; openTo: number; bar?: boolean; y0?: number; clear?: number }
 }
 
 /** How deep a panel of curtain folds: the same fabric over less width folds deeper. */
@@ -509,20 +562,25 @@ function drapeAmp(fabric: number, width: number) {
   return Math.min(8, Math.max(1.2, Math.sqrt(Math.max(0, (fabric / n / 2) ** 2 - (width / n / 2) ** 2)) / 2))
 }
 
-/** Put a door, curtain or blind part in place, from shut (0) to open (1: a curtain or blind as far as it opens). */
+/**
+ * Put a door, curtain or blind part in place, from shut (0) to open (1: a curtain or blind as far as it opens); a curtain or
+ * blind on from there, till it's clear of a door that's open through it (2: see model/curtains).
+ */
 export function poseDoor(o: THREE.Object3D, open: number) {
   const d = o.userData.door as DoorPart
   if (d.angle !== undefined) o.rotation.y = (1 - open) * d.angle
   if (d.slide !== undefined) o.position[d.slideAxis ?? 'x'] = open * d.slide
   if (d.gather) {
-    const { span, fabric, openTo } = d.gather
-    const wp = panelWidth(span, open * openTo)
+    const { span, fabric, openTo, clear } = d.gather
+    const on = clear ? Math.max(0, open - 1) : 0
+    const wp = panelWidth(span, Math.min(1, open) * openTo) * (1 - on) + (clear?.width ?? 0) * on
+    if (clear) o.position.x = clear.x0 - clear.end * clear.offset * on
     o.scale.x = wp / span
     o.scale.z = drapeAmp(fabric, wp) / drapeAmp(fabric, span)
   }
   if (d.roll) {
-    const { full, openTo, bar, y0 = 0 } = d.roll
-    const len = Math.max(1, full * (1 - open * openTo))
+    const { full, openTo, bar, y0 = 0, clear = openTo } = d.roll
+    const len = Math.max(1, full * (1 - Math.min(1, open) * openTo - Math.max(0, open - 1) * (clear - openTo)))
     if (bar) o.position.y = y0 + (full - len)
     else o.scale.y = len / full
   }
@@ -543,7 +601,7 @@ function hinged(hx: number, z0: number, closeAngle: number, build: (g: THREE.Gro
 
 /**
  * A part built shut (a shower door, in the shower's frame) that turns `angle` about an upright axis through `at` to
- * open, starting shut. Built open, as doors are (see DoorPart).
+ * open. Built open, as doors are (see DoorPart).
  */
 function turning(part: THREE.Object3D, at: { x: number; z: number }, angle: number) {
   const pivot = new THREE.Group()
@@ -553,7 +611,7 @@ function turning(part: THREE.Object3D, at: { x: number; z: number }, angle: numb
   part.position.set(-at.x, 0, -at.z)
   turn.add(part)
   pivot.add(turn)
-  pivot.userData.door = { angle: -angle, startOpen: false } satisfies DoorPart
+  pivot.userData.door = { angle: -angle } satisfies DoorPart
   return pivot
 }
 
@@ -573,6 +631,13 @@ function sliding(slide: number, build: (g: THREE.Group) => void) {
   return g
 }
 
+/** A door's panel that doesn't move, beside one that does: a piece of its own, to have two sides as that has (see sides). */
+function fixedPanel() {
+  const g = new THREE.Group()
+  g.userData.panel = true
+  return g
+}
+
 // ---------------------------------------------------------------------------
 // People
 
@@ -589,147 +654,46 @@ function limb(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: Mat, rEnd = r)
   return m
 }
 
-/** An ellipsoid (radii x, y, z) centered at the point. */
-function ellipsoid(rx: number, ry: number, rz: number, at: THREE.Vector3, mat: Mat, cap = 1) {
-  const m = mesh(new THREE.SphereGeometry(1, 24, 16, 0, Math.PI * 2, 0, Math.PI * cap), mat)
-  m.scale.set(rx, ry, rz)
-  m.position.copy(at)
-  return m
-}
-
 /**
  * A person: H tall and W across the shoulders, skin, hair, top, trousers and shoes, in their plan footprint (front
  * toward +z). Standing on the floor; sitting on what they're on (`on.height` up, the floor without it), leaning back
- * into a sofa; or lying on it (head at the back of the footprint, on a pillow in bed).
+ * into a sofa; or lying on it (head at the back of the footprint, on a pillow in bed), their shoes off. How they're
+ * shaped is in person.ts.
  */
 export function personModel(sym: PlanSymbol, mats: Materials, hl: boolean, on?: { height: number; type: string }): THREE.Group {
-  const H = sym.height
-  const W = sym.width
-  const D = sym.depth
   const pose = sym.pose ?? 'stand'
   const look = personLook(sym)
-  const m = {
-    skin: mats.get(look.skin, hl, 'satin'),
-    hair: mats.get(look.hair, hl, 'fabric'),
-    top: mats.get(look.top, hl, 'fabric'),
-    trousers: mats.get(look.trousers, hl, 'fabric'),
-    shoes: mats.get(look.shoes, hl, 'satin'),
-    eyes: mats.get('#2b2522', hl, 'gloss'),
-  }
   const { lean, raise } = restOn(on?.type)
-  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
-  // Children have bigger heads for their size.
-  const headK = H < 150 ? 1 + (150 - H) / 220 : 1
-  const r = { thigh: W * 0.135, shin: W * 0.1, ankle: W * 0.07, arm: W * 0.085, fore: W * 0.07, hand: W * 0.075, neck: W * 0.085 }
-  const hipY = H * 0.52
-
-  /**
-   * Hips up, its pivot at the hips (so it can lean): waist, chest, shoulders, neck and head with hair. `tilt` leans it
-   * (negative: back). Arms are added separately, so hands can stay on the lap.
-   */
-  const upperBody = (tilt: number) => {
-    const u = new THREE.Group()
-    // Hips and torso as smooth bodies of revolution, flattened front to back.
-    const body = (profile: [number, number][], mat: Mat) => {
-      const b = mesh(new THREE.LatheGeometry(profile.map(([rx, y]) => new THREE.Vector2(rx * W, y * H)), 32), mat)
-      b.scale.z = 0.56
-      return b
-    }
-    u.add(body([[0.01, -0.075], [0.33, -0.07], [0.41, -0.035], [0.41, 0.02], [0.385, 0.06]], m.trousers))
-    u.add(body([[0.39, 0.035], [0.37, 0.09], [0.42, 0.16], [0.465, 0.23], [0.47, 0.265], [0.36, 0.295], [0.13, 0.31], [0.001, 0.312]], m.top))
-    for (const s of [-1, 1]) u.add(ellipsoid(W * 0.12, W * 0.12, W * 0.13, v(s * (W / 2 - W * 0.12), H * 0.27, 0), m.top))
-    u.add(cylinder(r.neck, H * 0.05, 0, H * 0.3, W * 0.02, m.skin))
-    const head = v(0, H * 0.37 + H * 0.06 * (headK - 1), W * 0.03)
-    const hx = H * 0.043 * headK
-    const hy = H * 0.062 * headK
-    const hz = H * 0.053 * headK
-    u.add(ellipsoid(hx, hy, hz, head, m.skin))
-    for (const s of [-1, 1]) u.add(ellipsoid(hx * 0.18, hy * 0.24, hz * 0.14, v(s * hx * 0.98, head.y, head.z - hz * 0.05), m.skin)) // ears
-    u.add(ellipsoid(hx * 0.16, hy * 0.17, hz * 0.2, v(0, head.y - hy * 0.12, head.z + hz * 0.95), m.skin)) // nose
-    for (const s of [-1, 1]) {
-      u.add(ellipsoid(hx * 0.11, hy * 0.08, hz * 0.06, v(s * hx * 0.36, head.y + hy * 0.06, head.z + hz * 0.9), m.eyes))
-      u.add(ellipsoid(hx * 0.2, hy * 0.035, hz * 0.06, v(s * hx * 0.37, head.y + hy * 0.2, head.z + hz * 0.88), m.hair)) // brows
-    }
-    // Hair: a cap over the top and back of the head; long hair falls to the shoulders.
-    const cap = ellipsoid(hx * 1.07, hy * 1.04, hz * 1.08, v(head.x, head.y + hy * 0.08, head.z - hz * 0.06), m.hair, 0.5)
-    cap.rotation.x = -0.35
-    u.add(cap)
-    if (look.longHair) u.add(rbox(hx * 1.9, hy * 1.5, hz * 0.7, hz * 0.3, 0, head.y - hy * 1.25, head.z - hz * 0.65, m.hair))
-    u.position.y = hipY
-    u.rotation.x = tilt
-    return u
+  const shapes = figure({
+    height: sym.height,
+    width: sym.width,
+    pose,
+    longHair: look.longHair,
+    seat: pose === 'sit' ? (on?.height ?? 0) : 0,
+    lean: pose === 'sit' ? lean : pose === 'lie' ? raise : 0,
+    shoes: pose !== 'lie' || !on,
+    vary: look.vary,
+  })
+  // Lips a redder version of the skin, less so the darker it is.
+  const skin = new THREE.Color(look.skin)
+  const lips = `#${skin.clone().lerp(new THREE.Color('#8f3f3a'), 0.2 + 0.4 * skin.getHSL({ h: 0, s: 0, l: 0 }).l).getHexString()}`
+  const stuff: Record<Stuff, THREE.Material> = {
+    skin: mats.get(look.skin, hl, 'plastic'),
+    lips: mats.get(lips, hl, 'plastic'),
+    hair: mats.get(look.hair, hl, 'matte'),
+    top: mats.get(look.top, hl, 'knit'),
+    trousers: mats.get(look.trousers, hl, 'fabric'),
+    shoes: mats.get(look.shoes, hl, 'fabric'),
+    soles: mats.get('#e9e6df', hl, 'matte'),
+    laces: mats.get('#efece6', hl, 'fabric'),
+    white: mats.get('#dcd5cb', hl, 'gloss'),
+    iris: mats.get('#5a3a22', hl, 'gloss'),
+    pupil: mats.get('#0c0a09', hl, 'gloss'),
   }
-  /** A point on the upper body (hip-relative, before it leans), where it ends up once it leans. */
-  const onUpper = (p: THREE.Vector3, tilt: number, at: THREE.Vector3) => p.clone().applyAxisAngle(v(1, 0, 0), tilt).add(at)
-
   const g = new THREE.Group()
-  const standing = (raiseBy = 0) => {
-    const s = new THREE.Group()
-    for (const side of [-1, 1]) {
-      const x = side * W * 0.19
-      s.add(limb(v(x, hipY, 0), v(x, H * 0.28, 0.5), r.thigh, m.trousers, r.shin * 1.15))
-      s.add(limb(v(x, H * 0.28, 0.5), v(x, H * 0.065, 0), r.shin * 1.15, m.trousers, r.ankle))
-      s.add(rbox(W * 0.2, H * 0.05, H * 0.15, 2.5, x, 0, H * 0.04, m.shoes))
-    }
-    s.add(upperBody(raiseBy))
-    // Arms hang at the sides.
-    for (const side of [-1, 1]) {
-      const at = v(0, hipY, 0)
-      const shoulder = onUpper(v(side * (W / 2 - r.arm * 0.7), H * 0.285, 0), raiseBy, at)
-      const elbow = onUpper(v(side * (W / 2 - r.arm * 0.4), H * 0.125, -1), raiseBy, at)
-      const wrist = onUpper(v(side * (W / 2 - r.arm * 0.6), -H * 0.035, 2), raiseBy, at)
-      s.add(limb(shoulder, elbow, r.arm, m.top))
-      s.add(limb(elbow, wrist, r.fore, m.top, r.fore * 0.85))
-      s.add(ellipsoid(r.hand * 0.8, r.hand * 1.4, r.hand, wrist.clone().add(v(0, -r.hand, 0)), m.skin))
-    }
-    return s
-  }
-
-  if (pose === 'lie') {
-    // Standing, laid on its back: head toward -z, toes up, back on the surface; head and shoulders up on the pillow.
-    const s = standing(raise)
-    s.rotation.x = -Math.PI / 2
-    s.position.set(0, (on?.height ?? 0) + W * 0.25 + 1, H / 2)
-    g.add(s)
-    return g
-  }
-  if (pose === 'sit') {
-    const S = on?.height ?? 0
-    const zb = -D / 2 + W * 0.25 // the middle of the torso, front to back
-    const seatY = S + r.thigh
-    const kneeZ = zb + H * 0.245
-    const onFloor = S < 15
-    const tilt = -lean
-    for (const side of [-1, 1]) {
-      const x = side * W * 0.19
-      g.add(limb(v(x, seatY, zb + 3), v(x, seatY, kneeZ), r.thigh, m.trousers, r.shin * 1.15))
-      if (onFloor) {
-        // On the floor: legs out in front.
-        g.add(limb(v(x, seatY, kneeZ), v(x, r.ankle, kneeZ + H * 0.22), r.shin * 1.15, m.trousers, r.ankle))
-        g.add(rbox(W * 0.2, H * 0.12, H * 0.05, 2.5, x, 0, kneeZ + H * 0.25, m.shoes))
-      } else {
-        const ankleY = Math.max(H * 0.065, seatY - H * 0.215)
-        g.add(limb(v(x, seatY, kneeZ), v(x, ankleY, kneeZ + 3), r.shin * 1.15, m.trousers, r.ankle))
-        g.add(rbox(W * 0.2, H * 0.05, H * 0.15, 2.5, x, ankleY - H * 0.065, kneeZ + H * 0.06, m.shoes))
-      }
-    }
-    const body = upperBody(tilt)
-    body.position.set(0, seatY - H * 0.01, zb)
-    g.add(body)
-    // Arms from the shoulders, hands resting on the thighs.
-    const at = body.position.clone()
-    for (const side of [-1, 1]) {
-      const shoulder = onUpper(v(side * (W / 2 - r.arm * 0.7), H * 0.285, 0), tilt, at)
-      const hand = v(side * W * 0.23, seatY + r.thigh + 2, zb + H * 0.15)
-      const elbow = v(side * (W / 2 - r.arm * 0.2), (shoulder.y + hand.y) / 2 - H * 0.03, (shoulder.z + hand.z) / 2 - H * 0.04)
-      g.add(limb(shoulder, elbow, r.arm, m.top))
-      g.add(limb(elbow, hand, r.fore, m.top, r.fore * 0.85))
-      g.add(ellipsoid(r.hand * 0.8, r.hand * 0.6, r.hand * 1.4, hand.clone().add(v(0, 0, r.hand * 1.2)), m.skin))
-    }
-    return g
-  }
-  g.add(standing())
-  g.position.z = -D / 2 + W * 0.25
+  for (const [of, geo] of shapes) g.add(mesh(geo, stuff[of]))
+  // (Lying, full length along the footprint; otherwise its back at the footprint's.)
+  g.position.set(0, pose === 'lie' ? (on?.height ?? 0) : 0, pose === 'lie' ? 0 : -sym.depth / 2 + sym.width * 0.25)
   const out = new THREE.Group()
   out.add(g)
   return out
@@ -3484,7 +3448,7 @@ function shower(
       put(...span(s0 + 4, s0 + 5.5), slideIn - 1.8, 70, 60, 2, chrome, panel)
       // Open, the way in clear, as far as the track goes: toward the fixed glass's end.
       const slide = Math.min(s1 - d0, s0 - u0)
-      panel.userData.door = { slide: flip ? slide : -slide, slideAxis: along ? 'x' : 'z', startOpen: false } satisfies DoorPart
+      panel.userData.door = { slide: flip ? slide : -slide, slideAxis: along ? 'x' : 'z' } satisfies DoorPart
       g.add(panel)
     } else {
       // The door hinged with clamps at one end (on the fixed glass beside it, or at its far end: the glass there, a
@@ -3608,9 +3572,9 @@ function drape(x0: number, x1: number, z: number, top: number, fabric: number, m
 /**
  * Curtains on tracks near the ceiling, a layer on each: from the window out, a sheer, a blackout and a curtain, two
  * panels each, or one across for curtains that open to one side. Their panels gather toward the ends as they open
- * (see poseDoor); a sheer stays drawn unless it's alone.
+ * (see poseDoor); a sheer stays drawn unless it's alone, or a door opens through it (`across`).
  */
-function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number) {
+function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number, across: Across[]) {
   const g = new THREE.Group()
   const color = frameOf(sym)?.hex ?? '#d9cfbf'
   const layers = curtainLayers(sym)
@@ -3627,7 +3591,8 @@ function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number) {
       const part = new THREE.Group()
       part.position.set((end * w) / 2, 0, z)
       part.add(drape(0, -end * span, 0, top - 3, span * 2, mat))
-      if (moves) part.userData.door = { gather: { span, fabric: span * 2, openTo }, startOpen: !startsShut(sym) } satisfies DoorPart
+      const clear = across.length ? { x0: (end * w) / 2, end, ...drawnClear(end, span, w, across) } : undefined
+      if (moves || clear) part.userData.door = { gather: { span, fabric: span * 2, openTo: moves ? openTo : 0, clear } } satisfies DoorPart
       g.add(part)
     }
   })
@@ -3635,7 +3600,7 @@ function curtain(k: Kit, sym: PlanSymbol, w: number, d: number, top: number) {
 }
 
 /** A roller blind: a cassette at the top and the fabric let down as far as it's not rolled up. */
-function blind(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, top: number) {
+function blind(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, top: number, across: Across[]) {
   const g = new THREE.Group()
   const color = frameOf(sym)?.hex ?? '#f4f4f2'
   const z = -d / 2 + d / 2
@@ -3643,17 +3608,19 @@ function blind(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, top: nu
   // Built let all the way down; rolling it up shortens the fabric from the top and lifts the bar (see poseDoor).
   const full = Math.max(2, Math.min(h, top - 8))
   const designed = sym.open ?? 0
-  const roll = { full, openTo: designed > 0.05 ? designed : 0.9 }
-  const startOpen = !startsShut(sym)
+  const openTo = designed > 0.05 ? designed : 0.9
+  // Up clear of a door that opens under it, its bar too.
+  const room = top - 7 - 2.2 - 3 - Math.max(0, ...across.map((a) => a.top - (sym.elevation ?? 0)))
+  const roll = { full, openTo, ...(across.length && { clear: Math.min(0.97, Math.max(openTo, 1 - room / full)) }) }
   const mat = sym.fabric === 'blackout' ? k.q(color, 'cloth') : k.sheer(color, 0.8)
   const fabric = new THREE.Group()
   fabric.position.y = top - 7
   fabric.add(box(w - 3, full, 0.3, 0, -full, z + 1, mat))
-  fabric.userData.door = { roll, startOpen } satisfies DoorPart
+  fabric.userData.door = { roll } satisfies DoorPart
   g.add(fabric)
   const bar = new THREE.Group()
   bar.add(box(w - 3, 2.2, 1.6, 0, top - 7 - full - 2.2, z + 1, k.q('#d4d4d8', 'metal')))
-  bar.userData.door = { roll: { ...roll, bar: true }, startOpen } satisfies DoorPart
+  bar.userData.door = { roll: { ...roll, bar: true } } satisfies DoorPart
   g.add(bar)
   return g
 }
@@ -4196,7 +4163,8 @@ export interface LeafFace {
 function woodLeaf(k: Kit, g: THREE.Group, hx: number, leaf: number, side: number, h: number, wallT: number, color = COLORS.door) {
   const x = hx + side * 2
   const z0 = wallT / 2
-  const lh = h - 4
+  // From 1 cm off the floor up to just under the frame's head (at `h`).
+  const lh = h - 1.3
   const mat = k.q(color, frontFinish(color))
   const [stile, topRail, lock, foot] = [Math.min(12, leaf * 0.16), 12, 14, 22]
   // Stiles and rails the whole thickness; in each opening a sunk panel, raised in its middle, in a small moulding.
@@ -4383,8 +4351,8 @@ function slidingDoor(k: Kit, w: number, h: number, wallT: number, glass: Mat) {
   ]) {
     const x = s * (w / 2 - pw / 2)
     // The room-side panel slides over the other one to open.
-    const p = s === 1 ? sliding(-(w - pw), () => {}) : g
-    if (p !== g) g.add(p)
+    const p = s === 1 ? sliding(-(w - pw), () => {}) : fixedPanel()
+    g.add(p)
     p.add(box(pw - 8, h - 15, 1, x, 7, z, glass))
     for (const e of [-1, 1]) p.add(box(4, h - 7, 3, x + e * (pw / 2 - 2), 2, z, alu))
     for (const y of [2, h - 9]) p.add(box(pw, 4, 3, x, y, z, alu))
@@ -4449,7 +4417,9 @@ function aluSliding(k: Kit, w: number, h: number, wallT: number, alu: Mat, glass
   }
   const xL = -span / 2 + pw / 2
   const xR = span / 2 - pw / 2
-  panel(g, xL, -2, -1)
+  const still = fixedPanel()
+  panel(still, xL, -2, -1)
+  g.add(still)
   g.add(sliding(xL - xR, (p) => panel(p, xR, 2, 1)))
   return g
 }
@@ -4744,7 +4714,7 @@ export function symbolModel(
       g = partition(k, sym, w, d, floorH, ceilingH)
       break
     case 'curtain':
-      g = curtain(k, sym, w, d, ceilingH)
+      g = curtain(k, sym, w, d, ceilingH, doorsAcross(sym, rooms, others))
       break
     case 'display-cabinet':
       g = displayCabinet(k, sym, w, d, h)
@@ -4756,7 +4726,7 @@ export function symbolModel(
       g = coffeeCorner(k, sym, w, d, h)
       break
     case 'blind':
-      g = blind(k, sym, w, d, h, ceilingH)
+      g = blind(k, sym, w, d, h, ceilingH, doorsAcross(sym, rooms, others))
       break
     case 'toilet':
       g = sym.mount === 'wall' ? wallHungToilet(k, sym, w, d, ceilingH) : toilet(k, w, d, h)
@@ -4863,5 +4833,5 @@ export function symbolModel(
     default:
       if (hasDef) g.add(rbox(w, h || 50, d, 2, 0, 0, 0, k.q(COLORS.fabric2)))
   }
-  return g.children.length ? compactModel(g) : g
+  return g.children.length ? compactModel(g, sym.type.startsWith('door') ? wallT : undefined) : g
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Check, Copy, ListPlus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Box, Check, Copy, ListPlus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useLayout } from '@/hooks/use-layout'
@@ -8,6 +8,7 @@ import { SYMBOL_MAP } from '@/model/symbols'
 import { currentFloor, deleteSelection, draftFloor, duplicateSelection, isViewOnly, removeVertices, rotateSelection, useEditor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { t } from '@/i18n'
+import { viewIn3D, viewOf } from '@/utils/view3d'
 
 function Action({ label, onClick, active, danger, children }: { label: string; onClick: () => void; active?: boolean; danger?: boolean; children: ReactNode }) {
   return (
@@ -103,12 +104,17 @@ export function SelectionBar() {
     <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
       <div className="pointer-events-auto flex max-w-full min-w-0 items-center gap-0.5 rounded-2xl border bg-background/95 p-1 shadow-lg backdrop-blur">
         <div className="min-w-0 px-2.5">
-          <div className="max-w-44 truncate text-sm font-medium">{title}</div>
+          <div className="line-clamp-2 max-w-44 text-xs leading-tight font-medium md:line-clamp-1 md:text-sm">{title}</div>
           {multiPick && <div className="truncate text-xs text-primary">{t('Tap to add or take out')}</div>}
         </div>
         {!(panel === 'docked' && open) && (
           <Action label={t('Properties')} onClick={showPanel}>
             <SlidersHorizontal />
+          </Action>
+        )}
+        {viewOf(selection) && (
+          <Action label={t('View in 3D')} onClick={viewIn3D}>
+            <Box />
           </Action>
         )}
         {!viewOnly && (

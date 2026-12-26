@@ -26,12 +26,15 @@ import { Switch } from '@/components/ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { usePlanTheme } from '@/hooks/use-plan-theme'
 import { getLayout, useLayout } from '@/hooks/use-layout'
+import { LightGroups } from './LightGroups'
 import { TouchStick } from './TouchStick'
 import { cn } from '@/lib/utils'
 import { bbox, labelPoint, pointInPolygon } from '@/model/geometry'
-import { isLightOn, kelvinHex, kelvinOf, KELVINS, OTHER_LIGHTS, switchesFor, WIRE_COLORS, withKelvin } from '@/model/lighting'
+import { lightsOn } from '@/model/lighting'
 import { symbolPose, uid } from '@/model/project'
-import { givesLight, startsShut, SYMBOL_MAP } from '@/model/symbols'
+import { crossings, openNow } from '@/model/curtains'
+import { FILL, itemView } from '@/model/itemView'
+import { givesLight, SYMBOL_MAP } from '@/model/symbols'
 import { refsOf } from '@/model/items'
 import type { Selection } from '@/model/types'
 import { currentFloor, draftFloor, useEditor, useFloor } from '@/store/editor'
@@ -104,6 +107,10 @@ interface Ctx {
   visible: boolean
   /** The selection's meshes, picked out in blue (see Stage.highlight). */
   highlighted: THREE.Mesh[]
+  /** What's picked out, as it was when it was selected (see `highlight`). */
+  picked: { keys: string; items: unknown[] } | null
+  /** What's picked was gone to, to be looked at (see `viewIn3D`): it's not picked out in blue, while it's this that's picked. */
+  plain: string | null
   /** The middle of the selection, which the camera orbits round (see orbitAboutSelection); found when first needed. */
   pivot?: THREE.Vector3 | null
   /** The project last built, to frame a newly opened one. */
@@ -122,12 +129,16 @@ const useReach = create<{ door: string | null }>(() => ({ door: null }))
 const PLACE_EVERY_MS = 150
 
 /** Whether a door, curtain or blind is shut now: as toggled in 3D, or else as designed. */
-function isShut(id: string) {
-  const st = useEditor.getState()
-  const known = st.doorsClosed[id]
-  if (known !== undefined) return known
-  const sym = st.project.floors.flatMap((f) => f.symbols).find((s) => s.id === id)
-  return !!sym && startsShut(sym)
+const isShut = (id: string) => openOf(id) === 0
+
+/** How open a door, curtain or blind is now (see openNow); 2: a curtain or blind drawn clear of a door that's open through it. */
+function openOf(id: string) {
+  const { project, doorsClosed } = useEditor.getState()
+  for (const floor of project.floors) {
+    const sym = floor.symbols.find((s) => s.id === id)
+    if (sym) return openNow(sym, floor, doorsClosed)
+  }
+  return 1
 }
 
 /** What Space would do to a door, curtain or blind. */
@@ -138,16 +149,26 @@ function nearLabel(id: string, shut: boolean) {
   return shut ? t('Open the door') : t('Close the door')
 }
 
-/** Swing or slide these doors open or shut. */
+/** Swing or slide these doors open or shut, and curtains and blinds in their way clear of them, or back. */
 function swingDoors(ctx: Ctx | null, ids: string[], closed: boolean) {
-  useEditor.getState().setDoorsClosed(ids, closed)
+  const st = useEditor.getState()
+  // (A curtain can't be drawn through an open door: that's shut too.)
+  const doors = closed ? st.project.floors.flatMap((f) => ids.flatMap((id) => crossings(f).doors.get(id) ?? [])) : []
+  st.setDoorsClosed([...ids, ...doors], closed)
   if (!ctx?.content) return
-  const which = new Set(ids)
   const t0 = performance.now()
+  const goals = new Map<string, number>()
   ctx.content.traverse((o) => {
-    if (!o.userData.door || !which.has(pickedId(o))) return
-    ctx.doorAnims = ctx.doorAnims.filter((a) => a.part !== o)
-    ctx.doorAnims.push({ part: o, from: (o.userData.open as number | undefined) ?? 1, to: closed ? 0 : 1, t0 })
+    if (!o.userData.door) return
+    const id = pickedId(o)
+    if (!goals.has(id)) goals.set(id, openOf(id))
+    const to = goals.get(id)!
+    const from = (o.userData.open as number | undefined) ?? 1
+    // (On its way there already, or there.)
+    const going = ctx.doorAnims.find((a) => a.part === o)
+    if ((going?.to ?? from) === to) return
+    ctx.doorAnims = ctx.doorAnims.filter((a) => a !== going)
+    ctx.doorAnims.push({ part: o, from, to, t0 })
   })
   ctx.dirty = true
 }
@@ -272,13 +293,10 @@ function updatePlace(ctx: Ctx) {
 /** Its lights on or off, as they're switched. */
 function applyLights(content: THREE.Object3D) {
   const { project, lightStates, settings } = useEditor.getState()
-  const floors = new Map(project.floors.map((f) => [f.id, f]))
+  const floors = new Map(project.floors.map((f) => [f.id, lightsOn(f, lightStates)]))
   applyLightState(
     content,
-    (fid, id) => {
-      const f = floors.get(fid)
-      return f ? isLightOn(f, id, lightStates) : true
-    },
+    (fid, id) => floors.get(fid)?.(id) ?? true,
     (id) => lightStates[id] ?? true,
     settings.daylight,
   )
@@ -286,9 +304,12 @@ function applyLights(content: THREE.Object3D) {
 
 /** Its doors, curtains and blinds open or shut, as they were left. */
 function poseDoors(content: THREE.Object3D) {
-  const { doorsClosed } = useEditor.getState()
+  const open = new Map<string, number>()
   content.traverse((o) => {
-    if (o.userData.door) poseDoor(o, (doorsClosed[pickedId(o)] ?? o.userData.door.startOpen === false) ? 0 : 1)
+    if (!o.userData.door) return
+    const id = pickedId(o)
+    if (!open.has(id)) open.set(id, openOf(id))
+    poseDoor(o, open.get(id)!)
   })
 }
 
@@ -314,12 +335,22 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   return blob
 }
 
-/** Show the selected items picked out in blue (no rebuild needed). */
+/**
+ * Show the selected items picked out in blue (no rebuild needed): until they're edited, when it's their new look that
+ * matters, a color above all, which the blue would hide; and not if they were gone to, to be looked at (`plain`).
+ */
 function highlight(ctx: Ctx, sel: Selection | null) {
   ctx.highlighted = []
   ctx.pivot = undefined
-  const keys = new Set(refsOf(sel).map((r) => `${r.kind}:${r.id}`))
+  const refs = refsOf(sel)
+  const keys = new Set(refs.map((r) => `${r.kind}:${r.id}`))
   if (!keys.size || !ctx.content) return ctx.stage.highlight([])
+  const floor = currentFloor(useEditor.getState())
+  const items = refs.map((r) => (r.kind === 'symbol' ? floor.symbols : r.kind === 'room' ? floor.rooms : []).find((x) => x.id === r.id))
+  const picked = [...keys].join()
+  if (ctx.picked?.keys !== picked) ctx.picked = { keys: picked, items }
+  const edited = ctx.picked.items.some((x, i) => x !== items[i])
+  if (ctx.plain !== picked) ctx.plain = null
   ctx.content.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
     const pick = o.userData.pick as PickInfo | undefined
@@ -327,7 +358,7 @@ function highlight(ctx: Ctx, sel: Selection | null) {
     if (!pick || !keys.has(`${pick.kind}:${pick.id}`) || !(mat instanceof THREE.MeshStandardMaterial) || mat.userData.lens) return
     ctx.highlighted.push(o)
   })
-  ctx.stage.highlight(ctx.highlighted)
+  ctx.stage.highlight(edited || ctx.plain ? [] : ctx.highlighted)
 }
 
 const _q = new THREE.Quaternion()
@@ -473,43 +504,6 @@ function plainGround(like: THREE.Mesh) {
   return _ground
 }
 
-/** Set the color temperature of these lights (K). */
-function setLightKelvin(ids: string[], kelvin: number) {
-  useEditor.getState().commit((d) => {
-    for (const s of draftFloor(d).symbols) if (ids.includes(s.id) && s.light) s.light = withKelvin(s.light, kelvin)
-  })
-}
-
-/** Color temperatures to pick for a group of lights (`mixed`: theirs differ). */
-function KelvinDots({ value, onChange, large }: { value: number | 'mixed'; onChange: (k: number) => void; large?: boolean }) {
-  return (
-    <div className={cn('flex', large ? 'gap-2.5' : 'gap-1.5')}>
-      {KELVINS.map(({ kelvin, name }) => (
-        <Tooltip key={kelvin}>
-          <TooltipTrigger asChild>
-            <button
-              onClick={() => onChange(kelvin)}
-              aria-label={`${name}, ${kelvin} K`}
-              aria-pressed={value === kelvin}
-              className={cn(
-                'rounded-full border border-black/15 transition-transform hover:scale-110',
-                large ? 'size-7' : 'size-4.5',
-                value === kelvin && 'ring-2 ring-primary ring-offset-1 ring-offset-background',
-                value === kelvin && large && 'ring-offset-2 ring-offset-sheet-card',
-              )}
-              style={{ background: kelvinHex(kelvin) }}
-            />
-          </TooltipTrigger>
-          <TooltipContent>
-            {name} · {kelvin} K
-          </TooltipContent>
-        </Tooltip>
-      ))}
-      {typeof value === 'number' && !KELVINS.some((k) => k.kelvin === value) && <span className="text-[10px] text-muted-foreground tabular-nums">{value} K</span>}
-    </div>
-  )
-}
-
 /** What Space does to the door in reach; by touch, a button for it. */
 function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, closed: boolean) => void }) {
   const id = useReach((s) => s.door)
@@ -524,18 +518,29 @@ function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, cl
     )
   }
   return (
-    <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground/85 px-3 py-1.5 text-xs text-background shadow">
+    <div className="pointer-events-none absolute bottom-26 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground/85 px-3 py-1.5 text-xs text-background shadow">
       <Kbd className="bg-background/20 text-background">{t('Space')}</Kbd>
       {nearLabel(id, shut)}
     </div>
   )
 }
 
+/**
+ * How much of the picture to count on, across, for something in the middle of it to be seen beside the lighting panel
+ * (which is over the picture, at one side): all of it with the panel put away.
+ */
+function besidePanel(canvas: HTMLElement): number {
+  const panel = document.querySelector('[data-lights-open]')?.getBoundingClientRect()
+  const view = canvas.getBoundingClientRect()
+  if (!panel || !view.width) return 1
+  const covered = Math.max(0, Math.min(panel.right, view.right) - Math.max(panel.left, view.left)) / view.width
+  return Math.max(0.5, Math.min(1, (1 - 2 * covered) / FILL))
+}
+
 /** Switches, light colors and time of day. */
 const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (px: number) => void }) {
   const floor = useFloor()
   const states = useEditor((s) => s.lightStates)
-  const setLightState = useEditor((s) => s.setLightState)
   const setAllLights = useEditor((s) => s.setAllLights)
   const daylight = useEditor((s) => s.settings.daylight)
   const showCeilings = useEditor((s) => s.settings.showCeilings)
@@ -547,18 +552,14 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
     if (!open) onCover(0)
   }, [open, onCover])
 
-  const switches = floor.symbols.filter((s) => s.type === 'switch')
+  // Which rooms' switches are unfolded (as they were left, while the plan's open).
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
   // Fixtures, and the LEDs built into niches, cabinets and mirrors.
   const lights = floor.symbols.filter(givesLight)
-  const other = lights.filter((l) => !switchesFor(floor, l.id).length)
-  const builtIn = other.some((l) => !SYMBOL_MAP.get(l.type)?.fixture)
-  const countOf = (n: number) => (n === 1 ? t('1 light') : t('{n} lights', { n }))
   // Every light's off, by day: what's still seen is seen by daylight, which isn't obvious.
-  const byDay = daylight > 0.15 && lights.length > 0 && lights.every((l) => !isLightOn(floor, l.id, states))
-  const kelvinOfGroup = (ids: string[]): number | 'mixed' => {
-    const ks = new Set(lights.filter((l) => ids.includes(l.id)).map((l) => kelvinOf(l.light)))
-    return ks.size === 1 ? [...ks][0] : 'mixed'
-  }
+  const byDay = daylight > 0.15 && lights.length > 0 && lights.every(((on) => (l) => !on(l.id))(lightsOn(floor, states)))
+  const none = lights.length === 0 && !floor.symbols.some((s) => s.type === 'switch')
+  const groups = <LightGroups floor={floor} unfolded={unfolded} onUnfold={(id, open) => setUnfolded((u) => ({ ...u, [id]: open }))} large={phone} />
 
   const tip = getLayout().touch
     ? t('Tip: tap a switch on a wall to flip it, or a door to open or close it.')
@@ -606,50 +607,12 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
                 <p className="text-[13px] leading-snug text-muted-foreground">{t('Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.')}</p>
               )}
             </div>
-            {switches.length === 0 && other.length === 0 ? (
+            {none ? (
               <p className="px-4 text-[15px] text-muted-foreground">
                 {t('No lights on this floor yet. Add spots, pendants or a cove light from the Library, then switches to control them.')}
               </p>
             ) : (
-              <div className="pb-page">
-                {other.length > 0 && (
-                  <div className="pb-row block! space-y-2.5">
-                    <div className="flex items-center gap-3">
-                      <span className="min-w-0 flex-1">
-                        <span className="block font-medium">{t('Lights without a switch')}</span>
-                        <span className="block text-[13px] text-muted-foreground">
-                          {countOf(other.length)}
-                          {builtIn && <> · {t('with LEDs in niches, cabinets and mirrors')}</>}
-                        </span>
-                      </span>
-                      <Switch checked={states[OTHER_LIGHTS] ?? true} onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)} aria-label={t('Lights without a switch')} />
-                    </div>
-                    <KelvinDots large value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
-                  </div>
-                )}
-                {switches.map((sw, i) => {
-                  const ids = sw.controls ?? []
-                  return (
-                    <div key={sw.id} className="pb-row block! space-y-2.5">
-                      <div className="flex items-center gap-3">
-                        <span className="size-3 shrink-0 rounded-full" style={{ background: WIRE_COLORS[i % WIRE_COLORS.length] }} />
-                        <span className="min-w-0 flex-1">
-                          <span dir="auto" className="block font-medium rtl:text-right">
-                            {sw.label || t('Switch {n}', { n: i + 1 })}
-                          </span>
-                          <span className="block text-[13px] text-muted-foreground">{ids.length === 1 ? t('1 light') : t('{n} lights', { n: ids.length })}</span>
-                        </span>
-                        <Switch checked={states[sw.id] ?? true} onCheckedChange={(v) => setLightState(sw.id, v)} aria-label={t('Switch {name}', { name: sw.label ?? '' })} />
-                      </div>
-                      {ids.length > 0 && (
-                        <div className="ps-6">
-                          <KelvinDots large value={kelvinOfGroup(ids)} onChange={(k) => setLightKelvin(ids, k)} />
-                        </div>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
+              groups
             )}
             <div className="pb-page">
               <label className="pb-row">
@@ -674,6 +637,7 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
     <div
       className="absolute top-3 left-3 z-10 flex max-h-[calc(100%-6rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border bg-background/95 shadow-lg backdrop-blur"
       data-tour="lights3d"
+      data-lights-open
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="flex items-center gap-2 text-sm font-semibold">
@@ -706,55 +670,13 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
         {byDay && <p className="text-xs text-muted-foreground">{t('Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.')}</p>}
       </div>
       <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
-        {switches.length === 0 && other.length === 0 && (
+        {none ? (
           <p className="px-1 py-2 text-xs text-muted-foreground">
             {t('No lights on this floor yet. Add spots, pendants or a cove light from the Library, then switches to control them.')}
           </p>
+        ) : (
+          groups
         )}
-        {other.length > 0 && (
-          <div className="rounded-lg px-2 py-1.5 hover:bg-muted/60">
-            <div className="flex items-center justify-between gap-2">
-              <span className="min-w-0 text-sm">
-                <span className="font-medium">{t('Lights without a switch')}</span>
-                <span className="block text-xs text-muted-foreground">
-                  {countOf(other.length)}
-                  {builtIn && <> · {t('with LEDs in niches, cabinets and mirrors')}</>}
-                </span>
-              </span>
-              <Switch
-                checked={states[OTHER_LIGHTS] ?? true}
-                onCheckedChange={(v) => setLightState(OTHER_LIGHTS, v)}
-                aria-label={t('Lights without a switch')}
-              />
-            </div>
-            <div className="mt-1.5">
-              <KelvinDots value={kelvinOfGroup(other.map((o) => o.id))} onChange={(k) => setLightKelvin(other.map((o) => o.id), k)} />
-            </div>
-          </div>
-        )}
-        {switches.map((sw, i) => {
-          const on = states[sw.id] ?? true
-          const ids = sw.controls ?? []
-          return (
-            <div key={sw.id} className="rounded-lg px-2 py-1.5 hover:bg-muted/60">
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex min-w-0 items-center gap-2 text-sm">
-                  <span className="size-2.5 shrink-0 rounded-full" style={{ background: WIRE_COLORS[i % WIRE_COLORS.length] }} />
-                  <span className="truncate font-medium">{sw.label || t('Switch {n}', { n: i + 1 })}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">
-                    {ids.length === 1 ? t('1 light') : t('{n} lights', { n: ids.length })}
-                  </span>
-                </span>
-                <Switch checked={on} onCheckedChange={(v) => setLightState(sw.id, v)} aria-label={t('Switch {name}', { name: sw.label ?? '' })} />
-              </div>
-              {ids.length > 0 && (
-                <div className="mt-1.5 pl-4.5">
-                  <KelvinDots value={kelvinOfGroup(ids)} onChange={(k) => setLightKelvin(ids, k)} />
-                </div>
-              )}
-            </div>
-          )
-        })}
       </div>
       <div className="flex items-center justify-between gap-2 border-t px-3 py-2">
         <label className="flex items-center gap-2 text-xs">
@@ -854,6 +776,8 @@ export default function Viewer3D() {
       compiling: false,
       visible: false,
       highlighted: [],
+      picked: null,
+      plain: null,
       projectId: null,
       movedAt: 0,
       inset: 0,
@@ -1021,7 +945,11 @@ export default function Viewer3D() {
     const ctx = ctxRef.current
     if (!ctx) return
     ctx.visible = visible
-    if (!visible) return
+    if (!visible) {
+      // (Coming back, what's selected is picked out again, edited meanwhile or not.)
+      ctx.picked = null
+      return
+    }
     ctx.dirty = true
     ctx.placeDirty = true
     // Walk with the keyboard only while the 3D view is showing.
@@ -1232,19 +1160,56 @@ export default function Viewer3D() {
     },
   }
 
-  // "Look from here in 3D" on a saved view, or "View in 3D" on a room, in the 2D plan: go there once the scene is ready.
+  /** Fly to where an item's seen well from (see itemView), and look about, walk or zoom from there. */
+  const goToItem = useCallback(
+    (id: string) => {
+      const ctx = ctxRef.current
+      const st = useEditor.getState()
+      const floor = currentFloor(st)
+      const sym = floor.symbols.find((s) => s.id === id)
+      if (!ctx || !sym) return
+      const base = floorBase(st.project, floor.id)
+      const at = (p: { x: number; y: number; h: number }) => new THREE.Vector3(p.x, base + p.h, p.y).multiplyScalar(WORLD_SCALE)
+      const v = Math.tan(THREE.MathUtils.degToRad(verticalFov(ctx.lens, ctx.camera.aspect)) / 2)
+      const seen = itemView(sym, floor, { h: v * ctx.camera.aspect * besidePanel(ctx.renderer.domElement), v }, st.doorsClosed)
+      let [eye, look] = seen ? [at(seen.eye), at(seen.look)] : []
+      if (!eye || !look) {
+        // A light all round a room's ceiling: from the room's own viewpoint, up at it.
+        const vp = viewpoints.find((p) => p.id === `room:${sym.room}`)
+        if (!vp) return
+        eye = vp.eye.clone()
+        look = vp.look.clone().setY((base + floor.height - 30) * WORLD_SCALE)
+      }
+      exitTour()
+      ctx.glide = null
+      ctx.controls.enabled = false
+      ctx.controls.maxPolarAngle = Math.PI - 0.05
+      ctx.flight = { ...planFlight(ctx.camera, walls(ctx), ctx.wallTop, eye, look), reach: eye.distanceTo(look) }
+      ctx.dirty = true
+    },
+    [viewpoints, exitTour],
+  )
+
+  // "View in 3D" on a room, a saved view or an item: go there once the scene is ready.
   const pendingView = useUi((s) => s.pendingView)
   useEffect(() => {
     if (!pendingView || !built || !visible) return
     const t = setTimeout(() => {
       useUi.getState().setPendingView(null)
       const id = pendingView
+      const ctx = ctxRef.current
+      const st = useEditor.getState()
+      if (ctx) {
+        ctx.plain = refsOf(st.selection).map((r) => `${r.kind}:${r.id}`).join()
+        highlight(ctx, st.selection)
+      }
+      if (id.startsWith('item:')) return goToItem(id.slice(5))
       if (!viewpoints.some((v) => v.id === id)) return
       setTour(true)
       goTo(id)
     })
     return () => clearTimeout(t)
-  }, [pendingView, built, viewpoints, goTo, visible])
+  }, [pendingView, built, viewpoints, goTo, goToItem, visible])
 
   const registerMarker = useCallback((id: string, el: HTMLElement | null) => {
     const ctx = ctxRef.current
@@ -1335,6 +1300,7 @@ export default function Viewer3D() {
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx?.content) return
+    if (!selection) ctx.picked = ctx.plain = null
     highlight(ctx, selection)
     ctx.dirty = true
   }, [built, selection])
@@ -1370,7 +1336,8 @@ export default function Viewer3D() {
     () => project.floors.flatMap((f) => f.symbols.filter((s) => SYMBOL_MAP.get(s.type)?.opens && SYMBOL_MAP.get(s.type)?.wall).map((s) => s.id)),
     [project],
   )
-  const anyOpen = doorIds.some((id) => !doorsClosed[id])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const anyOpen = useMemo(() => doorIds.some((id) => !isShut(id)), [doorIds, doorsClosed])
 
   // ---------- Space opens or closes the door you're close to, like in a game ----------
   useEffect(() => {

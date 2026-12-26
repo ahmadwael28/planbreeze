@@ -138,6 +138,8 @@ interface EditorState {
   setLayer: (l: PlanLayer) => void
   setWireSwitch: (id: string | null) => void
   setLightState: (id: string, on: boolean) => void
+  /** Several at once (a room's). */
+  setLightStates: (ids: string[], on: boolean) => void
   setAllLights: (on: boolean) => void
   setDoorsClosed: (ids: string[], closed: boolean) => void
   setView: (v: View | ((v: View) => View)) => void
@@ -222,10 +224,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   commit: (recipe) => {
     const { project, past } = get()
     if (isViewOnly(project)) return
-    const next = apply(project, (d) => {
-      recipe(d)
-      healAll(d)
-    })
+    const next = heal(apply(project, recipe))
     if (next === project) return
     // A room can't be made a shape whose walls cross (its area and walls would be nonsense): the change isn't made.
     const crossed = crossedRoom(project, next)
@@ -285,7 +284,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   setViewMode: (viewMode) => set({ viewMode, tool: 'select', ...(viewMode === '3d' && { seen3d: true }) }),
   setLayer: (layer) => set({ layer, tool: 'select', wireSwitch: null }),
   setWireSwitch: (wireSwitch) => set({ wireSwitch }),
-  setLightState: (id, on) => set({ lightStates: { ...get().lightStates, [id]: on } }),
+  setLightState: (id, on) => get().setLightStates([id], on),
+  setLightStates: (ids, on) => set({ lightStates: { ...get().lightStates, ...Object.fromEntries(ids.map((id) => [id, on])) } }),
   setAllLights: (on) => {
     const states: Record<string, boolean> = { [OTHER_LIGHTS]: on }
     for (const f of get().project.floors) for (const s of f.symbols) if (s.type === 'switch') states[s.id] = on
@@ -878,9 +878,18 @@ function fixRoom(f: Floor, oldRoom: Room, force = false) {
   }
 }
 
+/** Floors' rooms whose open walls are known to match: they're left be till they change. */
+const healed = new WeakSet<Room[]>()
+
 /** Keep the open walls on every floor matched (see healOpenings); part of every change. */
-function healAll(d: Project) {
-  for (const f of d.floors) healOpenings(f, (old) => fixRoom(f, old))
+function heal(p: Project): Project {
+  const due = p.floors.filter((f) => !healed.has(f.rooms)).map((f) => f.id)
+  if (!due.length) return p
+  const next = apply(p, (d) => {
+    for (const f of d.floors) if (due.includes(f.id)) healOpenings(f, (old) => fixRoom(f, old))
+  })
+  for (const f of next.floors) healed.add(f.rooms)
+  return next
 }
 
 /**
@@ -980,7 +989,7 @@ function refuseCrossing(room: Room) {
  * back.
  */
 export function healDrag() {
-  useEditor.getState().mutate(healAll)
+  if (!isViewOnly(useEditor.getState().project)) useEditor.setState((s) => ({ project: heal(s.project) }))
   const st = useEditor.getState()
   const before = st.past[st.past.length - 1]
   const crossed = before && crossedRoom(before, st.project)

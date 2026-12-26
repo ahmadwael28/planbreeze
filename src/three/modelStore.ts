@@ -5,19 +5,29 @@
  */
 import * as THREE from 'three'
 import { Materials } from './furniture'
+import { Looked } from './looked'
 
 /** Kept from one build to the next, so taking a scene apart leaves it be (see ModelStore). */
 export const isKept = (geo: THREE.BufferGeometry) => geo.userData.kept === true
 
-/** A list that says when it's looked at. */
-function watched<T extends object>(list: T, looked: () => void): T {
-  return new Proxy(list, {
-    get(of, key, self) {
-      looked()
-      return Reflect.get(of, key, self) as unknown
-    },
-  })
+/** A model that's kept, and what of what's round it it's fitted to, if anything. */
+interface Kept {
+  model: THREE.Group
+  build: number
+  round?: [Looked<object>, Looked<object>]
 }
+
+/** Something built of the whole floor (its walls): the objects themselves, and what they were built from. */
+interface Part {
+  objects: THREE.Object3D[]
+  of: Looked<object>
+  build: number
+}
+
+const geometries = (o: THREE.Object3D, each: (geo: THREE.BufferGeometry) => void) =>
+  o.traverse((x) => {
+    if (x instanceof THREE.Mesh) each(x.geometry as THREE.BufferGeometry)
+  })
 
 /** An item that says when where it stands is looked at. */
 function standing<T extends object>(item: T, looked: () => void): T {
@@ -35,7 +45,8 @@ export type Shapes = (key: string, make: () => THREE.BufferGeometry) => THREE.Bu
 export class ModelStore {
   /** Everything's materials: the same ones from build to build, as the models are. */
   readonly mats = new Materials()
-  private kept = new Map<string, { model: THREE.Group; build: number }>()
+  private kept = new Map<string, Kept>()
+  private parts = new Map<string, Part>()
   /** Keys of the models that are made by where their item stands. */
   private placed = new Set<string>()
   private shapes = new Map<string, { geo: THREE.BufferGeometry; build: number }>()
@@ -56,10 +67,32 @@ export class ModelStore {
     for (const [key, k] of this.kept) {
       if (k.build === this.build) continue
       this.kept.delete(key)
-      k.model.traverse((o) => {
-        if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).dispose()
-      })
+      geometries(k.model, (g) => g.dispose())
     }
+    for (const [key, p] of this.parts) {
+      if (p.build === this.build) continue
+      this.parts.delete(key)
+      for (const o of p.objects) geometries(o, (g) => g.dispose())
+    }
+  }
+
+  /**
+   * What `make` builds of `of` (a floor), under a key for all else it's built from: made again only when something it
+   * looked at there has changed. They're the same objects each time, moved out of the last scene into the new one: leave
+   * them as they are.
+   */
+  part<T extends object>(key: string, of: T, make: (of: T) => THREE.Object3D[]): THREE.Object3D[] {
+    let p = this.parts.get(key)
+    if (!p?.of.same(of)) {
+      for (const o of p?.objects ?? []) geometries(o, (g) => g.dispose())
+      // (The floor, its lists, and each room and item in them.)
+      const looked = new Looked(of, 3)
+      const objects = make(looked.at)
+      for (const o of objects) geometries(o, (g) => (g.userData.kept = true))
+      this.parts.set(key, (p = { objects, of: looked, build: 0 }))
+    }
+    p.build = this.build
+    return p.objects
   }
 
   /** A shape many things may be made of (a spot's ring), shared by them all: never change it in place. */
@@ -76,7 +109,8 @@ export class ModelStore {
   /**
    * The model for `item`, by all it's made from (`rest`, besides the item) but for what's round it: made if it isn't kept,
    * and yours to pose, add to and color. Moved or turned, it's still the same one, unless it's made by where it stands (it
-   * looks). One that's fitted to what's round it (it looks at `rooms` or `others`) is made afresh every time.
+   * looks). One that's fitted to what's round it (it looks at `rooms` or `others`) is made afresh when what it looked at
+   * there has changed.
    */
   model<T extends { x: number; y: number; rotation: number }, R extends object, S extends object>(
     item: T,
@@ -89,20 +123,20 @@ export class ModelStore {
     const here = () => JSON.stringify([item, ...rest])
     let key = this.placed.has(anywhere) ? here() : anywhere
     let k = this.kept.get(key)
+    if (k?.round && !(k.round[0].same(rooms) && k.round[1].same(others))) {
+      geometries(k.model, (g) => g.dispose())
+      k = undefined
+    }
     if (!k) {
-      let fitted = false
       let placed = false
-      const looked = () => void (fitted = true)
-      const model = make(standing(item, () => (placed = true)), watched(rooms, looked), watched(others, looked))
-      if (fitted) return model
+      const round: Kept['round'] = [new Looked<object>(rooms, 2), new Looked<object>(others, 2)]
+      const model = make(standing(item, () => (placed = true)), round[0].at as R, round[1].at as S)
       if (placed) {
         this.placed.add(anywhere)
         key = here()
       }
-      model.traverse((o) => {
-        if (o instanceof THREE.Mesh) (o.geometry as THREE.BufferGeometry).userData.kept = true
-      })
-      this.kept.set(key, (k = { model, build: 0 }))
+      geometries(model, (g) => (g.userData.kept = true))
+      this.kept.set(key, (k = { model, build: 0, ...(round.some((r) => r.used) && { round }) }))
     }
     k.build = this.build
     return k.model.clone()

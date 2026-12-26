@@ -74,6 +74,7 @@ export function wayThrough(sym: PlanSymbol, floor: Floor, base: number, obj?: TH
     b: end(1),
     bottom: y * CM,
     top: (y + sym.height) * CM,
+    of: obj,
     // Glass lets it through open or shut.
     leaves: leaves.length && !leaves.every(isGlass) ? leaves : undefined,
   }
@@ -91,7 +92,7 @@ function isGlass(leaf: THREE.Object3D) {
   let [glass, all] = [0, 0]
   leaf.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
-    o.geometry.computeBoundingBox()
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
     box.copy(o.geometry.boundingBox!).getSize(size)
     const area = Math.max(size.x, size.z) * size.y
     all = Math.max(all, area)

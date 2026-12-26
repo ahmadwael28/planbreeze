@@ -137,7 +137,9 @@ export function roomColumns(room: Room, floor: Floor): Point[][] {
  * side; and the room itself and its columns (the band's inner edge is measured from the walls, see bandInset).
  */
 const shapes = new WeakMap<Room, { parent: number[]; face: boolean[]; room: Room; columns: Point[][] }>()
-const ceilingRooms = new WeakMap<Room, { symbols: PlanSymbol[]; room: Room }>()
+const ceilingRooms = new WeakMap<Room, { symbols: PlanSymbol[]; by: PlanSymbol[]; room: Room }>()
+/** What of a floor's items a ceiling's shape goes by: columns, and hidden light along the walls. */
+const shapesCeilings = (s: PlanSymbol) => s.type === 'wall-post' || s.type === 'cove-light'
 
 /**
  * The room as its ceiling sees it: columns built into its walls cut out of it, so where the gypsum meets the walls it
@@ -149,6 +151,12 @@ const ceilingRooms = new WeakMap<Room, { symbols: PlanSymbol[]; room: Room }>()
 export function ceilingRoom(plain: Room, floor: Floor): Room {
   const hit = ceilingRooms.get(plain)
   if (hit && hit.symbols === floor.symbols) return hit.room
+  const by = floor.symbols.filter(shapesCeilings)
+  // (Something else changed. A plan being changed can't be told by its items being the same ones.)
+  if (hit && !isDraft(floor.symbols) && hit.by.length === by.length && hit.by.every((s, i) => s === by[i])) {
+    hit.symbols = floor.symbols
+    return hit.room
+  }
   // Along an open wall there's no wall for a shadow gap or curtain pocket.
   const open = new Set(plain.openEdges ?? [])
   const room = open.size
@@ -219,7 +227,7 @@ export function ceilingRoom(plain: Room, floor: Floor): Room {
       if (info) shapes.set(out, info)
     }
   }
-  ceilingRooms.set(plain, { symbols: floor.symbols, room: out })
+  ceilingRooms.set(plain, { symbols: floor.symbols, by, room: out })
   return out
 }
 
@@ -628,9 +636,14 @@ export function switchesFor(floor: Floor, lightId: string): PlanSymbol[] {
  * "other lights" toggle. Switch states default to on.
  */
 export function isLightOn(floor: Floor, lightId: string, states: Record<string, boolean>): boolean {
-  const sw = switchesFor(floor, lightId)
-  if (!sw.length) return states[OTHER_LIGHTS] ?? true
-  return sw.some((s) => states[s.id] ?? true)
+  return lightsOn(floor, states)(lightId)
+}
+
+/** The same, for asking of many lights. */
+export function lightsOn(floor: Floor, states: Record<string, boolean>): (lightId: string) => boolean {
+  const on = new Map<string, boolean>()
+  for (const s of floor.symbols) if (s.type === 'switch') for (const id of s.controls ?? []) on.set(id, on.get(id) || (states[s.id] ?? true))
+  return (id) => on.get(id) ?? states[OTHER_LIGHTS] ?? true
 }
 
 /** Remove wiring to lights that no longer exist. */

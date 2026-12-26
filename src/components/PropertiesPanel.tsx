@@ -13,7 +13,6 @@ import {
   ArrowUpToLine,
   Bath,
   Blinds,
-  Box,
   BrickWall,
   Calculator,
   CircleHelp,
@@ -138,11 +137,13 @@ import { BACK_TO_WALL, backToNearestWall, pushedTo, sideGaps } from '@/model/mag
 import { isRound, resized, sizeRule } from '@/model/sizes'
 import type { Dim } from '@/model/sizes'
 import { useUi } from '@/store/ui'
+import { viewIn3D } from '@/utils/view3d'
 import { LengthInput, NumberInput, TextInput } from './LengthInput'
 import { RoomSurfaces } from './Surfaces'
 import { HeaderAction, Inspector, Panel } from './Inspector'
 import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControls, LightSection, SwitchSection } from './LightingProps'
 import { Choice } from './Choice'
+import { ColorInput } from './ColorInput'
 import { doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, startsLeft, wayIn } from '@/model/shower'
 import type { WallPlace, WallPoint } from '@/model/shower'
 import { CeilingColor, FloorSection, WallsSection } from './FinishProps'
@@ -431,22 +432,8 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
       icon={House}
       title={room.name || t('Room')}
       kind={<Badge variant="secondary">{room.kind ? t(OUTDOOR[room.kind].name) : t('Room')}</Badge>}
-      actions={
-        <>
-          <HeaderAction
-            label={t('View in 3D')}
-            onClick={() => {
-              // Fly into the room, standing in its far corner looking across it (not tinted as selected).
-              useUi.getState().setPendingView(`room:${room.id}`)
-              useEditor.getState().select(null)
-              useEditor.getState().setViewMode('3d')
-            }}
-          >
-            <Box />
-          </HeaderAction>
-          <ItemActions />
-        </>
-      }
+      view3d={viewIn3D}
+      actions={<ItemActions />}
     >
       <Panel id="room" icon={House} title={room.kind ? t(OUTDOOR[room.kind].name) : t('Room')} summary={[use ? t(use.name) : undefined, formatArea(a, units)].filter(Boolean).join(' · ')} open>
         <Field label={t('Name')}>{(id) => <TextInput id={id} value={room.name} onChange={(v) => renameRoom(room.id, v)} />}</Field>
@@ -728,6 +715,7 @@ function CoveProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       item={sym.id}
       icon={Lightbulb}
       title={gap ? t('Shadow gap light') : groove ? t('Curtain pocket light') : t('Cove / hidden light')}
+      view3d={viewIn3D}
       kind={room && <Badge variant="secondary">{room.name}</Badge>}
       actions={
         <HeaderAction label={t('Delete')} onClick={deleteSelection} danger>
@@ -2255,15 +2243,13 @@ function FramePicker({ sym, frames, label }: { sym: PlanSymbol; frames: FrameCol
             className={cn('relative size-6 cursor-pointer overflow-hidden rounded-full border shadow-sm', custom && ring)}
             style={{ background: custom ? current.hex : 'conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #3b82f6, #a855f7, #ef4444)' }}
           >
-            <input
-              type="color"
+            <ColorInput
               aria-label={t('Custom frame color')}
               className="absolute inset-0 cursor-pointer opacity-0"
               value={current.hex}
               // One undo step for the whole pick, updated live while choosing.
-              onPointerDown={() => useEditor.getState().checkpoint()}
-              onChange={(e) => {
-                const hex = e.target.value
+              onChange={(hex, first) => {
+                if (first) useEditor.getState().checkpoint()
                 useEditor.getState().mutate((d) => {
                   const s = draftFloor(d).symbols.find((x) => x.id === sym.id)
                   if (s) s.frame = hex
@@ -2552,6 +2538,7 @@ function ViewProps({ view, units }: { view: SavedView; units: Units }) {
       icon={Video}
       title={view.name}
       kind={<Badge variant="secondary">{t('Saved 3D view')}</Badge>}
+      view3d={viewIn3D}
       actions={
         <HeaderAction label={t('Delete')} onClick={deleteSelection} danger>
           <Trash2 />
@@ -2587,15 +2574,6 @@ function ViewProps({ view, units }: { view: SavedView; units: Units }) {
             />
           )}
         </Field>
-        <Button
-          className="w-full"
-          onClick={() => {
-            useUi.getState().setPendingView(`saved:${view.id}`)
-            useEditor.getState().setViewMode('3d')
-          }}
-        >
-          <Box /> {t('Look from here in 3D')}
-        </Button>
         <p className="text-xs text-muted-foreground">{t('Drag the camera to move it, and its round handle to turn it. Arrow keys nudge it.')}</p>
       </Panel>
     </Inspector>
@@ -3146,7 +3124,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
 
   const vanity = sym.type === 'bath-vanity'
   return (
-    <Inspector item={sym.id} title={t(def?.name ?? sym.type)} kind={def && <Badge variant="secondary">{t(def.category)}</Badge>} actions={<ItemActions />}>
+    <Inspector item={sym.id} title={t(def?.name ?? sym.type)} kind={def && <Badge variant="secondary">{t(def.category)}</Badge>} view3d={isLabel ? undefined : viewIn3D} actions={<ItemActions />}>
       {sym.type === 'person' ? (
         <Panel id="person" icon={PersonStanding} title={t('Person')} summary={`${formatLength(sym.height, units)} · ${t(POSE_NAMES[sym.pose ?? 'stand'])}`} open>
           <PersonControls sym={sym} units={units} />

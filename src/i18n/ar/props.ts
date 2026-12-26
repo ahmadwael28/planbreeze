@@ -189,7 +189,6 @@ export default {
   // Saved view
   'Saved 3D view': 'لقطة ثلاثية الأبعاد محفوظة',
   'Eye height': 'ارتفاع النظر',
-  'Look from here in 3D': 'النظر من هنا ثلاثي الأبعاد',
   'Drag the camera to move it, and its round handle to turn it. Arrow keys nudge it.':
     'اسحب الكاميرا لتحريكها، ومقبضها الدائري لتدويرها. أسهم لوحة المفاتيح تحركها قليلًا.',
 

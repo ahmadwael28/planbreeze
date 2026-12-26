@@ -13,7 +13,7 @@ import { ChipClock } from './chipClock'
 import { Drawn } from './drawn'
 import { Film } from './film'
 import { coneOfCamera, filledBy, narrow, roomsAt, roomsInView, waysAcross } from './inView'
-import { Lamps, sightLines } from './lamps'
+import { Lamps, openness, placeOf, sightLines } from './lamps'
 import type { Doorway, VirtualLight } from './lamps'
 import { Mirrors } from './mirrors'
 import type { Through } from './mirrors'
@@ -197,17 +197,23 @@ export class Stage {
     this.resize(this.view.w, this.view.h)
     this.setRooms()
     this.setLamps()
+    this.light.invalidate()
     this.light.begin()
     this.shadowsDirty()
     this.onTier(tier)
   }
 
-  /** Start on the shaders of all that's in the scene, as it's lit now (see `ready`). */
-  private compile(film = this.q.film) {
+  /** Start on the shaders of all that's in the scene, as it's lit now (see `ready`); or `only` these. */
+  private compile(film = this.q.film, only?: THREE.Object3D[]) {
     const was = this.renderer.getRenderTarget()
     // Drawn to a picture of its own or straight to the screen: those take different ones.
     this.renderer.setRenderTarget(film ? this.dot : null)
-    this.renderer.compile(this.scene, this.camera)
+    if (only) {
+      const some = new THREE.Group()
+      // (They stay their own rooms' children.)
+      some.children = only
+      this.renderer.compile(some, this.camera, this.scene)
+    } else this.renderer.compile(this.scene, this.camera)
     this.renderer.setRenderTarget(was)
   }
 
@@ -271,7 +277,13 @@ export class Stage {
     for (const m of this.late) m.visible = true
     this.late = []
     const known = new Set(this.renderer.info.programs)
-    this.compile()
+    // (What the last scene had too was drawn with its shader already.)
+    const { fresh } = this.drawn!
+    const some: THREE.Object3D[] = []
+    this.drawn!.group.traverse((o) => {
+      if (o instanceof THREE.Mesh && fresh.has(o.material as THREE.Material)) some.push(o)
+    })
+    this.compile(undefined, some)
     if (![...(this.renderer.info.programs ?? [])].some((p) => !known.has(p) && !isReady(p))) return
     const drawn = this.drawn!
     drawn.group.traverse((o) => {
@@ -344,11 +356,16 @@ export class Stage {
     this.drawn.depthFirst = !!this.inside
     this.unseen = 2
     this.scene.add(this.drawn.group)
-    this.copy.setParts(this.canProbe ? this.drawn.parts : [])
+    const changed = this.copy.setParts(this.canProbe ? this.drawn.parts : [])
     this.balance()
-    this.setLamps()
-    // (The rooms keep the light they had, but for what's gone with what changed: a lamp taken out, a ceiling put back.)
-    this.light.invalidate(this.lamps.left())
+    const lit = this.litBy()
+    const same = lit === this.litAs
+    this.litAs = lit
+    this.setLamps(same)
+    // (The rooms keep the light they had, but for what's gone with what changed: a lamp taken out, a ceiling put back. With
+    // all that lights them as it was, it's only another where something in them changed, or in one they look into.)
+    const near = same && !changed.has(null) ? new Set([...changed].flatMap((r) => [r, ...(this.copy.sight(r!) ?? [])])) : undefined
+    this.light.invalidate(this.lamps.left(), near)
     this.mirrors.collect(this.drawn.mirrors)
     this.halos(true)
     this.shadowsDirty()
@@ -387,11 +404,23 @@ export class Stage {
     return (known.lights ??= (known.lightHandles ?? []).flatMap((h) => h.lights))
   }
 
-  /** The scene's lamps, and the ways between its rooms. */
-  private setLamps() {
+  /** All that light comes from in the scene, and where it gets through, to tell whether an edit changed any of it. */
+  private litBy(): string {
+    const { litRooms = [], doorways = [] } = this.content!.userData as { litRooms?: LitRoom[]; doorways?: Doorway[] }
+    const lamps = this.lights.map((v) => {
+      const { at, way, axis, half, breadth } = placeOf(v)
+      return [v.kind, v.room, v.base, v.intensity, v.color.getHex(), v.angle, v.penumbra, v.size, v.reach, v.clear, half, breadth, ...[at, way, axis].flatMap((p) => p.toArray().map((x) => Math.round(x * 1e4)))]
+    })
+    const ways = doorways.map((d) => [d.rooms, d.a, d.b, d.bottom, d.top, openness(d)])
+    return JSON.stringify([lamps, ways, litRooms, this.day, !!this.inside, this.roofs.length, this.sunAt.toArray(), this.sun.target.position.toArray()])
+  }
+  private litAs = ''
+
+  /** The scene's lamps, and the ways between its rooms (`same`: just as they were in the last one). */
+  private setLamps(same = false) {
     if (!this.content) return
     const { litRooms = [], doorways = [] } = this.content.userData as { litRooms?: LitRoom[]; doorways?: Doorway[] }
-    this.lamps.set(this.lights, litRooms, doorways, this.q.lampMap)
+    this.lamps.set(this.lights, litRooms, doorways, this.q.lampMap, same)
     const sight = sightLines(doorways)
     const seen = new Map<string, Set<string>>()
     this.copy.sight = (room) => seen.get(room) ?? seen.set(room, sight(room)).get(room)!
@@ -418,12 +447,14 @@ export class Stage {
 
   /** A door, a curtain or a blind has come to rest somewhere else: the light through it. */
   partsMoved() {
+    this.drawn?.face()
     this.copy.moved()
     this.lightChanged()
   }
 
   /** Doors, curtains or blinds on the move, these: the shadows round them. */
   partsMoving(parts: THREE.Object3D[]) {
+    this.drawn?.face()
     this.sun.shadow.needsUpdate = true
     // (And through a door, more or less of the light next door.)
     this.setDaylight()

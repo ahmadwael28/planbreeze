@@ -187,17 +187,36 @@ describe('models kept between builds', () => {
     expect(gone).toBe(true)
   })
 
-  it("makes one afresh that's fitted to what's round it", () => {
+  it("makes one that's fitted to what's round it afresh when that changes, and not when anything else does", () => {
     const store = new ModelStore()
     let made = 0
-    const get = () =>
-      store.model(at('shower'), [], [1, 2], [], (_, rooms) => {
-        made += rooms.length ? 1 : 0
-        return box()
+    const get = (others: { type: string; width: number }[]) =>
+      store.model(at('shower'), [], [], others, (_, __, near) => {
+        made++
+        return new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(near.find((o) => o.type === 'post')?.width ?? 1, 1, 1)))
       })
-    get()
-    get()
+    const first = get([{ type: 'post', width: 20 }, { type: 'sofa', width: 200 }])
+    expect(geoOf(get([{ type: 'post', width: 20 }, { type: 'sofa', width: 180 }]))).toBe(geoOf(first))
+    expect(made).toBe(1)
+    expect(geoOf(get([{ type: 'post', width: 30 }, { type: 'sofa', width: 180 }]))).not.toBe(geoOf(first))
     expect(made).toBe(2)
+  })
+
+  it('keeps what is built of a whole floor while all it looked at is the same', () => {
+    const store = new ModelStore()
+    let gone = 0
+    const walls = (doors: { width: number; color: string }[]) => {
+      store.begin()
+      const [o] = store.part('walls', { doors }, (f) => [new THREE.Mesh(new THREE.BoxGeometry(f.doors[0].width, 1, 1))])
+      store.end()
+      return o as THREE.Mesh
+    }
+    const first = walls([{ width: 90, color: 'white' }])
+    first.geometry.addEventListener('dispose', () => gone++)
+    expect(walls([{ width: 90, color: 'red' }])).toBe(first)
+    expect(gone).toBe(0)
+    expect(walls([{ width: 80, color: 'red' }])).not.toBe(first)
+    expect(gone).toBe(1)
   })
 
   it("keeps one that's moved, but not one made by where it stands", () => {

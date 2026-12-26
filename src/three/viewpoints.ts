@@ -126,6 +126,8 @@ export interface Flight {
   lift: number
   start: number
   duration: number
+  /** How far ahead what's looked at is, on arriving: to turn about it, and zoom to it (else, turning happens in place). */
+  reach?: number
 }
 
 export function planFlight(camera: THREE.Camera, walls: THREE.Object3D[], wallTop: number, eye: THREE.Vector3, look: THREE.Vector3): Flight {
@@ -155,7 +157,7 @@ export function stepFlight(f: Flight, camera: THREE.Camera, target: THREE.Vector
   camera.position.lerpVectors(f.fromPos, f.toPos, e)
   camera.position.y += Math.sin(Math.PI * e) * f.lift
   const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(f.fromQ.clone().slerp(f.toQ, e))
-  target.copy(camera.position).addScaledVector(forward, t < 1 ? 1 : LOOK_RADIUS)
+  target.copy(camera.position).addScaledVector(forward, t < 1 ? 1 : (f.reach ?? LOOK_RADIUS))
   return t >= 1
 }
 

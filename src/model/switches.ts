@@ -1,6 +1,7 @@
 /** Light switches: which room they're in, and naming them after it. */
 import { pointInPolygon } from './geometry'
 import { symbolPose } from './project'
+import { givesLight } from './symbols'
 import type { Floor, PlanSymbol, Room } from './types'
 
 /** The room a switch is in: it's against a wall, facing into the room (so just in front of it). */
@@ -59,4 +60,32 @@ export function nameSwitchesAfterRooms(floor: Floor) {
 export function shortSwitchLabel(sym: PlanSymbol, room: Room | undefined): string | undefined {
   const prefix = room?.name.trim()
   return prefix && sym.label?.startsWith(`${prefix} `) && sym.label.length > prefix.length + 1 ? sym.label.slice(prefix.length + 1) : sym.label
+}
+
+/** A switch as the 3D view's lighting panel lists it, under its room. */
+export interface ListedSwitch {
+  sym: PlanSymbol
+  /** Which of the floor's switches it is (from 0): its wire's color goes by it. */
+  n: number
+  /** Its name, without its room's. */
+  name?: string
+}
+
+/** A floor's switches room by room, in the order of the rooms; those in no room last. */
+export function switchesByRoom(floor: Floor): { room: Room | null; switches: ListedSwitch[] }[] {
+  const groups = new Map<Room | null, ListedSwitch[]>([...floor.rooms.map((r): [Room, ListedSwitch[]] => [r, []]), [null, []]])
+  floor.symbols
+    .filter((s) => s.type === 'switch')
+    .forEach((sym, n) => {
+      const room = switchRoom(sym, floor.rooms)
+      const name = shortSwitchLabel(sym, room)?.trim()
+      groups.get(room ?? null)!.push({ sym, n, ...(name && { name }) })
+    })
+  return [...groups].filter(([, switches]) => switches.length).map(([room, switches]) => ({ room, switches }))
+}
+
+/** The lights no switch turns on or off. */
+export function unswitchedLights(floor: Floor): PlanSymbol[] {
+  const switched = new Set(floor.symbols.flatMap((s) => (s.type === 'switch' ? (s.controls ?? []) : [])))
+  return floor.symbols.filter((s) => givesLight(s) && !switched.has(s.id))
 }

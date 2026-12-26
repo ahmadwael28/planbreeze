@@ -209,5 +209,7 @@ export function personLook(p: PlanSymbol) {
     hair: p.height > 0 && hash % 11 === 0 ? '#bdb7ad' : HAIR[(hash >>> 3) % HAIR.length],
     longHair: (hash >>> 5) % 3 === 0,
     shoes: (hash >>> 7) % 2 ? '#2b2b2b' : '#e6e3dc',
+    /** Any number, their own: for what else varies a little from person to person. */
+    vary: hash % 997,
   }
 }
