@@ -19,7 +19,7 @@
 import polygonClipping from 'polygon-clipping'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from './built'
 import { aroundColumns, wallColumns } from './developed'
-import { finishOf, FINISHES, startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt } from './finishes'
+import { finishOf, FINISHES, WALL_WHITE, wallBands, wallSurfaceAt } from './finishes'
 import { add, area, bbox, dist, inwardNormal, mul, overlapArea, pointInPolygon, projectOnSegment, signedArea } from './geometry'
 import {
   bandEdge,
@@ -39,9 +39,14 @@ import {
   SHADOW_GAP,
   trackProfile,
 } from './lighting'
-import { isOpen, isOutdoor, roomOuter, stairOpenings, symbolPose } from './project'
+import { metalOf } from './metals'
+import type { Metal } from './metals'
+import { isCovered, isOpen, isOutdoor, overRailing, roomOuter, stairOpenings, symbolPose } from './project'
 import type { ResolvedPose } from './project'
+import { leftToRight, skirtingOf, skirtingRuns } from './skirting'
+import type { SkirtingLook } from './skirting'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
+import { doorwayDepth, doorwaySides, hasThreshold, thresholdOf, thresholdStone } from './thresholds'
 import { vanityBasin } from './vanity'
 import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
 import type { Ceiling, CeilingStyle, Floor, PlanSymbol, Point, Room, Surface, WallSurface } from './types'
@@ -104,10 +109,10 @@ function framed(pose: ResolvedPose) {
   return (x: number, y: number): Point => ({ x: pose.x + x * c - y * s, y: pose.y + x * s + y * c })
 }
 
-/** The room a point's in: the smallest that has it (a closet in a bedroom). */
+/** The room a point's in: the smallest that has it (a closet in a bedroom); not one that's open to the sky. */
 function roomAt(floor: Floor, p: Point): Room | undefined {
   return floor.rooms
-    .filter((r) => r.points.length >= 3 && !isOutdoor(r) && pointInPolygon(p, r.points))
+    .filter((r) => r.points.length >= 3 && isCovered(r) && pointInPolygon(p, r.points))
     .sort((a, b) => area(a.points) - area(b.points))[0]
 }
 
@@ -252,13 +257,13 @@ function wallTop(ctx: Ctx, room: Room, edge: number, gaps: Set<number>) {
   return ctx.H - c.drop
 }
 
-/** A room's floor, walls and ceiling (an outdoor one's floor only). */
+/** A room's floor, walls and ceiling (an outdoor one's floor, and its ceiling if it has one). */
 function roomParts(ctx: Ctx, room: Room) {
   const { floor } = ctx
   ctx.out.push({ room: room.id, place: 'floor', what: 'Floor', surface: room.floor, area: floorArea(room, floor.rooms) })
   const hole = Math.max(0, overlapArea(room.points, ctx.under) - roomsInside(room, floor.rooms).reduce((s, r) => s + overlapArea(roomOuter(r), ctx.under), 0))
   if (hole > 0.5) ctx.out.push({ room: room.id, place: 'floor', what: 'Stair opening', surface: room.floor, area: -hole })
-  if (isOutdoor(room)) return
+  if (isOutdoor(room)) return isCovered(room) ? ceilingParts(ctx, room) : undefined
 
   // Its walls, as the 3D view finishes them: each face round the room up to its ceiling, around its doors and windows
   // (a niche's opening too: its lining's its own part) and the columns standing on it.
@@ -315,6 +320,8 @@ function ceilingParts(ctx: Ctx, plain: Room) {
     if (a > 0.5) ctx.out.push({ room: id, place: 'ceiling', what, surface: ceilingPaint(ceilingColor(plain)), area: a, ...(board && { board }) })
   }
   const slab = area(room.points)
+  // (A balcony's slab goes on over its railing.)
+  if (isOutdoor(plain)) push('Ceiling over the railing', overRailing(plain, ctx.floor.rooms).reduce((t, p) => t + area(p), 0))
   const c = room.ceiling
   if (!c) return push('Ceiling', slab)
   const gypsum = ceilingZones(room).reduce((t, z) => t + area(z.outer) - (z.inner ? area(z.inner) : 0), 0)
@@ -670,7 +677,7 @@ const stairs: Rule = (sym, ctx) => {
   const hole = stairOpenings({ ...ctx.floor, symbols: [sym] })[0]
   if (!hole) return
   for (const room of ctx.floor.rooms) {
-    if (room.points.length < 3 || isOutdoor(room)) continue
+    if (room.points.length < 3 || !isCovered(room)) continue
     const a = overlapArea(room.points, [hole])
     if (a < 0.5) continue
     const c = room.ceiling ? ceilingRoom(room, ctx.floor) : null
@@ -681,6 +688,23 @@ const stairs: Rule = (sym, ctx) => {
     const sides = c ? openingSides(c, hole).reduce((s, e) => s + dist(e.a, e.b) * e.drop, 0) : 0
     if (sides > 0.5) ctx.out.push({ room: room.id, place: 'ceiling', what: 'Stair opening sides', surface: ceilingPaint(ceilingColor(room)), area: sides, from: sym.id, board: true })
   }
+}
+
+/**
+ * The floor in a doorway (every door, opening and window down to the floor has some, as deep as its wall): each side's
+ * room's own floor going on into its half of it, or a slab across it all. (Metal strips over the joint: stripTotals.)
+ */
+function doorwayFloor(sym: PlanSymbol, ctx: Ctx) {
+  const sides = doorwaySides(sym, ctx.floor)
+  if (!hasThreshold(sym) || !sides.length) return
+  const th = thresholdOf(sym, ctx.floor)
+  const deep = doorwayDepth(sym, ctx.floor)
+  if (th.kind === 'slab') {
+    // (Standing up over the floors, both its long edges show.)
+    stone(ctx, sides[0].room ?? sides[0].floorOf, 'Door thresholds', thresholdStone(th).id, sym.width * deep, th.raise ? 2 * sym.width : 0, sym.id)
+    return
+  }
+  for (const { room, floorOf } of sides) ctx.out.push({ room: (room ?? floorOf).id, place: 'floor', what: 'In doorways', surface: floorOf.floor, area: (sym.width * deep) / 2, from: sym.id })
 }
 
 /**
@@ -830,6 +854,7 @@ export function takeoff(floor: Floor, below?: Floor, above = false): TakeoffPart
   for (const sym of floor.symbols) {
     const rule = RULES[sym.type]
     if (rule) rule(sym, ctx, symbolPose(sym, floor.rooms))
+    doorwayFloor(sym, ctx)
   }
   cache.set(floor, { below, above, parts: ctx.out })
   return ctx.out
@@ -878,30 +903,59 @@ export function finishTotals(parts: TakeoffPart[], place: TakeoffPlace): { surfa
 }
 
 /**
- * Skirting boards, as the 3D view lays them (cm, per room): along the foot of each room's walls but where they're
- * tiled (or slatted) down to the floor, broken at doorways; and round the columns standing on them.
+ * Skirting, as the 3D view lays it (cm, per room): along the foot of each room's walls (on a balcony, the building's) but
+ * where they're tiled (or slatted) down to the floor, broken at doorways; and round the columns standing on them. None in
+ * a room without any.
  */
 export function skirting(floor: Floor): Map<string, number> {
   const out = new Map<string, number>()
   const openings = wallOpenings(floor)
   for (const room of floor.rooms) {
-    if (room.points.length < 3 || isOutdoor(room)) continue
+    if (room.points.length < 3 || skirtingOf(room, floor).style === 'none') continue
     let len = 0
-    for (const f of roomFaces(room, floor.rooms)) {
-      if (f.s2 - f.s1 < 5 || startsAtFloor(wallSurfaceAt(room, f.edge))) continue
-      const cols = wallColumns(floor, room, f.edge)
-      const sign = f.dir.x * f.inward.y - f.dir.y * f.inward.x > 0 ? 1 : -1
-      // Along it but in doorways (windows don't come down to the floor), and behind its columns; on round their sides.
-      const doors = cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2).filter((c) => c.bottom <= 1)
-      for (const [s1, s2] of aroundCuts(doors, f.s2, 0, 1, f.s1)) {
-        const [w1, w2] = [sign * s1, sign * s2].sort((x, y) => x - y)
-        len += aroundColumns(cols, w1, w2).reduce((t, [p, q]) => t + q - p, 0)
-      }
-      for (const c of cols) len += 2 * c.depth + (c.uR - c.uL)
+    const been = new Set<number>()
+    for (const r of skirtingRuns(room, floor, openings)) {
+      const cols = isOutdoor(room) ? [] : wallColumns(floor, room, r.edge)
+      const sign = leftToRight(r) ? 1 : -1
+      // But behind its columns; on round their sides.
+      const [w1, w2] = [sign * r.s1, sign * r.s2].sort((x, y) => x - y)
+      len += aroundColumns(cols, w1, w2).reduce((t, [p, q]) => t + q - p, 0)
+      if (!been.has(r.edge)) for (const c of cols) len += 2 * c.depth + (c.uR - c.uL)
+      been.add(r.edge)
     }
     out.set(room.id, len)
   }
   return out
+}
+
+/** The skirting to buy: how long each kind of it is over the floor (cm), longest first. */
+export function skirtingTotals(floor: Floor): { look: SkirtingLook; length: number }[] {
+  const out = new Map<string, { look: SkirtingLook; length: number }>()
+  for (const [id, length] of skirting(floor)) {
+    if (length < 0.5) continue
+    const look = skirtingOf(floor.rooms.find((r) => r.id === id)!, floor)
+    const key = JSON.stringify(look)
+    const e = out.get(key)
+    if (e) e.length += length
+    else out.set(key, { look, length })
+  }
+  return [...out.values()].sort((a, b) => b.length - a.length)
+}
+
+/** The metal strips where floors meet in doorways: how long each metal of each kind is over the floor (cm), and how many there are. */
+export function stripTotals(floor: Floor): { kind: 'strip' | 'cover'; metal: Metal; length: number; count: number }[] {
+  const out = new Map<string, { kind: 'strip' | 'cover'; metal: Metal; length: number; count: number }>()
+  for (const sym of floor.symbols) {
+    if (!hasThreshold(sym) || !doorwaySides(sym, floor).length) continue
+    const { kind, metal } = thresholdOf(sym, floor)
+    if (kind !== 'strip' && kind !== 'cover') continue
+    const m = metalOf(metal)
+    const e = out.get(`${kind}|${m.id}`) ?? { kind, metal: m, length: 0, count: 0 }
+    e.length += sym.width
+    e.count++
+    out.set(`${kind}|${m.id}`, e)
+  }
+  return [...out.values()].sort((a, b) => b.length - a.length)
 }
 
 /** Area and front edge of each stone over the floor (cm², cm), largest first. */

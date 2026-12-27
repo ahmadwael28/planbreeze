@@ -96,21 +96,23 @@ export function newOutdoor(floor: Floor, points: Point[], kind: OutdoorKind): Ro
 }
 
 /**
- * The parts of a balcony's edges that get a railing: everything except where it runs along a
- * wall of the building (another room that isn't a balcony).
+ * Whether there's a ceiling over it: every room has one, and a balcony (the slab of the one over it) unless it's set as
+ * open to the sky; a terrace only if it's set as covered.
  */
-export function railingRuns(room: Room, rooms: Room[]): { a: Point; b: Point; edge: number }[] {
-  const out: { a: Point; b: Point; edge: number }[] = []
+export const isCovered = (room: Pick<Room, 'kind' | 'covered'>) => !room.kind || (room.covered ?? room.kind === 'balcony')
+
+/** Each of a balcony's edges, and the stretches of it with a wall of the building along them: how far into the balcony that wall's face is (less than 0: short of it). */
+function alongHouse(room: Room, rooms: Room[]) {
   const others = rooms.filter((r) => r.id !== room.id && !isOutdoor(r) && r.points.length >= 3)
   const pts = room.points
-  for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]
-    const b = pts[(i + 1) % pts.length]
+  const sa = signedArea(pts)
+  return pts.map((a, edge) => {
+    const b = pts[(edge + 1) % pts.length]
     const L = dist(a, b)
-    if (L < 1) continue
-    const dir = normalize(sub(b, a))
-    const covered: [number, number][] = []
-    for (const o of others) {
+    const dir = L < 1 ? { x: 1, y: 0 } : normalize(sub(b, a))
+    const inward = L < 1 ? { x: 0, y: 1 } : inwardNormal(a, b, sa)
+    const covered: { lo: number; hi: number; face: number; t: number }[] = []
+    for (const o of L < 1 ? [] : others) {
       const tol = o.wallThickness + room.wallThickness + 3
       for (let j = 0; j < o.points.length; j++) {
         const c = o.points[j]
@@ -123,19 +125,78 @@ export function railingRuns(room: Room, rooms: Room[]): { a: Point; b: Point; ed
         const s2 = dot(sub(d, a), dir)
         const lo = Math.max(0, Math.min(s1, s2))
         const hi = Math.min(L, Math.max(s1, s2))
-        if (hi - lo > 1) covered.push([lo, hi])
+        if (hi - lo > 1) covered.push({ lo, hi, face: dot(sub(c, a), inward) + o.wallThickness, t: o.wallThickness })
       }
     }
-    covered.sort((p, q) => p[0] - q[0])
+    covered.sort((p, q) => p.lo - q.lo)
+    return { edge, a, b, L, dir, inward, covered }
+  })
+}
+
+/**
+ * The parts of a balcony's edges that get a railing: everything except where it runs along a
+ * wall of the building (another room that isn't a balcony).
+ */
+export function railingRuns(room: Room, rooms: Room[]): { a: Point; b: Point; edge: number }[] {
+  const out: { a: Point; b: Point; edge: number }[] = []
+  for (const { edge, a, b, L, dir, covered } of alongHouse(room, rooms)) {
+    if (L < 1) continue
     const at = (s: number) => add(a, mul(dir, s))
     let cur = 0
-    for (const [lo, hi] of covered) {
-      if (lo > cur + 1) out.push({ a: at(cur), b: at(lo), edge: i })
+    for (const { lo, hi } of covered) {
+      if (lo > cur + 1) out.push({ a: at(cur), b: at(lo), edge })
       cur = Math.max(cur, hi)
     }
-    if (L > cur + 1) out.push({ a: at(cur), b: b, edge: i })
+    if (L > cur + 1) out.push({ a: at(cur), b: b, edge })
   }
   return out
+}
+
+/**
+ * The building's walls as a balcony sees them: the stretches of its edges that railingRuns leaves out, each on its wall's
+ * outer face, which looks `inward`, into the balcony; and how thick it is (`t`).
+ */
+export function houseRuns(room: Room, rooms: Room[]): { a: Point; b: Point; edge: number; dir: Point; inward: Point; t: number }[] {
+  return alongHouse(room, rooms).flatMap(({ edge, a, L, dir, inward, covered }) => {
+    const runs: { lo: number; hi: number; face: number; t: number }[] = []
+    let cur = 0
+    for (const c of covered) {
+      if (c.hi <= cur + 1) continue
+      // (Between two rooms along it, their walls close the gap; at its ends, the wall goes on as far as the balcony does.)
+      const lo = c.lo <= cur + 1 ? cur : c.lo
+      const last = runs[runs.length - 1]
+      if (last && last.hi === lo && Math.abs(last.face - c.face) < 0.5) last.hi = c.hi
+      else runs.push({ ...c, lo })
+      cur = c.hi
+    }
+    return runs.map(({ lo, hi, face, t }) => {
+      const at = (s: number) => add(add(a, mul(dir, s)), mul(inward, face))
+      return { a: at(lo), b: at(L - hi <= 1 ? L : hi), edge, dir, inward, t }
+    })
+  })
+}
+
+/** The strips over a balcony's railing, that the slab over it goes on across, round its corners: as thick as the railing is. */
+export function overRailing(room: Room, rooms: Room[]): Point[][] {
+  const runs = railingRuns(room, rooms)
+  const sa = signedArea(room.points)
+  const t = room.wallThickness
+  return runs.map(({ a, b }) => {
+    const out = mul(inwardNormal(a, b, sa), -t)
+    // Past its end as far as the next one's thick, at a corner the two turn round. (Only one of them: at its end, not its start.)
+    const next = runs.find((r) => dist(r.a, b) < 1)
+    const round = next && dot(sub(next.b, next.a), out) < 0
+    const end = round ? add(b, mul(normalize(sub(b, a)), t)) : b
+    return [a, end, add(end, out), add(a, out)]
+  })
+}
+
+/** A balcony's edges that are open (a railing along most of them, or nothing): there's no wall there for what runs along a ceiling's edges. */
+export function railingEdges(room: Room, rooms: Room[]): number[] {
+  const open = new Map<number, number>()
+  for (const r of railingRuns(room, rooms)) open.set(r.edge, (open.get(r.edge) ?? 0) + dist(r.a, r.b))
+  const pts = room.points
+  return [...open].filter(([i, n]) => n > dist(pts[i], pts[(i + 1) % pts.length]) / 2).map(([i]) => i)
 }
 
 export function rectPoints(x: number, y: number, w: number, h: number): Point[] {

@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { newFloor, newRoom, newSymbol, rectPoints, SLAB } from './project'
-import { roomSurfaces, skirting, takeoff, unaccounted } from './takeoff'
+import { roomSurfaces, skirting, skirtingTotals, stoneTotals, stripTotals, takeoff, unaccounted } from './takeoff'
 import type { Floor, PlanSymbol, Point, Room } from './types'
 
 /** cm² in m², to the nearest cm² as the takeoff's own rounding would show it. */
@@ -126,6 +126,116 @@ describe('takeoff', () => {
     const g = floorOf(rectPoints(0, 0, 300, 200))
     g.symbols.push(onWall('door', g.rooms[0], 0, 150))
     expect(skirting(g).get(g.rooms[0].id)).toBe(1000 - 90)
+  })
+
+  it('counts skirting by what it is, none in a room without', () => {
+    // Side by side, 300 × 200 each: 10 m round. One like its tiled floor, one a board 12 cm high, one with none.
+    const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200), rectPoints(620, 0, 300, 200))
+    const [a, b, c] = f.rooms
+    for (const r of f.rooms) r.floor = { finish: 'porcelain', color: '#c6c5c1' }
+    b.skirting = { of: 'paint', height: 12 }
+    c.skirting = { style: 'none' }
+    expect(skirting(f).has(c.id)).toBe(false)
+    expect(skirtingTotals(f).map(({ look, length }) => [look.of, look.style, look.height, length])).toEqual([
+      ['floor', 'on', 8, 1000],
+      ['paint', 'on', 12, 1000],
+    ])
+    // Two rooms of the same kind go together.
+    c.skirting = undefined
+    expect(skirtingTotals(f).map(({ look, length }) => [look.of, length])).toEqual([
+      ['floor', 2000],
+      ['paint', 1000],
+    ])
+    // A gap's a metal profile, whatever it was made of before.
+    a.skirting = { style: 'gap', of: 'floor' }
+    expect(skirtingTotals(f).find((x) => x.look.style === 'gap')?.look).toMatchObject({ of: 'metal', height: 2 })
+  })
+
+  describe('the floor in a doorway', () => {
+    /** Two rooms side by side, a 90 cm door in the 10 cm wall between them. */
+    const joined = (more: Partial<PlanSymbol> = {}, same = false) => {
+      const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200))
+      f.rooms[0].floor = { finish: 'porcelain', color: '#c6c5c1' }
+      f.rooms[1].floor = same ? { finish: 'porcelain', color: '#c6c5c1' } : { finish: 'hdf', color: '#c9a27a' }
+      f.symbols.push({ ...onWall('door', f.rooms[0], 1, 100), width: 90, height: 210, ...more })
+      return f
+    }
+
+    it('is each room’s own, up to the middle of the wall', () => {
+      // 90 × 5 cm each.
+      for (const kind of ['floor', 'strip', 'cover'] as const) {
+        const f = joined({ threshold: { kind } })
+        expect(f.rooms.map((r) => surfaces(f, r).floor)).toEqual([6.045, 6.045])
+        expect(takeoff(f).filter((p) => p.what === 'In doorways').map((p) => p.surface?.finish).sort()).toEqual(['hdf', 'porcelain'])
+        expect(stoneTotals(takeoff(f))).toEqual([])
+      }
+    })
+
+    it('is a slab of stone as deep as the wall, where the floors differ and nothing’s chosen', () => {
+      const f = joined()
+      expect(f.rooms.map((r) => surfaces(f, r).floor)).toEqual([6, 6])
+      // 90 × 10 cm, level: no edge to be seen.
+      expect(stoneTotals(takeoff(f))).toEqual([{ stone: 'carrara', area: 900, length: 0 }])
+      // Up over the floors, both its long edges show.
+      expect(stoneTotals(takeoff(joined({ threshold: { kind: 'slab', top: 'carrara', raise: 2 } })))).toEqual([{ stone: 'carrara', area: 900, length: 180 }])
+    })
+
+    it('goes straight on where the floors are the same', () => {
+      const f = joined({}, true)
+      expect(f.rooms.map((r) => surfaces(f, r).floor)).toEqual([6.045, 6.045])
+    })
+
+    it('is all the room’s, at a door to the outside', () => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      f.symbols.push({ ...onWall('door', f.rooms[0], 0, 150), width: 90, height: 210, threshold: { kind: 'floor' } })
+      expect(surfaces(f).floor).toBe(6.09)
+    })
+
+    it('counts the metal strips over the joints, by metal and kind', () => {
+      const f = joined({ threshold: { kind: 'strip', metal: 'brass' } })
+      f.symbols.push({ ...onWall('door', f.rooms[0], 0, 150), width: 80, height: 210, threshold: { kind: 'strip', metal: 'brass' } })
+      f.symbols.push({ ...onWall('door', f.rooms[1], 0, 150), width: 70, height: 210, threshold: { kind: 'cover' } })
+      expect(stripTotals(f).map((s) => [s.kind, s.metal.id, s.length, s.count])).toEqual([
+        ['strip', 'brass', 170, 2],
+        ['cover', 'steel', 70, 1],
+      ])
+    })
+
+    it('has none under a window', () => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      f.symbols.push(onWall('window', f.rooms[0], 0, 150))
+      expect(surfaces(f).floor).toBe(6)
+    })
+  })
+
+  describe('a balcony', () => {
+    /** 300 × 120 cm along the bottom of a 300 × 200 room, its railing 5 cm thick on the other three sides. */
+    const withBalcony = (more: Partial<Room> = {}) => {
+      const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(0, 210, 300, 120))
+      const b = f.rooms[1]
+      b.kind = 'balcony'
+      b.wallThickness = 5
+      Object.assign(b, more)
+      return { f, b }
+    }
+
+    it('has a ceiling: the slab over it, out over its railing', () => {
+      const { f, b } = withBalcony()
+      // 300 × 120, and 120 + 300 + 120 cm of railing, 5 cm thick, with its two corners: 36000 + 2700 + 2 × 25.
+      expect(surfaces(f, b)).toEqual({ floor: 3.6, walls: 0, ceiling: 3.875 })
+      // Its skirting only along the building.
+      expect(skirting(f).get(b.id)).toBeCloseTo(300, 0)
+    })
+
+    it('has none when it’s open to the sky, nor has a terrace', () => {
+      const ceiling = (more: Partial<Room>) => {
+        const { f, b } = withBalcony(more)
+        return surfaces(f, b).ceiling
+      }
+      expect(ceiling({ covered: false })).toBe(0)
+      expect(ceiling({ kind: 'terrace' })).toBe(0)
+      expect(ceiling({ kind: 'terrace', covered: true })).toBe(3.875)
+    })
   })
 
   describe('a door flush to the wall', () => {

@@ -582,7 +582,7 @@ export class Lamps {
     const own = new Map<string | null, VirtualLight[]>()
     const inside = new Set(this.known.map((r) => r.id))
     for (const v of on) {
-      // (A balcony's things are lit with all that's outside.)
+      // (A terrace's things, under the open sky, are lit with all that's outside.)
       const room = v.room && inside.has(v.room) ? v.room : null
       const list = own.get(room)
       if (list) list.push(v)

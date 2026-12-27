@@ -22,7 +22,7 @@ import type { Side } from '@/model/guides'
 import { isNewer, upgrade } from '@/model/migrate'
 import type { Clip } from '@/model/items'
 import { CEILING_STYLES, OTHER_LIGHTS, pruneControls, remapEdges, remapEdgeValues, ROOM_LIGHTS } from '@/model/lighting'
-import { columnIntoWall, dimensionPoints, findWallSnap, isOpen, isOutdoor, ledgeNear, moveWall, roomOuter, SLAB, symbolPose } from '@/model/project'
+import { columnIntoWall, dimensionPoints, findWallSnap, isCovered, isOpen, isOutdoor, ledgeNear, moveWall, roomOuter, SLAB, symbolPose } from '@/model/project'
 import { alcoveFit } from '@/model/developed'
 import { connectedRooms, dividePoints, followersOf, healOpenings, joinPoints, movedLine, openedPoints, openPair, sharedStretch, wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
@@ -398,6 +398,8 @@ export function applyCeiling(roomId: string, style: CeilingStyle | null) {
     }
     const defaults = CEILING_STYLES[style].defaults
     const band = room.ceiling?.band && style !== 'flat' ? room.ceiling.band : defaults.band
+    // (A terrace has to have a ceiling over it for that.)
+    if (!isCovered(room)) room.covered = true
     room.ceiling = { style, drop: room.ceiling?.drop ?? defaults.drop, band }
     // Cove and floating ceilings come with their hidden LED.
     if ((style === 'cove' || style === 'floating') && !f.symbols.some((s) => s.room === room.id && s.type === 'cove-light')) {

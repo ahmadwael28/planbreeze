@@ -1,5 +1,6 @@
 import polygonClipping from 'polygon-clipping'
 import { isDraft } from 'immer'
+import { isCovered, isOutdoor, railingEdges } from './project'
 import { inwardNormal, offsetEdges, offsetEdgesStepped, offsetPolygon, overlapArea, pointInPolygon, projectOnSegment, runsInside, signedArea } from './geometry'
 import type { Ceiling, CeilingStyle, Floor, LightColor, LightSettings, PlanSymbol, Point, Room } from './types'
 
@@ -159,7 +160,7 @@ export function roomColumns(room: Room, floor: Floor): Point[][] {
  * side; and the room itself and its columns (the band's inner edge is measured from the walls, see bandInset).
  */
 const shapes = new WeakMap<Room, { parent: number[]; face: boolean[]; room: Room; columns: Point[][] }>()
-const ceilingRooms = new WeakMap<Room, { symbols: PlanSymbol[]; by: PlanSymbol[]; room: Room }>()
+const ceilingRooms = new WeakMap<Room, { symbols: PlanSymbol[]; by: PlanSymbol[]; sides: string; room: Room }>()
 /** What of a floor's items a ceiling's shape goes by: columns, and hidden light along the walls. */
 const shapesCeilings = (s: PlanSymbol) => s.type === 'wall-post' || s.type === 'cove-light'
 
@@ -172,17 +173,21 @@ const shapesCeilings = (s: PlanSymbol) => s.type === 'wall-post' || s.type === '
  */
 export function ceilingRoom(plain: Room, floor: Floor): Room {
   const hit = ceilingRooms.get(plain)
-  if (hit && hit.symbols === floor.symbols) return hit.room
+  // A balcony has no walls where its railing is: its ceiling ends there as at a side open to the next room, with a band of
+  // its own along it.
+  const railed = isOutdoor(plain) ? railingEdges(plain, floor.rooms) : []
+  const sides = railed.join()
+  if (hit && hit.symbols === floor.symbols && hit.sides === sides) return hit.room
   const by = floor.symbols.filter(shapesCeilings)
   // (Something else changed. A plan being changed can't be told by its items being the same ones.)
-  if (hit && !isDraft(floor.symbols) && hit.by.length === by.length && hit.by.every((s, i) => s === by[i])) {
+  if (hit && !isDraft(floor.symbols) && hit.sides === sides && hit.by.length === by.length && hit.by.every((s, i) => s === by[i])) {
     hit.symbols = floor.symbols
     return hit.room
   }
   // Along an open wall there's no wall for a shadow gap or curtain pocket.
-  const open = new Set(plain.openEdges ?? [])
+  const open = new Set([...(plain.openEdges ?? []), ...railed])
   const room = open.size
-    ? { ...plain, shadowGaps: plain.shadowGaps?.filter((i) => !open.has(i)), curtainPockets: plain.curtainPockets?.filter((i) => !open.has(i)) }
+    ? { ...plain, ...(railed.length && { openEdges: railed, ceilingBreaks: railed }), shadowGaps: plain.shadowGaps?.filter((i) => !open.has(i)), curtainPockets: plain.curtainPockets?.filter((i) => !open.has(i)) }
     : plain
   let out = room
   const cols = roomColumns(room, floor)
@@ -249,7 +254,7 @@ export function ceilingRoom(plain: Room, floor: Floor): Room {
       if (info) shapes.set(out, info)
     }
   }
-  ceilingRooms.set(plain, { symbols: floor.symbols, by, room: out })
+  ceilingRooms.set(plain, { symbols: floor.symbols, by, sides, room: out })
   return out
 }
 
@@ -479,13 +484,13 @@ export const ceilingColor = (room: Pick<Room, 'ceilingColor'> | undefined) => ro
  * The paint on the ceiling over a point: the color of the room it's in (white outside them all). For gypsum boxes and
  * beams painted like the ceiling.
  */
-export const ceilingColorAt = (floor: Floor, p: Point) => ceilingColor(floor.rooms.find((r) => !r.kind && r.points.length >= 3 && pointInPolygon(p, r.points)))
+export const ceilingColorAt = (floor: Floor, p: Point) => ceilingColor(floor.rooms.find((r) => isCovered(r) && r.points.length >= 3 && pointInPolygon(p, r.points)))
 
 /** Ceiling height (cm above the floor) at a point, taking gypsum ceilings and boxes into account. */
 export function ceilingHeightAt(floor: Floor, p: Point): number {
   let h = floor.height
   for (const r of floor.rooms) {
-    if (!r.ceiling || !pointInPolygon(p, r.points)) continue
+    if (!r.ceiling || !isCovered(r) || !pointInPolygon(p, r.points)) continue
     for (const z of ceilingZones(ceilingRoom(r, floor))) {
       if (pointInPolygon(p, z.outer) && !(z.inner && pointInPolygon(p, z.inner))) h = Math.min(h, floor.height - z.drop)
     }

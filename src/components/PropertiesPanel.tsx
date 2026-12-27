@@ -39,7 +39,9 @@ import {
   MoveHorizontal,
   Paintbrush,
   Palette,
+  PanelBottom,
   PanelTop,
+  Rows2,
   PersonStanding,
   RotateCw,
   Ruler,
@@ -76,16 +78,15 @@ import { cn } from '@/lib/utils'
 import { area, dist, dot, normalize, perimeter, pointInPolygon, sub } from '@/model/geometry'
 import { wallBehind } from '@/model/walls'
 import { alcoveFit, wallColumns, wallSign } from '@/model/developed'
-import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, switchesFor, TRACK_HANG } from '@/model/lighting'
+import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, pruneControls, switchesFor, TRACK_HANG } from '@/model/lighting'
 import { FINISHES } from '@/model/finishes'
 import { beamFinish, vanityClear } from '@/model/built'
 import { roomSurfaces } from '@/model/takeoff'
 import { finishLabel, useTakeoff } from '@/hooks/use-takeoff'
-import { DEFAULT_RAILING, isOpen, isOutdoor, keepBack, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
+import { DEFAULT_RAILING, isCovered, isOpen, isOutdoor, keepBack, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
 import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
 import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
-import type { Worktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
 import { doorFit, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
@@ -148,6 +149,10 @@ import { ColorInput } from './ColorInput'
 import { doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, startsLeft, wayIn } from '@/model/shower'
 import type { WallPlace, WallPoint } from '@/model/shower'
 import { CeilingColor, FloorSection, WallsSection } from './FinishProps'
+import { worktopSwatch } from './swatches'
+import { skirtingOf } from '@/model/skirting'
+import { hasThreshold } from '@/model/thresholds'
+import { SkirtingSection, skirtingSummary, ThresholdSection, thresholdSummary } from './TrimProps'
 
 function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId()
@@ -179,20 +184,6 @@ function updateRoom(id: string, recipe: (r: Room) => void) {
     const r = draftFloor(d).rooms.find((x) => x.id === id)
     if (r) recipe(r)
   })
-}
-
-/** A swatch suggesting a worktop: marble's veins, the flecks of quartz and granite, a wooden block's staves. */
-function worktopSwatch(w: Worktop) {
-  switch (w.kind) {
-    case 'marble':
-      return `linear-gradient(125deg, ${w.color} 30%, ${w.vein} 36%, ${w.color} 41%, ${w.color} 62%, ${w.vein} 66%, ${w.color} 70%)`
-    case 'wood':
-      return `repeating-linear-gradient(90deg, ${w.color} 0 5px, color-mix(in srgb, ${w.color} 80%, black) 5px 6px)`
-    case 'concrete':
-      return `radial-gradient(circle at 30% 35%, color-mix(in srgb, ${w.color} 80%, white), ${w.color} 70%)`
-    default:
-      return `radial-gradient(circle, color-mix(in srgb, ${w.color} 40%, white) 1px, transparent 1.4px) 0 0 / 5px 5px, radial-gradient(circle, color-mix(in srgb, ${w.color} 60%, black) 1px, transparent 1.4px) 2px 3px / 6px 6px, ${w.color}`
-  }
 }
 
 /** The worktop of a kitchen unit (or island, or a vanity's stone top), and putting the same on every one in its room. */
@@ -369,6 +360,15 @@ function OpenSpaceControls({ room }: { room: Room }) {
   )
 }
 
+/** With no ceiling over it, a balcony has no gypsum, no gaps or pockets in it, and no light hidden in them. */
+function openToSky(floor: Floor, room: Room) {
+  room.ceiling = undefined
+  room.shadowGaps = undefined
+  room.curtainPockets = undefined
+  floor.symbols = floor.symbols.filter((s) => s.room !== room.id)
+  pruneControls(floor)
+}
+
 /**
  * A room's properties: the room itself (its name, what it's for, how it's open to the next one), its floor, its walls'
  * finishes, its ceiling (the gypsum, the hidden strip, curtain pockets, shadow gaps), its walls and corners, and the
@@ -403,15 +403,24 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         if (r.kind !== kind) r.railing = { ...OUTDOOR[kind].railing }
         r.kind = kind
         r.wallThickness = RAILING_THICKNESS
-        // Open to the sky: no gypsum ceiling or ceiling lights.
-        r.ceiling = undefined
-        r.shadowGaps = undefined
         r.openEdges = undefined
-        f.symbols = f.symbols.filter((s) => s.room !== r.id)
+        delete r.covered
+        if (!isCovered(r)) openToSky(f, r)
       } else {
         r.kind = undefined
+        delete r.covered
         r.wallThickness = defaultWall
       }
+    })
+  // (A balcony has a ceiling, the slab over it, to finish and light; one open to the sky hasn't.)
+  const covered = isCovered(room)
+  const setCovered = (on: boolean) =>
+    useEditor.getState().commit((d) => {
+      const f = draftFloor(d)
+      const r = f.rooms.find((x) => x.id === room.id)
+      if (!r) return
+      r.covered = on
+      if (!on) openToSky(f, r)
     })
   const use = ROOM_USES.find((u) => u.id === room.use)
   const finish = (s: Surface | undefined, place: 'floor' | 'wall') => {
@@ -491,6 +500,15 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
               </Field>
             )}
             <p className="text-xs text-muted-foreground">{t("There's no railing where it meets the house. Put a door in the house wall to step out onto it.")}</p>
+            <label className="flex items-center justify-between gap-2 text-sm">
+              <span>{t('Ceiling over it')}</span>
+              <Switch size="sm" checked={covered} onCheckedChange={setCovered} />
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {covered
+                ? t('The slab of the balcony above (or a roof): paint it, give it a gypsum ceiling, hang lights from it.')
+                : t('Open to the sky. With a ceiling over it, it can be painted, and lights hung from it.')}
+            </p>
           </>
         )}
         <Stats
@@ -527,7 +545,11 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         </Panel>
       )}
 
-      {!balcony && (
+      <Panel id="room-skirting" icon={PanelBottom} title={t('Skirting')} summary={skirtingSummary(skirtingOf(room, floor), units)}>
+        <SkirtingSection room={room} units={units} />
+      </Panel>
+
+      {covered && (
         <>
           <Panel
             id="room-ceiling"
@@ -668,7 +690,7 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         title={t('Surfaces to finish')}
         summary={
           balcony
-            ? `${t('Floor')} ${formatArea(surfaces.floor, units)}`
+            ? [`${t('Floor')} ${formatArea(surfaces.floor, units)}`, covered ? `${t('Ceiling')} ${formatArea(surfaces.ceiling, units)}` : ''].filter(Boolean).join(' · ')
             : [
                 `${t('Floor')} ${formatArea(surfaces.floor, units)}`,
                 `${t('Walls')} ${formatArea(surfaces.walls, units)}`,
@@ -3362,6 +3384,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         </Panel>
       )}
       {vanity && <VanityOptions sym={sym} />}
+      {hasThreshold(sym) && sym.wall && (
+        <Panel id="door-threshold" icon={Rows2} title={t('Threshold')} summary={thresholdSummary(sym, floor, units)}>
+          <ThresholdSection sym={sym} units={units} />
+        </Panel>
+      )}
       {SLATTED_DOORS.has(sym.type) && sym.wall && (
         <Panel id="door-slats" icon={Columns4} title={t('Wood slats')} summary={slatsSummary(sym, floor, units)}>
           <DoorSlats sym={sym} floor={floor} units={units} />

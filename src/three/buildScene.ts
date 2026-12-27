@@ -2,18 +2,22 @@ import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { add, cutOut, dist, dot, inwardNormal, labelPoint, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from '@/model/geometry'
 import { isSelected } from '@/model/items'
-import { isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
+import { houseRuns, isCovered, isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/symbols'
 import { upperCabinets, vanityCeiling } from '@/model/stacking'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
+import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
+import { doorwaySides, hasThreshold, thresholdOf } from '@/model/thresholds'
+import { skirtingMeshes, thresholdMeshes } from './trim'
+import type { Foot } from './trim'
 import { doorCasing, doorFit, doorSlats, HIDDEN_LEAF, SLAT_BACKING, slatLook, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
 import type { SlatSize } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
 import type { Floor, PlanSymbol, Point, Project, Room, Selection, Surface, WallSurface } from '@/model/types'
 import { startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt } from '@/model/finishes'
-import { cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings, wallPatches } from '@/model/walls'
+import { aroundCuts, cutsFor, nicheDepth, wallBehind, wallOpenings, wallPatches } from '@/model/walls'
 import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
@@ -27,7 +31,7 @@ import type { Sides, Through } from './sides'
 import { ceilingHeightAt } from '@/model/lighting'
 import { floorMaterial, wallMaterial } from './finishTextures'
 import type { Photos } from './finishTextures'
-import { usualFloor } from './usualFloor'
+import { usualFloor } from '@/model/usualFloor'
 import { hasMix, tileGrid } from '@/model/tiles'
 import { aroundColumns, columnFaces, developed, wallColumns, wallSign } from '@/model/developed'
 import type { WallColumn } from '@/model/developed'
@@ -278,7 +282,7 @@ function doorsThrough(floor: Floor, base: number) {
     // One that slides along the wall shuts at its face; the rest, in it.
     const plane = sym.type === 'door-barn' ? (sym.flipY ? -deep : deep) : 0
     const through: Through = { x: pose.x, z: pose.y, n: [-Math.sin(r), Math.cos(r)], width: sym.width, bottom, top: bottom + sym.height, deep, plane }
-    return [{ through, rooms: faces.map((f) => (f.room && !isOutdoor(f.room) ? f.room : null)) }]
+    return [{ through, rooms: faces.map((f) => (f.room && isCovered(f.room) ? f.room : null)) }]
   })
 }
 
@@ -289,8 +293,8 @@ function middleOf(room: Room, floor: Floor, base: number) {
 }
 
 /**
- * A floor's walls, a room's together, with its skirting boards; a balcony's railing instead (left off where it meets the
- * building). What the walk-through camera collides with is `solid`. `picked`: rooms that are selected. (Kept from build to
+ * A floor's walls, a room's together; a balcony's railing instead (left off where it meets the building, whose walls there
+ * are its own too, with a ceiling over it). What the walk-through camera collides with is `solid`. `picked`: rooms that are selected. (Kept from build to
  * build, so all they're made from is what's handed in: see ModelStore.part.)
  */
 function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Material, picked: Set<string>): THREE.Object3D[] {
@@ -303,17 +307,23 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
     const pick: PickInfo = { floorId: floor.id, kind: 'room', id: room.id }
     if (isOutdoor(room)) {
       const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base)
+      const covered = isCovered(room)
+      const middle = middleOf(room, floor, base)
       railing.traverse((o) => {
         o.userData.pick = pick
         o.userData.solid = true
+        // (Under a ceiling, it's lit as the balcony is; else as all that's outside.)
+        if (covered && o instanceof THREE.Mesh) rooted(o, middle)
       })
       out.push(railing)
+      const house = covered ? balconyWalls(room, floor, openings, base) : null
+      if (house) {
+        const w = rooted(mesh(house, mats.get(COLORS.wall, hl, 'plaster'), pick), middle)
+        w.castShadow = false
+        out.push(w)
+      }
       continue
     }
-    const skirts = skirting(room, floor.rooms, openings, base)
-    const boards = skirts.length ? mergeGeometries(skirts) : null
-    skirts.forEach((g) => g.dispose())
-    if (boards) out.push(rooted(mesh(boards, mats.get(COLORS.white, false, 'satin')), middleOf(room, floor, base)))
     const geos = roomWalls(room, openings, floor.height, base)
     const merged = geos.length ? mergeGeometries(geos) : null
     geos.forEach((g) => g.dispose())
@@ -360,28 +370,26 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
   return out
 }
 
-/** Skirting boards along the inside of a room's walls (and any other's standing into it), broken at doorways. */
-function skirting(room: Room, rooms: Room[], openings: Opening[], base: number): THREE.BufferGeometry[] {
-  const H = 8
-  const T = 1.2
+/**
+ * The building's outer walls as a covered balcony sees them, in front of the walls' own outer faces: they're lit by what's
+ * on the balcony, as the rest of it is, not as the walls outside are.
+ */
+function balconyWalls(room: Room, floor: Floor, openings: Opening[], base: number): THREE.BufferGeometry | null {
+  const up = new THREE.Vector3(0, 1, 0)
   const geos: THREE.BufferGeometry[] = []
-  for (const f of roomFaces(room, rooms)) {
-    if (f.s2 - f.s1 < 5 || startsAtFloor(wallSurfaceAt(room, f.edge))) continue // tiles and slats come down to the floor
-    const piece = (s1: number, s2: number) => {
-      if (s2 - s1 < 2) return
-      const p1 = add(f.a, mul(f.dir, s1))
-      const p2 = add(f.a, mul(f.dir, s2))
-      geos.push(prism([p1, p2, add(p2, mul(f.inward, T)), add(p1, mul(f.inward, T))], 0, H, base))
+  for (const r of houseRuns(room, floor.rooms)) {
+    const L = dist(r.a, r.b)
+    const right = leftToRight(r)
+    const out = new THREE.Vector3(r.inward.x, 0, r.inward.y)
+    const along = up.clone().cross(out)
+    for (const [s1, s2, z0, z1] of aroundCuts(cutsFor(openings, r.a, r.dir, mul(r.inward, -1), r.t, L), L, 0, floor.height)) {
+      const p = add(add(r.a, mul(r.dir, right ? s1 : s2)), mul(r.inward, 0.1))
+      geos.push(rectGeo(new THREE.Vector3(p.x, base + z0, p.y), along, up, s2 - s1, z1 - z0, 0, z0))
     }
-    let cur = f.s1
-    for (const c of cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2)) {
-      if (c.bottom > 1) continue // windows don't reach the floor
-      piece(cur, c.s1)
-      cur = Math.max(cur, c.s2)
-    }
-    piece(cur, f.s2)
   }
-  return geos
+  const merged = geos.length ? mergeGeometries(geos) : null
+  geos.forEach((g) => g.dispose())
+  return merged
 }
 
 /** How far inside the walls their finishes sit (cm). */
@@ -546,6 +554,8 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       slabGeos.forEach((g) => g.dispose())
       if (merged) group.add(mesh(merged, mats.get(COLORS.slab)))
     }
+    // (Each room's floor, for the doorways it runs on into.)
+    const floorMats = new Map<string, THREE.Material>()
     for (const room of floor.rooms) {
       if (room.points.length < 3) continue
       // Facing up: the outline mirrored (plan y runs down the screen, three.js z toward the viewer), laid flat. Its
@@ -563,13 +573,14 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       const mat = room.floor
         ? floorMaterial(room, photoOf(room.floor), floorOrigin(room, floor.rooms), photos)
         : floorMaterial({ ...room, floor: usualFloor(room, floor) }, undefined, floorOrigin(room, floor.rooms))
+      floorMats.set(room.id, mat)
       const top = mesh(geo, mat, { floorId: floor.id, kind: 'room', id: room.id })
       top.userData.floorOf = room.id
-      group.add(isOutdoor(room) ? top : rooted(top, middle(room)))
+      group.add(isCovered(room) ? rooted(top, middle(room)) : top)
     }
 
     for (const room of floor.rooms) {
-      if (room.points.length < 3 || isOutdoor(room)) continue
+      if (room.points.length < 3 || !isCovered(room)) continue
       const drop = opts.showCeilings && room.ceiling && room.ceiling.style !== 'floating' ? room.ceiling.drop : 0
       litRooms.push({ id: room.id, points: room.points, y0: floorBase, y1: floorBase + floor.height - drop })
     }
@@ -577,7 +588,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
 
     // A roof that isn't seen: it only throws a shadow, when the camera's in under it (see the viewer).
     const roofGeos = floor.rooms
-      .filter((r) => r.points.length >= 3 && !isOutdoor(r))
+      .filter((r) => r.points.length >= 3 && isCovered(r))
       .flatMap((r) => cutOut(roomOuter(r), [], above).map((piece) => prism(piece.outer, floor.height, floor.height + 4, floorBase, piece.holes)))
     if (roofGeos.length && opts.showCeilings) {
       const merged = mergeGeometries(roofGeos)
@@ -592,7 +603,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       }
     }
 
-    // Walls (merged per room so each room stays pickable), with skirting boards.
+    // Walls (merged per room so each room stays pickable).
     const picked = floor.rooms.filter((r) => isSelected(sel, 'room', r.id)).map((r) => r.id)
     for (const o of models.part(`walls|${floor.id}|${floorBase}|${picked.join()}`, floor, (f) => wallsOf(f, floorBase, mats, unseen, new Set(picked)))) {
       group.add(o)
@@ -607,6 +618,47 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
     for (const m of walled.meshes) {
       const room = floor.rooms.find((r) => r.id === (m.userData.pick as PickInfo).id)
       group.add(room ? rooted(m, middle(room)) : m)
+    }
+
+    // The skirting along the foot of them, each room's in its own look, with that round the columns standing on them.
+    const posts = new Map<string, Foot[]>()
+    for (const sym of floor.symbols) {
+      if (sym.type !== 'wall-post') continue
+      const pose = symbolPose(sym, floor.rooms)
+      const at = wallBehind(pose, sym.depth, floor.rooms)
+      if (!at || startsAtFloor(wallSurfaceAt(at.room, at.edge))) continue
+      const r = (pose.rotation * Math.PI) / 180
+      const x = new THREE.Vector3(Math.cos(r), 0, Math.sin(r))
+      const out = new THREE.Vector3(-Math.sin(r), 0, Math.cos(r))
+      const o = new THREE.Vector3(pose.x, floorBase, pose.y)
+      const spot = (dx: number, dz: number) => o.clone().addScaledVector(x, dx).addScaledVector(out, dz)
+      const [w, d] = [sym.width / 2, sym.depth / 2]
+      posts.set(at.room.id, [
+        ...(posts.get(at.room.id) ?? []),
+        { at: spot(-w, -d), out: x.clone().negate(), len: sym.depth, u0: 0, round: [false, true] },
+        { at: spot(-w, d), out, len: sym.width, u0: sym.depth, round: [true, true] },
+        { at: spot(w, d), out: x, len: sym.depth, u0: sym.depth + sym.width, round: [true, false] },
+      ])
+    }
+    const openings = wallOpenings(floor)
+    for (const room of floor.rooms) {
+      const look = skirtingOf(room, floor)
+      if (look.style === 'none') continue
+      const feet = skirtingRuns(room, floor, openings).map((run): Foot => {
+        const right = leftToRight(run)
+        const p = right ? run.a : run.b
+        return {
+          at: new THREE.Vector3(p.x, floorBase, p.y),
+          out: new THREE.Vector3(run.inward.x, 0, run.inward.y),
+          len: run.s2 - run.s1,
+          u0: right ? run.s1 : -run.s2,
+          round: right ? run.round : [run.round[1], run.round[0]],
+        }
+      })
+      for (const m of skirtingMeshes(look, [...feet, ...(posts.get(room.id) ?? [])], mats, (s) => wallMat(s))) {
+        m.userData.pick = { floorId: floor.id, kind: 'room', id: room.id } satisfies PickInfo
+        group.add(isCovered(room) ? rooted(m, middle(room)) : m)
+      }
     }
 
     // Gypsum ceilings (seen from inside the rooms).
@@ -659,20 +711,26 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       const obj = sym.type === 'person' ? models.model(sym, [hl, seat], [], [], (s) => personModel(s, mats, hl, seat)) : model(made)
       const way = wayThrough(sym, floor, floorBase, obj)
       if (way) doorways.push(way)
-      // The floor in a doorway, either side of where its door shuts (or of the middle of its wall): lit by the room there, not
-      // as outside, as the slab is.
-      if (way && (sym.elevation ?? def?.sill ?? 0) < 1) {
+      // The floor in a doorway, either side of where its door shuts (or of the middle of its wall): each room's own, going on
+      // into it, with what's over the joint, or its half of a slab; lit by the room there, not as outside, as the slab is.
+      if (hasThreshold(sym)) {
+        const th = thresholdOf(sym, floor)
+        const sides = doorwaySides(sym, floor)
         const r = (pose.rotation * Math.PI) / 180
         const half = (pose.wallThickness ?? sym.depth) / 2
         const shutAt = Math.max(-half, Math.min(half, ((obj.userData.shutAt as number | undefined) ?? 0) * (sym.flipY ? -1 : 1)))
-        for (const { face, room } of wallFaces(sym, floor)) {
+        const joins = sides[0]?.floorOf !== sides[1]?.floorOf
+        for (const { face, room, floorOf } of sides) {
           const deep = half - shutAt * face
-          if (!room || isOutdoor(room) || deep < 0.5) continue
+          const floorMat = floorMats.get(floorOf.id)
+          if (deep < 0.5 || !floorMat) continue
           const along = new THREE.Vector3(Math.cos(r) * face, 0, Math.sin(r) * face)
           const out = new THREE.Vector3(-Math.sin(r) * face, 0, Math.cos(r) * face)
-          const sill = mesh(rectGeo(new THREE.Vector3(pose.x, floorBase + 0.3, pose.y).addScaledVector(along, -sym.width / 2).addScaledVector(out, half), along, out.clone().negate(), sym.width, deep), mats.get(COLORS.slab), { floorId: floor.id, kind: 'symbol', id: sym.id })
-          sill.castShadow = false
-          group.add(rooted(sill, middle(room)))
+          const joint = new THREE.Vector3(pose.x, floorBase + 0.3, pose.y).addScaledVector(along, -sym.width / 2).addScaledVector(out, shutAt * face)
+          for (const m of thresholdMeshes(th, { joint, out, wide: sym.width, deep, floor: floorMat, joins }, mats)) {
+            m.userData.pick = { floorId: floor.id, kind: 'symbol', id: sym.id } satisfies PickInfo
+            group.add(room && isCovered(room) ? rooted(m, middle(room)) : m)
+          }
         }
       }
       if (!obj.children.length) continue
@@ -713,7 +771,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       }
       // A column in a wall is finished like the wall it's on (tiles to their height, paint, wallpaper…): its sides
       // and front, the finish carrying on round it as laid on the developed wall (tiles on round its corners, and its
-      // own in a layout of several); no skirting where tiles come down to the floor.
+      // own in a layout of several). Its skirting's its room's (see above).
       if (sym.type === 'wall-post') {
         const at = wallBehind(pose, sym.depth, floor.rooms)
         const s = at && wallSurfaceAt(at.room, at.edge)
@@ -736,7 +794,6 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
               obj.add(mesh(geo, wallMat(band.surface, extent)))
             }
           }
-          if (startsAtFloor(s)) obj.children.filter((o) => o.userData.skirt).forEach((o) => obj.remove(o))
         }
       }
       // A door flush to the wall: its hidden frame and its leaf's two faces finished like the wall on each side. Painted

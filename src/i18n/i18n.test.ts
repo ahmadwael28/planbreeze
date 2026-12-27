@@ -41,7 +41,10 @@ const LISTS: Record<string, RegExp[]> = {
   'model/people.ts': [/name: '([^']+)'/g, /(?:stand|sit|lie): '([^']+)'/g],
   'model/templates.ts': [/\.(?:room|outdoor)\('([^']+)'/g, /name: '([^']+)', build/g],
   'components/PropertiesPanel.tsx': [/\[count\('\w+'\), t\('[^']+'\), '([^']+)'\]/g],
-  'model/takeoff.ts': [/stone\(ctx, room, '([^']+)'/g, /what: '([^']+)'/g, /push\('([^']+)'/g, /'([A-Z][^']*)' :/g, /: '([A-Z][^']*)'(?:,|$| \})/gm],
+  'model/metals.ts': [/name: '([^']+)'/g],
+  'model/skirting.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
+  'model/thresholds.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
+  'model/takeoff.ts': [/stone\(ctx, [^'\n]+, '([^']+)'/g, /what: '([^']+)'/g, /push\('([^']+)'/g, /'([A-Z][^']*)' :/g, /: '([A-Z][^']*)'(?:,|$| \})/gm],
   'components/RenderDialog.tsx': [/id: '(?:draft|good|best|off|soft|strong)', name: '([^']+)'/g],
 }
 

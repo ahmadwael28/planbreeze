@@ -9,10 +9,13 @@ import type { Place } from '@/model/finishes'
 import type { ProjectImage, Surface, Units } from '@/model/types'
 import { floorStats } from '@/model/project'
 import { SYMBOL_MAP } from '@/model/symbols'
-import { finishTotals, roomSurfaces, skirting, stoneTotals } from '@/model/takeoff'
+import { isCovered } from '@/model/project'
+import { finishTotals, roomSurfaces, skirtingTotals, stoneTotals, stripTotals } from '@/model/takeoff'
 import { formatArea, formatLength } from '@/model/units'
 import { useEditor, useFloor } from '@/store/editor'
-import { finishLabel, stoneName, useTakeoff } from '@/hooks/use-takeoff'
+import { SKIRTINGS } from '@/model/skirting'
+import { THRESHOLDS } from '@/model/thresholds'
+import { finishLabel, skirtingName, stoneName, useTakeoff } from '@/hooks/use-takeoff'
 import { Breakdown } from './Surfaces'
 
 export function SummaryPanel() {
@@ -36,7 +39,7 @@ export function SummaryPanel() {
   ]
   if (stats.outdoorArea > 0) tiles.push([t('Outdoor area'), formatArea(stats.outdoorArea, units)])
   if (project.floors.length > 1) tiles.push([t('All floors area'), formatArea(projectArea, units)])
-  // What to buy: each floor and wall finish, the ceilings' paint and gypsum board, and skirting boards.
+  // What to buy: each floor and wall finish, the ceilings' paint and gypsum board, stone, skirting and metal strips.
   const floors = useMemo(() => finishTotals(parts, 'floor'), [parts])
   const walls = useMemo(() => finishTotals(parts, 'wall'), [parts])
   const ceilings = useMemo(() => {
@@ -44,7 +47,8 @@ export function SummaryPanel() {
     const board = parts.reduce((s, p) => s + (p.board ? p.area : 0), 0)
     return { paint, board }
   }, [parts])
-  const skirt = useMemo(() => [...skirting(floor).values()].reduce((s, l) => s + l, 0), [floor])
+  const skirts = useMemo(() => skirtingTotals(floor), [floor])
+  const strips = useMemo(() => stripTotals(floor), [floor])
   const stones = useMemo(() => stoneTotals(parts), [parts])
   const surfaces = floor.rooms.map((r) => ({ room: r, ...roomSurfaces(parts, r.id) }))
   const total = surfaces.reduce((s, r) => ({ floor: s.floor + r.floor, walls: s.walls + r.walls, ceiling: s.ceiling + r.ceiling }), { floor: 0, walls: 0, ceiling: 0 })
@@ -117,7 +121,7 @@ export function SummaryPanel() {
                       </TableCell>
                       <TableCell className="text-end tabular-nums">{area(f, units)}</TableCell>
                       <TableCell className="text-end tabular-nums">{room.kind ? '–' : area(w, units)}</TableCell>
-                      <TableCell className="text-end tabular-nums">{room.kind ? '–' : area(c, units)}</TableCell>
+                      <TableCell className="text-end tabular-nums">{isCovered(room) ? area(c, units) : '–'}</TableCell>
                     </TableRow>
                     {open === room.id && (
                       <TableRow className="hover:bg-transparent">
@@ -209,25 +213,68 @@ export function SummaryPanel() {
                     </TableCell>
                     <TableCell className="text-end align-top tabular-nums">
                       {formatArea(s.area * 1.1, units)}
-                      <div className="text-xs text-muted-foreground">{t('{length} front edge', { length: formatLength(s.length, units) })}</div>
+                      {s.length > 0.5 && <div className="text-xs text-muted-foreground">{t('{length} front edge', { length: formatLength(s.length, units) })}</div>}
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
-            <p className="text-xs text-muted-foreground">{t('Worktops, vanity and bench tops, niche sills and the shelves on toilet boxes and half walls. To buy: plus a tenth for cuts; the front edge is what’s polished.')}</p>
+            <p className="text-xs text-muted-foreground">{t('Worktops, vanity and bench tops, door thresholds, niche sills and the shelves on toilet boxes and half walls. To buy: plus a tenth for cuts; the front edge is what’s polished.')}</p>
           </div>
         </>
       )}
-      {skirt > 0 && (
+      {skirts.length > 0 && (
         <>
           <Separator />
-          <div className="flex items-baseline justify-between gap-2 text-sm">
-            <div>
-              <div>{t('Skirting boards')}</div>
-              <div className="text-xs text-muted-foreground">{t('Along walls that aren’t tiled to the floor, round columns, less doorways; plus a tenth.')}</div>
-            </div>
-            <span className="shrink-0 font-medium tabular-nums">{formatLength(skirt * 1.1, units)}</span>
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t('Skirting')}</h4>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('Kind')}</TableHead>
+                  <TableHead className="text-end">{t('To buy')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {skirts.map(({ look, length }) => (
+                  <TableRow key={JSON.stringify(look)}>
+                    <TableCell className="whitespace-normal">
+                      <div>{skirtingName(look, project.images)}</div>
+                      <div className="text-xs text-muted-foreground">{`${t(SKIRTINGS[look.style].name)} · ${formatLength(look.height, units)}`}</div>
+                    </TableCell>
+                    <TableCell className="text-end align-top tabular-nums">
+                      {formatLength(length * 1.1, units)}
+                      {look.of === 'floor' && <div className="text-xs text-muted-foreground">{formatArea(length * 1.1 * look.height, units)}</div>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <p className="text-xs text-muted-foreground">{t('Along walls that aren’t tiled to the floor, round columns, less doorways; plus a tenth. What’s cut from the floor’s tiles is on top of the floor’s own.')}</p>
+          </div>
+        </>
+      )}
+      {strips.length > 0 && (
+        <>
+          <Separator />
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t('Metal strips in doorways')}</h4>
+            <Table>
+              <TableBody>
+                {strips.map((s) => (
+                  <TableRow key={`${s.kind}|${s.metal.id}`}>
+                    <TableCell className="whitespace-normal">
+                      <div>{t(s.metal.name)}</div>
+                      <div className="text-xs text-muted-foreground">{t(THRESHOLDS[s.kind].name)}</div>
+                    </TableCell>
+                    <TableCell className="text-end align-top tabular-nums">
+                      {formatLength(s.length, units)}
+                      <div className="text-xs text-muted-foreground">{s.count === 1 ? t('1 doorway') : t('{n} doorways', { n: s.count })}</div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </div>
         </>
       )}

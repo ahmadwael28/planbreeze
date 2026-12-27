@@ -3668,14 +3668,10 @@ function partition(k: Kit, sym: PlanSymbol, w: number, d: number, floorH: number
   return g
 }
 
-/** A column built into a wall, floor to ceiling, with skirting along its three exposed faces. */
+/** A column built into a wall, floor to ceiling (its skirting's its room's: see buildScene). */
 function wallPost(k: Kit, w: number, d: number, floorH: number) {
   const g = new THREE.Group()
   g.add(box(w, floorH, d, 0, 0, 0, k.q(COLORS.wall)))
-  const skirt = k.q(COLORS.white, 'satin')
-  // Its skirting (left off when its wall's tiles come down to the floor; see buildScene).
-  const skirts = [box(w + 2.4, 8, 1.2, 0, 0, d / 2 + 0.6, skirt), ...[-1, 1].map((s) => box(1.2, 8, d, s * (w / 2 + 0.6), 0, 0, skirt))]
-  for (const s of skirts) g.add(Object.assign(s, { userData: { skirt: true } }))
   return g
 }
 

@@ -33,7 +33,7 @@ import {
   WIRE_COLORS,
   withKelvin,
 } from '@/model/lighting'
-import { newSymbol, uid } from '@/model/project'
+import { isOutdoor, newSymbol, railingEdges, uid } from '@/model/project'
 import { givesLight, SYMBOL_MAP } from '@/model/symbols'
 import { lightRoom, lightsByRoom, switchesByRoom, switchRoom } from '@/model/switches'
 import { formatLength } from '@/model/units'
@@ -498,6 +498,9 @@ export function CeilingSection({ room, units, part }: { room: Room; units: Units
   const gapLight = floor.symbols.find((s) => s.room === room.id && s.type === 'gap-light')
   const pocketLight = floor.symbols.find((s) => s.room === room.id && s.type === 'pocket-light')
   const canPocket = !!c && c.style !== 'floating'
+  // (A balcony has walls only along the building: none over its railing.)
+  const open = isOutdoor(room) ? railingEdges(room, floor.rooms) : undefined
+  const only = open && room.points.map((_, i) => i).filter((i) => !open.includes(i))
   const set = (recipe: (r: Room) => void) =>
     useEditor.getState().commit((d) => {
       const r = draftFloor(d).rooms.find((x) => x.id === room.id)
@@ -634,6 +637,7 @@ export function CeilingSection({ room, units, part }: { room: Room; units: Units
             <WallPicker
               room={room}
               on={room.curtainPockets ?? []}
+              only={only}
               units={units}
               tone="dark"
               label={t('Walls with a curtain pocket')}
@@ -678,6 +682,7 @@ export function CeilingSection({ room, units, part }: { room: Room; units: Units
         <WallPicker
           room={room}
           on={room.shadowGaps ?? []}
+          only={only}
           units={units}
           tone="dark"
           label={t('Walls with a shadow gap')}

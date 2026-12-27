@@ -158,4 +158,14 @@ export default {
   'Bedroom 2': 'غرفة النوم 2',
   'Bedroom 3': 'غرفة النوم 3',
   'Kitchen & dining': 'المطبخ والسفرة',
+  // Metals
+  'Brushed stainless steel': 'ستانلس مطفي',
+  'Polished stainless steel': 'ستانلس لامع',
+  'Aluminium': 'ألومنيوم',
+  'Brass (gold)': 'نحاس (ذهبي)',
+  'Matt black': 'أسود مطفي',
+  // Takeoff
+  'In doorways': 'عند فتحات الأبواب',
+  'Ceiling over the railing': 'السقف فوق السور',
+  'Door thresholds': 'عتبات الأبواب',
 } as Record<string, string>

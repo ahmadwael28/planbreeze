@@ -24,7 +24,7 @@ import { keepColor } from '@/store/palette'
 import { KeptColors } from './KeptColors'
 import { LengthInput, NumberInput } from './LengthInput'
 
-function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
+export function Field({ label, children }: { label: string; children: (id: string) => ReactNode }) {
   const id = useId()
   return (
     <div data-field className="grid grid-cols-[104px_1fr] items-center gap-2">
@@ -91,7 +91,7 @@ function FinishSelect<F extends Finish>({
 }
 
 /** Round color swatches, with the chosen one ringed. */
-function Swatch({ color, name, on, onClick, small }: { color: string; name: string; on: boolean; onClick: () => void; small?: boolean }) {
+export function Swatch({ color, name, on, onClick, small }: { color: string; name: string; on: boolean; onClick: () => void; small?: boolean }) {
   return (
     <button
       type="button"
@@ -113,7 +113,7 @@ function Swatch({ color, name, on, onClick, small }: { color: string; name: stri
  * Any color, from the browser's color picker (one undo step however long it's dragged around); once picked (the
  * picker closed), `onPicked` with it.
  */
-function CustomColor({ value, on, onChange, onPicked }: { value: string; on: boolean; onChange: (c: string, first: boolean) => void; onPicked?: (c: string) => void }) {
+export function CustomColor({ value, on, onChange, onPicked }: { value: string; on: boolean; onChange: (c: string, first: boolean) => void; onPicked?: (c: string) => void }) {
   return (
     <label
       title={t('Any color')}

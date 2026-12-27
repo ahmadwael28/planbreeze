@@ -157,11 +157,51 @@ export interface Room {
    * has bands). Along the other open walls it runs on into the next room's, as one ceiling.
    */
   ceilingBreaks?: number[]
-  /** An outdoor space: a railing (or nothing) instead of walls, none where it meets the building, and no ceiling. */
+  /** Along the foot of its walls: as usual there if left out (see model/skirting). */
+  skirting?: Skirting
+  /** An outdoor space: a railing (or nothing) instead of walls, none where it meets the building. */
   kind?: OutdoorKind
+  /** An outdoor space: whether there's a ceiling over it (a balcony has one if left out, a terrace doesn't: see isCovered). */
+  covered?: boolean
   railing?: Railing
   /** Items with the same group id are selected and moved together. */
   groupId?: string
+}
+
+/**
+ * How skirting's fitted: a board on the wall; level with the wall's face, under a fine shadow line; none, the wall
+ * stopping short of the floor over a shadow gap (a metal profile); or nothing at all.
+ */
+export type SkirtingStyle = 'on' | 'level' | 'gap' | 'none'
+
+export interface Skirting {
+  style?: SkirtingStyle
+  /** What it's made of: strips of the floor's own finish, a painted board, wood, stone or metal. */
+  of?: 'floor' | 'paint' | 'wood' | 'stone' | 'metal'
+  /** Painted or wood: its color. */
+  color?: string
+  /** Stone: which (a worktop's id). */
+  top?: string
+  /** Metal (and a shadow gap's profile): which (see METALS). */
+  metal?: string
+  /** How high it is (cm). */
+  height?: number
+}
+
+/**
+ * What the floor in a doorway is: the rooms' floors running on till they meet, with nothing over the joint; a slab
+ * across it; or a metal strip where the two floors meet, set in between the tiles or fixed over them.
+ */
+export type ThresholdKind = 'floor' | 'slab' | 'strip' | 'cover'
+
+export interface Threshold {
+  kind: ThresholdKind
+  /** A slab: of which stone (or wood), a worktop's id. */
+  top?: string
+  /** A slab: how far it stands up over the floors (cm); level with them if left out. */
+  raise?: number
+  /** A strip: which metal (see METALS). */
+  metal?: string
 }
 
 export type OutdoorKind = 'balcony' | 'terrace'
@@ -470,6 +510,8 @@ export interface PlanSymbol {
    * dark felt if left out; open battens, fluted, or wide: see SLAT_LOOKS).
    */
   slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' }
+  /** Doors, openings and windows down to the floor: the floor in them, as usual there if left out (see model/thresholds). */
+  threshold?: Threshold
   /** Kitchen upper cabinets: glass doors or open shelves instead of solid doors. */
   fronts?: 'glass' | 'open'
   /**

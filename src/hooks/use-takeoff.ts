@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 import { t } from '@/i18n'
-import { finishOf, GLOSS } from '@/model/finishes'
+import { FINISHES, finishOf, GLOSS } from '@/model/finishes'
+import { SKIRTING_WHITE, SKIRTING_WOODS } from '@/model/skirting'
+import type { SkirtingLook } from '@/model/skirting'
 import { SHELF_STONE, takeoff } from '@/model/takeoff'
 import { WORKTOPS } from '@/model/symbols'
 import type { TakeoffPart, TakeoffPlace } from '@/model/takeoff'
@@ -31,6 +33,18 @@ export function finishLabel(surface: Surface | undefined, place: TakeoffPlace, i
   const size = f.size && (kind === 'tile' || kind === 'plank') ? ` · ${f.size[0]}×${f.size[1]}` : ''
   const gloss = f.gloss ? ` · ${t(GLOSS[f.gloss].name)}` : ''
   return { name: t(f.def.name), detail: `${what}${size}${gloss}${f.design && !photo ? ` · ${t(f.design.name)}` : ''}` }
+}
+
+/** What skirting's made of, and which. */
+export function skirtingName(look: SkirtingLook, images?: ProjectImage[]) {
+  if (look.surface) {
+    const f = finishLabel(look.surface, 'floor', images)
+    return `${f.name} · ${f.detail}`
+  }
+  if (look.stone) return t(look.stone.name)
+  if (look.metal) return t(look.metal.name)
+  const known = [{ name: 'White', hex: SKIRTING_WHITE }, ...(look.of === 'wood' ? SKIRTING_WOODS : FINISHES.paint.colors)].find((c) => c.hex.toLowerCase() === look.color?.toLowerCase())
+  return `${look.of === 'wood' ? t('Wood') : t('Painted')} · ${t(known?.name ?? 'Custom color')}`
 }
 
 /** What a stone's called (a worktop's, or the light stone shelves are made of). */

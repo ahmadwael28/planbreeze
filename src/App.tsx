@@ -56,6 +56,7 @@ import { ShareDialog } from '@/components/ShareDialog'
 import { VisibilityMenu } from '@/components/VisibilityMenu'
 import { TracingControl } from '@/components/TracingControl'
 import { t, useLang } from '@/i18n'
+import { shortcutKey } from '@/utils/keys'
 
 // Handy for debugging in the browser console during development.
 if (import.meta.env.DEV) {
@@ -132,7 +133,7 @@ function useKeyboardShortcuts() {
       if (target?.closest('input, textarea, select, [role="dialog"], [role="menu"], [role="listbox"]')) return
       const st = useEditor.getState()
       const mod = e.ctrlKey || e.metaKey
-      const k = e.key.toLowerCase()
+      const k = shortcutKey(e)
       const is2d = st.viewMode === '2d'
 
       if (mod && k === 'z') {
@@ -165,7 +166,7 @@ function useKeyboardShortcuts() {
         pasteClipboard()
         return
       }
-      if (mod && k === 'a' && is2d) {
+      if (mod && k === 'a') {
         e.preventDefault()
         selectAll()
         return

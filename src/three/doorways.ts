@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { wallFaces } from '@/model/doors'
 import { inwardNormal, pointInPolygon, signedArea } from '@/model/geometry'
-import { isOutdoor, symbolPose } from '@/model/project'
+import { isCovered, isOutdoor, railingRuns, symbolPose } from '@/model/project'
 import { SYMBOL_MAP } from '@/model/symbols'
 import type { Floor, PlanSymbol, Point, Room } from '@/model/types'
 import type { Doorway } from './lamps'
@@ -18,7 +18,13 @@ const STEP = 10
 export function openSides(floor: Floor, base: number): Doorway[] {
   const out: Doorway[] = []
   for (const room of floor.rooms) {
-    if (isOutdoor(room)) continue
+    if (isOutdoor(room)) {
+      // A covered balcony's a room that's open to the outside over its railing (through one of glass or bars, too).
+      const { style = 'glass', height = 105 } = room.railing ?? {}
+      const bottom = base + (style === 'solid' ? height : 0)
+      for (const { a, b } of isCovered(room) ? railingRuns(room, floor.rooms) : []) out.push({ rooms: [room.id, null], a: seen(a), b: seen(b), bottom: bottom * CM, top: (base + floor.height) * CM })
+      continue
+    }
     const inward = signedArea(room.points)
     for (const i of room.openEdges ?? []) {
       const a = room.points[i]
@@ -104,8 +110,8 @@ export function wayThrough(sym: PlanSymbol, floor: Floor, base: number, obj?: TH
   }
 }
 
-/** A room's id, unless it's outside (a balcony, a garden). */
-const indoors = (r: Room | undefined | null) => (r && !isOutdoor(r) ? r.id : null)
+/** A room's id, unless it's outside: under the open sky (a terrace), or no room at all. */
+const indoors = (r: Room | undefined | null) => (r && isCovered(r) ? r.id : null)
 
 const seen = (p: Point) => ({ x: p.x * CM, z: p.y * CM })
 

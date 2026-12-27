@@ -6,10 +6,11 @@
 import { finishOf } from '@/model/finishes'
 import type { Place } from '@/model/finishes'
 import type { Project, Surface } from '@/model/types'
+import { skirtingOf } from '@/model/skirting'
+import { usualFloor } from '@/model/usualFloor'
 import { drawJob } from './drawTextures'
 import type { Drawing, Feel, Job } from './drawTextures'
 import { knowMiddle } from './middles'
-import { usualFloor } from './usualFloor'
 
 /** A drawing on canvases, for textures. */
 export interface Canvases {
@@ -85,6 +86,7 @@ export function drawAhead(project: Project, photo: (s: Surface) => HTMLImageElem
   for (const floor of project.floors) {
     for (const room of floor.rooms) {
       surface(room.floor ?? usualFloor(room, floor), 'floor')
+      surface(skirtingOf(room, floor).surface, 'wall')
       for (const s of [room.walls, ...(room.wallFinishes ?? [])]) surface(s, 'wall')
     }
   }

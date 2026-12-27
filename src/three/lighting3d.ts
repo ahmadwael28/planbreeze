@@ -9,7 +9,7 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, signedArea } from '@/model/geometry'
 import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, gapOf, LED_OFF, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
-import { symbolPose } from '@/model/project'
+import { isCovered, isOutdoor, overRailing, symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
 import type { FixtureKind } from '@/model/symbols'
 import type { Floor, PlanSymbol, Point, Room } from '@/model/types'
@@ -88,13 +88,15 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
   // A level of ceiling, less the stairs going up through it (`openings`).
   const level = (outer: Point[], holes: Point[][], y: number) => cutOut(outer, holes, openings).map((p) => ceilingPlane(p.outer, p.holes, y))
   for (const plain of floor.rooms) {
-    // Balconies are open to the sky.
-    if (plain.points.length < 3 || plain.kind) continue
+    // (A terrace is open to the sky, and a balcony that's set so.)
+    if (plain.points.length < 3 || !isCovered(plain)) continue
     // Around the columns in its walls.
     const room = ceilingRoom(plain, floor)
     const c = room.ceiling
     const geos: THREE.BufferGeometry[] = []
     painted.set(plain, geos)
+    // A balcony's slab goes on over its railing, to the edge of the one above.
+    for (const strip of isOutdoor(plain) ? overRailing(plain, floor.rooms) : []) geos.push(...level(strip, [], H - 0.2))
     // Shadow gaps: the ceiling that meets the wall stops short of it, leaving a dark groove. Curtain pockets: it stops
     // further short, leaving a pocket up to the slab for the curtain track.
     const gaps = room.shadowGaps?.filter((i) => i < room.points.length) ?? []

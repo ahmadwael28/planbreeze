@@ -7,7 +7,7 @@
 import { leavesOf, openNow } from './curtains'
 import { bbox, pointInPolygon, projectOnSegment } from './geometry'
 import { ceilingHeightAt, ROOM_LIGHTS } from './lighting'
-import { symbolPose } from './project'
+import { isCovered, symbolPose } from './project'
 import { heightsOf } from './stacking'
 import { SYMBOL_MAP } from './symbols'
 import type { Floor, PlanSymbol, Point, Room } from './types'
@@ -222,7 +222,7 @@ export function itemView(sym: PlanSymbol, floor: Floor, lens: { h: number; v: nu
     for (let x = b.minX + step / 2; x < b.maxX; x += step) {
       for (let y = b.minY + step / 2; y < b.maxY; y += step) {
         if (room ? !pointInPolygon({ x, y }, room.points) : floor.rooms.some((r) => pointInPolygon({ x, y }, r.points))) continue
-        const top = room?.kind ? Infinity : ceilingHeightAt(floor, { x, y }) - 20
+        const top = room && !isCovered(room) ? Infinity : ceilingHeightAt(floor, { x, y }) - 20
         for (const [h, against] of EYES) {
           if (h > top) continue
           const s = score({ x, y, h }, against, clear, least)

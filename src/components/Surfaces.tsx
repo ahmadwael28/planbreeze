@@ -3,6 +3,7 @@ import { BrickWall, ChevronRight, Gem, Grid2x2, PanelTop } from 'lucide-react'
 import { t } from '@/i18n'
 import { finishLabel, stoneName, useTakeoff } from '@/hooks/use-takeoff'
 import { cn } from '@/lib/utils'
+import { isCovered } from '@/model/project'
 import { roomBreakdown, roomSurfaces } from '@/model/takeoff'
 import type { TakeoffPart } from '@/model/takeoff'
 import type { Room, Units } from '@/model/types'
@@ -54,12 +55,8 @@ export function RoomSurfaces({ room, units }: { room: Room; units: Units }) {
   const s = roomSurfaces(parts, room.id)
   const rows: [string, number][] = [
     [t('Floor'), s.floor],
-    ...(room.kind
-      ? []
-      : ([
-          [t('Walls'), s.walls],
-          [t('Ceiling'), s.ceiling],
-        ] as [string, number][])),
+    ...(room.kind ? [] : ([[t('Walls'), s.walls]] as [string, number][])),
+    ...(isCovered(room) ? ([[t('Ceiling'), s.ceiling]] as [string, number][]) : []),
   ]
   return (
     <div className="space-y-2">

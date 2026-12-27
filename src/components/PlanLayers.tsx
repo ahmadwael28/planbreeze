@@ -24,6 +24,8 @@ import { floorOrigin } from '@/model/divide'
 import { bottomUp } from '@/model/stacking'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { shortSwitchLabel, switchRoom } from '@/model/switches'
+import { metalOf } from '@/model/metals'
+import { hasThreshold, STRIPS, thresholdOf, thresholdStone } from '@/model/thresholds'
 import type { PlanTheme } from '@/model/theme'
 import { formatArea, formatLength } from '@/model/units'
 import type { Dimension, Floor, PlanLayer, PlanSymbol, Point, ProjectImage, Room, Units } from '@/model/types'
@@ -370,6 +372,33 @@ function WallFinishes({ room, floor, theme, images }: { room: Room; floor: Floor
               strokeWidth={0.6}
               vectorEffect="non-scaling-stroke"
             />
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
+/**
+ * The floor in the doorways on the plan, over their gaps in the walls: a threshold's slab in its stone, from face to face
+ * of the wall; a metal strip, along the joint. (Where the floors only meet there's nothing to show.)
+ */
+function Thresholds({ floor, theme, fade }: { floor: Floor; theme: PlanTheme; fade: (s: PlanSymbol) => boolean }) {
+  return (
+    <g pointerEvents="none">
+      {floor.symbols.filter(hasThreshold).map((sym) => {
+        const th = thresholdOf(sym, floor)
+        if (th.kind === 'floor') return null
+        const pose = symbolPose(sym, floor.rooms)
+        const deep = pose.wallThickness ?? sym.depth
+        const w = sym.width
+        return (
+          <g key={sym.id} transform={`translate(${pose.x},${pose.y}) rotate(${pose.rotation})`} opacity={fade(sym) ? FADE : undefined}>
+            {th.kind === 'slab' ? (
+              <rect x={-w / 2} y={-deep / 2} width={w} height={deep} fill={thresholdStone(th).color} fillOpacity={0.55} stroke={theme.ink} strokeOpacity={0.5} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+            ) : (
+              <line x1={-w / 2} y1={0} x2={w / 2} y2={0} stroke={metalOf(th.metal).hex} strokeWidth={STRIPS[th.kind].wide} />
+            )}
           </g>
         )
       })}
@@ -836,6 +865,7 @@ export function PlanLayers({
             <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} />
           ))}
       </g>
+      <Thresholds floor={floor} theme={theme} fade={fade} />
       {/*
         Beams overhead: dashed, over what's on the floor, as plans draw what's overhead, picked by their outline and centre
         line so what's under them still can be; the picked one anywhere in it (to drag it), lights, labels and dimensions
