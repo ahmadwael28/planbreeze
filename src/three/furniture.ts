@@ -47,7 +47,7 @@ import { openSides } from '@/model/guides'
 import type { Side } from '@/model/guides'
 import { personLook, restOn } from '@/model/people'
 import { nicheDepth } from '@/model/walls'
-import { BENCH_TOP, FLOATING_BENCH, TILED_VANITY, VANITY_TOP } from '@/model/built'
+import { BENCH_TOP, FLOATING_BENCH, vanityClear, VANITY_TOP } from '@/model/built'
 import { tiledBasin, vanityBasin, wallSpout } from '@/model/vanity'
 import { worktopMaterial } from './worktops'
 import {
@@ -65,6 +65,8 @@ import {
   styleOf,
   vanityMirror,
   vanityLight,
+  vanityUnderlit,
+  windowSashes,
   vanityMirrors,
   vanitySinks,
   WASHER_BAY,
@@ -1639,6 +1641,8 @@ export interface CabinetLeds {
   spots: { x: number; y: number; z: number; angle: number; intensity: number }[]
   /** Glowing parts of other shapes (a band in a mirror's glass). */
   lenses?: THREE.BufferGeometry[]
+  /** The front of a strip's profile, hiding it from the room. */
+  trims?: THREE.BufferGeometry[]
   /** Soft glows on what's behind them (a backlit mirror's halo on the wall): where, and how they fade. */
   halos?: { geo: THREE.BufferGeometry; map: THREE.Texture }[]
 }
@@ -1695,11 +1699,27 @@ function haloMap(shape: MirrorShape, w: number, h: number, spread: number) {
   return map
 }
 
-/** A niche's strip, at its front edge under its top: down and back into it. */
-const IN_NICHE: [number, number, number] = [0, -1, -0.45]
-const NICHE_LED = 1.5
-/** As far as it lights: a little past the niche's sill. */
-const nicheReach = (h: number) => Math.max(45, h * 1.5)
+/** A niche's strip: how strong it is, and how high the front of its profile hides it (cm). */
+const NICHE_LED = 2.4
+const NICHE_TRIM = 1.7
+
+/**
+ * The strips of niches `w` wide, each from `a` up to `b`, their backs at `back` and `deep` cm in from the front: in the
+ * innermost corner, under the top against the back, behind the front of its profile. So it's not seen from the room,
+ * and washes down the back and over what stands there.
+ */
+function nicheLeds(w: number, niches: [number, number][], back: number, deep: number): CabinetLeds {
+  const off = Math.min(2.4, deep * 0.4)
+  return {
+    strips: niches.flatMap(([a, b]) => [
+      { x: 0, y: b - 0.7, z: back + off * 0.45, len: w - 1, axis: 'x' as const, candela: 0 },
+      // (As far as it lights: a little past the niche's sill.)
+      { x: 0, y: b - 1, z: back + off, len: w - 1, axis: 'x' as const, way: [0, -1, -0.12] as [number, number, number], candela: NICHE_LED, reach: Math.max(45, (b - a) * 1.5), unseen: true },
+    ]),
+    spots: [],
+    trims: niches.map(([, b]) => new THREE.BoxGeometry(w - 0.4, NICHE_TRIM, 0.3).translate(0, b - NICHE_TRIM / 2, back + off + 0.4)),
+  }
+}
 
 export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): CabinetLeds | null {
   const { width: w, depth: d, height: h } = sym
@@ -1735,21 +1755,22 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     return { strips: xs.map((x) => ({ x, y: -0.5, z, len: 5, axis: 'x' as const, candela: 0 })), spots: xs.map((x) => ({ x, y: -1, z, angle: 0.9, intensity: 3 })) }
   }
   if (sym.type === 'alcove-niche') {
-    // Along the top of each niche (under the ceiling), at the front, lighting what stands in it.
-    const open = alcoveOpenings(sym, ceilingH)
-    return {
-      strips: open.map(([a, b]) => ({ x: 0, y: b - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x' as const, way: IN_NICHE, candela: NICHE_LED, reach: nicheReach(b - a) })),
-      spots: [],
-    }
+    // (Each open back to the wall, which may come in a little past its back.)
+    return nicheLeds(w, alcoveOpenings(sym, ceilingH), -d / 2 + Math.max(0, -wallGap), d + Math.min(0, wallGap))
   }
   if (NICHES.has(sym.type)) {
-    // Along the top of the recess, lighting what stands in it.
     const r = nicheDepth(d)
-    return { strips: [{ x: 0, y: h - 1.2, z: d / 2 - 1.5, len: w - 2, axis: 'x', way: r > 5 ? IN_NICHE : undefined, candela: NICHE_LED, reach: nicheReach(h) }], spots: [] }
+    return nicheLeds(w, [[0, h]], d / 2 - r + 0.3, r)
   }
   if (sym.type === 'bath-vanity') {
+    // Under the unit: over the floor, or in front of its plinth. (With no more than a light there, that's all of it.)
+    const clear = vanityUnderlit(sym) ? vanityClear(sym) : 0
+    const unit = vanitySinks(sym)
+    const below: CabinetLeds['strips'] = clear
+      ? [{ x: (unit.x0 + unit.x1) / 2, y: clear - 0.5, z: sym.onFloor && styleOf(sym) !== 'shaker' && styleOf(sym) !== 'open' ? d / 2 - 5 : -d * 0.1, len: unit.x1 - unit.x0 - 8, axis: 'x', candela: 2.6, reach: 130 }]
+      : []
     // On the wall over it (where it's really hung: see bathVanity): a halo round the mirror or cabinet, a band in the
-    // mirror's glass, a bar over it, or a strip under the cabinet; with nothing there, under a wall-hung vanity.
+    // mirror's glass, a bar over it, or a strip under the cabinet.
     const wallZ = -d / 2 - wallGap
     const mirrors = vanityMirrors(sym, ceilingH)
     const light = vanityLight(sym)
@@ -1759,7 +1780,7 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     if (light === 'back') {
       const spread = 34
       return {
-        strips: under(wallZ + 2),
+        strips: [...below, ...under(wallZ + 2)],
         spots: [],
         halos: mirrors.map((m) => ({
           geo: new THREE.PlaneGeometry(m.w + 2 * spread, m.h + 2 * spread).translate(m.x, m.y + m.h / 2, wallZ + 1.2),
@@ -1769,20 +1790,19 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     }
     if (light === 'front') {
       const z = wallZ + mirrorOff(sym) + 0.7
-      return { strips: [...under(z + 1.5), ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h - 4, z: z + 0.5, len: m.w * 0.8, axis: 'x' as const, way: [0, 0, 1] as [number, number, number], candela: 1.6, reach: 400, unseen: true }))], spots: [], lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)) }
+      return { strips: [...below, ...under(z + 1.5), ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h - 4, z: z + 0.5, len: m.w * 0.8, axis: 'x' as const, way: [0, 0, 1] as [number, number, number], candela: 1.6, reach: 400, unseen: true }))], spots: [], lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)) }
     }
     if (light === 'bar') {
       return {
-        strips: mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const, way: [0, -1, 0.7] as [number, number, number], candela: 3, reach: 400 })),
+        strips: [...below, ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const, way: [0, -1, 0.7] as [number, number, number], candela: 3, reach: 400 }))],
         spots: [],
       }
     }
-    if (mirrors.length) {
+    if (light === 'under' && mirrors.length) {
       const [m] = mirrors
-      return { strips: [{ x: m.x, y: m.y - 0.5, z: wallZ + 11, len: m.w - 8, axis: 'x' }], spots: [] }
+      return { strips: [...below, { x: m.x, y: m.y - 0.5, z: wallZ + 11, len: m.w - 8, axis: 'x' }], spots: [] }
     }
-    const bottom = styleOf(sym) === 'open' ? 18 : sym.onFloor ? 10 : 30
-    return { strips: [{ x: 0, y: bottom - 0.5, z: d / 2 - 6, len: w - 8, axis: 'x', reach: 90 }], spots: [] }
+    return { strips: below, spots: [] }
   }
   if (sym.type === 'dressing-table') {
     // Around the mirror (its bulbs, for Hollywood style), lighting the face in front of it.
@@ -2918,7 +2938,7 @@ function bathVanity(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ga
   const rect = sym.sinkShape === 'rect'
   const open = style === 'open'
   const top = VANITY_TOP
-  const bottom = open ? 0 : sym.onFloor ? (style === 'shaker' ? 14 : 10) : 30
+  const bottom = open ? 0 : vanityClear(sym)
   const cx = (s.x0 + s.x1) / 2
   const cw = s.x1 - s.x0
   const r = style === 'curved' ? Math.min(d * 0.45, 22, w / 4) : 0
@@ -2929,7 +2949,7 @@ function bathVanity(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ga
   if (tiled) {
     // Plain here: tiled like the wall it's against when that has a finish.
     const plain = k.q(WALL_WHITE, 'satin')
-    const y0 = sym.onFloor ? 0 : Math.max(0, (tb ? h : h - top) - TILED_VANITY)
+    const y0 = bottom
     if (tb) {
       // Its top tiled too: the block up to the basin's bottom, a slab over it with the basin's opening, and a slot along
       // the back of the basin's bottom to drain it.
@@ -4424,26 +4444,59 @@ function aluSliding(k: Kit, w: number, h: number, wallT: number, alu: Mat, glass
   return g
 }
 
-function windowUnit(k: Kit, w: number, h: number, wallT: number, glass: Mat, wide: boolean) {
+/**
+ * A window, its inside toward +z: its sashes in their frame, opening as chosen (see windowSashes). Hinged ones turn out
+ * of the room, clear of curtains and what stands at the window; sliding ones run on two tracks, the room's side over the other.
+ */
+function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number) {
   const g = new THREE.Group()
-  const frame = k.q(COLORS.frame, 'satin')
-  const f = 6
-  const fd = 7
+  const color = frameOf(sym)
+  const frame = k.q(color?.hex ?? COLORS.frame, color?.metal ? 'metal' : 'satin')
+  const chrome = k.q(COLORS.chrome, 'chrome')
+  const glass = k.glass()
+  const { sliding: slides, n } = windowSashes(sym)
+  const f = slides ? 4.5 : 6
+  const fd = slides ? Math.max(7, Math.min(wallT, 9)) : 7
   for (const s of [-1, 1]) g.add(box(f, h, fd, s * (w / 2 - f / 2), 0, 0, frame))
   g.add(box(w, f, fd, 0, 0, 0, frame))
   g.add(box(w, f, fd, 0, h - f, 0, frame))
-  const sashes = wide || w >= 110 ? 2 : 1
-  if (sashes === 2) g.add(box(f, h, fd, 0, 0, 0, frame))
-  const inner = (w - f * (sashes + 1)) / sashes
-  for (let i = 0; i < sashes; i++) {
-    const x = -w / 2 + f + inner / 2 + i * (inner + f)
-    // Sash frame around the glass.
-    for (const s of [-1, 1]) g.add(box(3.5, h - 2 * f, 4.5, x + s * (inner / 2 - 1.75), f, 1, frame))
-    for (const y of [f, h - f - 3.5]) g.add(box(inner, 3.5, 4.5, x, y, 1, frame))
-    g.add(box(inner - 7, h - 2 * f - 7, 0.8, x, f + 3.5, 1, glass))
-    // Handle on the inside, by the middle post.
-    const hx = sashes === 2 ? (i === 0 ? x + inner / 2 - 4 : x - inner / 2 + 4) : x + inner / 2 - 4
-    g.add(box(1.4, 11, 1.6, hx, h / 2 - 6, 4.2, k.q(COLORS.chrome, 'chrome')))
+  /** A sash round its glass, `st` its frame's width, with what opens it at one side of it. */
+  const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number) => {
+    for (const s of [-1, 1]) p.add(box(st, h - 2 * f, t, x + s * (sw / 2 - st / 2), f, z, frame))
+    for (const y of [f, h - f - st]) p.add(box(sw - 2 * st, st, t, x, y, z, frame))
+    p.add(box(sw - 2 * st, h - 2 * f - 2 * st, 0.8, x, f + st, z, glass))
+    if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), h / 2 - 6, z + t / 2 + 0.8, chrome))
+  }
+  if (slides) {
+    const track = 1.9
+    const pw = (w - 2 * f) / n
+    const over = 2.2
+    for (let i = 0; i < n; i++) {
+      // The one on the room's side runs over the one beside it: over the first of two; of four, the middle two apart.
+      const runs = n === 2 ? i === 1 : i === 1 || i === 2
+      const way = n === 2 || i === 1 ? -1 : 1
+      const x = -w / 2 + f + (i + 0.5) * pw
+      // Each laps the one beside it a little.
+      const [from, to] = [x - pw / 2 - (i ? over : 0), x + pw / 2 + (i < n - 1 ? over : 0)]
+      const build = (p: THREE.Group) => sash(p, (from + to) / 2, runs ? track : -track, to - from, 4.4, 3, runs ? -way : 0)
+      if (runs) g.add(sliding(way * (pw - over), build))
+      else {
+        const still = fixedPanel()
+        build(still)
+        g.add(still)
+      }
+    }
+  } else {
+    const inner = (w - f * (n + 1)) / n
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + f + inner / 2 + i * (inner + f)
+      if (i) g.add(box(f, h, fd, x - inner / 2 - f / 2, 0, 0, frame))
+      // Hinged at the outer side of a pair.
+      const side = i % 2 || (n > 1 && i === n - 1) ? 1 : -1
+      const leaf = new THREE.Group()
+      sash(leaf, x, 1, inner, 3.5, 4.5, -side)
+      g.add(turning(leaf, { x: x + (side * inner) / 2, z: -1.25 }, (-side * 80 * Math.PI) / 180))
+    }
   }
   g.add(rbox(w + 8, 3, wallT / 2 + 4, 0.8, 0, -3, wallT / 4 + 2, k.q(COLORS.white, 'satin'))) // inside sill
   g.add(box(w + 4, 3, wallT / 2 + 4, 0, -4, -(wallT / 4 + 2), k.q(COLORS.stone, 'satin'))) // outside sill
@@ -4572,7 +4625,7 @@ export function symbolModel(
     }
     case 'window':
     case 'window-wide':
-      g = windowUnit(k, w, h, wallT, k.glass(), sym.type === 'window-wide')
+      g = windowUnit(k, sym, w, h, wallT)
       break
     case 'sofa':
       // Longer sofas get more seats; arms and back keep their size.
@@ -4833,5 +4886,5 @@ export function symbolModel(
     default:
       if (hasDef) g.add(rbox(w, h || 50, d, 2, 0, 0, 0, k.q(COLORS.fabric2)))
   }
-  return g.children.length ? compactModel(g, sym.type.startsWith('door') ? wallT : undefined) : g
+  return g.children.length ? compactModel(g, sym.type.startsWith('door') || sym.type.startsWith('window') ? wallT : undefined) : g
 }

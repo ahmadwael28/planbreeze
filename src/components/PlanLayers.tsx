@@ -18,7 +18,7 @@ import { openSides } from '@/model/guides'
 import { columnBoxes, inShowersWay, showerRuns } from '@/model/shower'
 import { aroundColumns, developed, wallColumns } from '@/model/developed'
 import { cellRect, hasMix, parseKey, tileGrid, tileIndex, tileStyle } from '@/model/tiles'
-import { ceilingLight, ceilingRoom, ceilingZones, coveRuns, nearestOnStrip, onCeilingJoin, pocketWidth, SHADOW_GAP, WIRE_COLORS } from '@/model/lighting'
+import { ceilingLight, ceilingRoom, ceilingZones, coveRuns, lightHex, nearestOnStrip, onCeilingJoin, pocketWidth, SHADOW_GAP, WIRE_COLORS } from '@/model/lighting'
 import { dimensionPoints, isOpen, isOutdoor, railingRuns, roomOuter, symbolPose } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
 import { bottomUp } from '@/model/stacking'
@@ -557,6 +557,32 @@ function wireEnd(sym: PlanSymbol, floor: Floor, from: Point): Point {
   return symbolPose(sym, floor.rooms)
 }
 
+/**
+ * The lights built into items (niches, cabinets, mirrors, vanities) in the ceiling plan, where the items themselves are
+ * faded and can't be picked: each one's outline and a lamp in it, to pick it by, or to wire it to a switch.
+ */
+function BuiltInLights({ floor, lights, scale, theme, forPrint }: { floor: Floor; lights: PlanSymbol[]; scale: number; theme: PlanTheme; forPrint?: boolean }) {
+  const r = 5.5 / scale
+  return (
+    <g>
+      {lights.map((s) => {
+        const pose = symbolPose(s, floor.rooms)
+        const depth = pose.wallThickness ?? s.depth
+        const color = lightHex(s.light)
+        return (
+          <g key={s.id} data-kind="symbol" data-id={s.id} transform={`translate(${pose.x},${pose.y}) rotate(${pose.rotation})`} style={forPrint ? undefined : { cursor: 'pointer' }}>
+            <rect x={-s.width / 2} y={-depth / 2} width={s.width} height={depth} fill={color} fillOpacity={0.22} stroke="#f59e0b" strokeWidth={1.2} strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+            {/* Easy to hit, however small it's drawn. */}
+            {!forPrint && <circle r={r * 2} fill="transparent" />}
+            <circle r={r} fill={color} stroke={theme.ink} strokeWidth={1.2} vectorEffect="non-scaling-stroke" />
+            <path d={[0, 1, 2, 3].map((k) => `M${Math.cos((k * Math.PI) / 4) * r},${Math.sin((k * Math.PI) / 4) * r}L${-Math.cos((k * Math.PI) / 4) * r},${-Math.sin((k * Math.PI) / 4) * r}`).filter((_, k) => k % 2).join('')} stroke={theme.ink} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
 function Wiring({ floor, scale, activeSwitch }: { floor: Floor; scale: number; activeSwitch?: string | null }) {
   const switches = floor.symbols.filter((s) => s.type === 'switch')
   const byId = new Map(floor.symbols.map((s) => [s.id, s]))
@@ -835,6 +861,11 @@ export function PlanLayers({
           <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} />
         ))}
       </g>
+      {lighting && (
+        <g opacity={fadedSet.has('Lighting') ? FADE : undefined} pointerEvents={fadedSet.has('Lighting') ? 'none' : undefined}>
+          <BuiltInLights floor={floor} lights={floor.symbols.filter((s) => s.led && !isFixture(s))} scale={scale} theme={theme} forPrint={forPrint} />
+        </g>
+      )}
       {lighting && (
         <g opacity={fadedSet.has('Lighting') ? FADE : undefined}>
           <Wiring floor={floor} scale={scale} activeSwitch={activeSwitch} />

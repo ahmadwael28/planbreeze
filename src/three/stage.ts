@@ -17,6 +17,8 @@ import { Lamps, openness, placeOf, sightLines } from './lamps'
 import type { Doorway, VirtualLight } from './lamps'
 import { Mirrors } from './mirrors'
 import type { Through } from './mirrors'
+import { besides } from './oneSpace'
+import { Outline } from './outline'
 import { Governor, QUALITY, ratioFor } from './quality'
 import type { Quality, QualitySetting, Tier } from './quality'
 import { RoomLight } from './roomLight'
@@ -65,6 +67,7 @@ export class Stage {
   private drawn: Drawn | null = null
   private clock: ChipClock
   private mirrors: Mirrors
+  private outline = new Outline()
   private governor: Governor
   private setting: QualitySetting = 'auto'
   private content: THREE.Object3D | null = null
@@ -126,7 +129,7 @@ export class Stage {
     this.light.finely = this.q.film
     this.light.onTaking = (count, take) => this.clock.time('probe', count, take)
     this.light.onCapture = (taking) => {
-      // The blue of what's selected isn't light in the room, and lamps' own glass is counted with their light.
+      // Lamps' own glass is counted with their light.
       this.drawn?.plain(taking)
       this.lamps.glass(!taking)
       this.mirrors.hide(taking)
@@ -462,15 +465,17 @@ export class Stage {
     this.film.restart()
   }
 
-  /** Pick out these of the built scene's meshes in blue (none: nothing). */
-  highlight(meshes: THREE.Mesh[]) {
-    this.mirrors.hide(true)
-    this.drawn?.highlight(meshes)
+  /** Show these of the built scene's meshes as selected (none: nothing; see outline). `anew`: they've just been picked. */
+  highlight(meshes: THREE.Mesh[], anew = false) {
+    this.outline.set(meshes, anew)
   }
 
   private setRooms() {
     if (!this.content) return
-    this.light.setRooms((this.content.userData.litRooms ?? []) as LitRoom[], this.box, this.canProbe ? this.q.probes : 0, this.q.env)
+    const { litRooms = [], doorways = [] } = this.content.userData as { litRooms?: LitRoom[]; doorways?: Doorway[] }
+    const beside = besides(litRooms, doorways)
+    this.light.setRooms(litRooms, this.box, this.canProbe ? this.q.probes : 0, this.q.env, beside)
+    this.lamps.setBesides(beside)
     this.setAmbient()
   }
 
@@ -612,7 +617,7 @@ export class Stage {
 
   /** More to do though nothing moves: light still bouncing, or a still picture being refined. */
   get busy() {
-    return this.preparing || this.light.busy || this.film.developing || this.wondering || this.lamps.due
+    return this.preparing || this.light.busy || this.film.developing || this.wondering || this.lamps.due || this.outline.moving
   }
 
   /** There's something to show, at least of the simplified copy. */
@@ -642,6 +647,7 @@ export class Stage {
     const still = !moved && !lit
     if (this.wondering) this.wondered++
     this.clock.time(this.frameName, 1, () => this.draw(still, dt, moving))
+    this.outline.render(this.renderer, this.camera, this.film.depth, moved || moving, dt)
     // (Where the chip can be asked it costs nothing, and it's asked every time: it may have been dozing the last.)
     if (still && this.setting === 'auto' && !this.next && this.light.settled && (this.clock.works || this.timedFor !== this.tier)) {
       const ms = this.clock.works ? this.clock.of('frame 1', 12) : this.time()
@@ -730,6 +736,7 @@ export class Stage {
   dispose() {
     this.asked++
     this.film.dispose()
+    this.outline.dispose()
     this.light.dispose()
     this.copy.dispose()
     this.drawn?.dispose()

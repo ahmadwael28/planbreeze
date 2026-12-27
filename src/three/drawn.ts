@@ -31,8 +31,11 @@ export interface Part {
   faces?: { way: Doorway; side: 1 | -1 }
 }
 
-/** Gives a material the light of a room (see RoomLight.light). */
-export type Lighter = (material: THREE.MeshStandardMaterial, room: string | null, like: THREE.Material) => void
+/** Gives a material the light of a room (see RoomLight.light). `mixes`: with the next one's, near an open side. */
+export type Lighter = ((material: THREE.MeshStandardMaterial, room: string | null, like?: THREE.Material, mixes?: boolean) => void) & {
+  /** Whether a mesh of a room is so near an open side that it takes some of the next room's light (left out: whether anything there is). */
+  mixes?: (room: string | null, mesh?: THREE.Mesh) => boolean
+}
 
 interface Switched {
   lightHandles?: { emissive: THREE.Material[] }[]
@@ -269,6 +272,8 @@ interface Batch {
   receives: boolean
   double: boolean
   detail: boolean
+  /** Near an open side: with a shader that takes a tenth longer, so what isn't is drawn without. */
+  mixes: boolean
   parts: Part[]
 }
 
@@ -321,8 +326,6 @@ function whiteFor(corners: number) {
   return white
 }
 
-/** What's picked out shows this strongly in blue. */
-const HIGHLIGHT = 0.3
 
 /** Drawn first of all: only how far things are, so what's hidden behind others isn't lit and colored for nothing. */
 const depthOnly = { colorWrite: false, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 4 }
@@ -353,9 +356,6 @@ export class Drawn {
   private depth: THREE.Mesh[] = []
   private made: (THREE.BufferGeometry | THREE.Material)[] = []
   private poured = new Map<string | null, Poured>()
-  /** What's picked out (see `highlight`), and which part of it each is. */
-  private picked: THREE.Mesh[] = []
-  private blues: { mesh: THREE.Mesh; back: THREE.Material | null; material: THREE.MeshStandardMaterial }[] = []
 
   /** `last`: what was drawn until now. Its rooms that are still the same are taken over, not poured again. */
   constructor(content: THREE.Object3D, roomOf: (at: THREE.Vector3) => string | null, light: Lighter, last?: Drawn | null) {
@@ -378,11 +378,12 @@ export class Drawn {
       let kind = kinds.get(p.material)
       if (!kind) kinds.set(p.material, (kind = kindOf(p.material)))
       const { castShadow: casts, receiveShadow: receives } = p.mesh
-      const key = `${kind}|${casts}|${receives}|${p.detail}`
+      const mixes = !!light.mixes?.(p.room, p.mesh)
+      const key = `${kind}|${casts}|${receives}|${p.detail}|${mixes}`
       let batches = rooms.get(p.room)
       if (!batches) rooms.set(p.room, (batches = new Map()))
       let b = batches.get(key)
-      if (!b) batches.set(key, (b = { room: p.room, material: p.material, casts, receives, double: p.material.side === THREE.DoubleSide, detail: p.detail, parts: [] }))
+      if (!b) batches.set(key, (b = { room: p.room, material: p.material, casts, receives, double: p.material.side === THREE.DoubleSide, detail: p.detail, mixes, parts: [] }))
       b.parts.push(p)
     }
     const front = this.keep(new THREE.MeshBasicMaterial(depthOnly))
@@ -445,7 +446,7 @@ export class Drawn {
     this.poured.set(room, poured)
 
     batches.forEach((b, i) => {
-      const mesh = fixed(new THREE.Mesh(poured.geos[i], this.skin(b.material, room, colored[i])))
+      const mesh = fixed(new THREE.Mesh(poured.geos[i], this.skin(b.material, room, colored[i], b.mixes)))
       mesh.receiveShadow = b.receives
       this.of(room).add(mesh)
       if (b.detail) this.details.push({ mesh, parts: b.parts })
@@ -510,20 +511,17 @@ export class Drawn {
         other = true
       }
       if (!other) continue
-      // (What's picked out is put back in its own first, and picked out again in the new light.)
-      if (!any && this.blues.length) this.highlight([], true)
       any = true
       for (const { mesh: m, part } of list) m.material = this.skin(part.material, part.room, false)
       this.join(list)
     }
-    if (any && this.picked.length) this.highlight(this.picked)
     return any
   }
 
   /** A material as it's drawn in a room: with its light, its color left to the corners (`colored`). */
-  private skin(m: THREE.Material, room: string | null, colored: boolean): THREE.Material {
+  private skin(m: THREE.Material, room: string | null, colored: boolean, mixes = !!this.light.mixes?.(room)): THREE.Material {
     if (!(m instanceof THREE.MeshStandardMaterial)) return m
-    const key = `${m.uuid}|${room}|${colored}`
+    const key = `${m.uuid}|${room}|${colored}|${mixes}`
     const hit = this.skins.get(key)
     if (hit) return hit.to
     const had = this.worn?.get(key)
@@ -541,7 +539,7 @@ export class Drawn {
       const p = to as THREE.MeshPhysicalMaterial
       if (p.sheen > 0) p.sheenColor.setRGB(1, 1, 1)
     }
-    this.light(to, room, m)
+    this.light(to, room, m, mixes)
     this.skins.set(key, { from: m, to, own: !colored })
     return to
   }
@@ -591,63 +589,6 @@ export class Drawn {
     for (const m of this.depth) m.visible = on
   }
 
-  /** Pick these of the scene's meshes out in blue (none: nothing; `soon`: only till they're picked out again). */
-  highlight(meshes: THREE.Mesh[], soon = false) {
-    if (!soon) this.picked = meshes
-    for (const b of this.blues) {
-      if (b.back) {
-        b.mesh.material = b.back
-        delete b.mesh.userData.baseMat
-      } else {
-        b.mesh.removeFromParent()
-        drop(b.mesh.geometry)
-      }
-    }
-    for (const m of new Set(this.blues.map((b) => b.material))) m.dispose()
-    this.blues = []
-    const made = new Map<string, THREE.MeshStandardMaterial>()
-    const blue = (from: THREE.MeshStandardMaterial, room: string | null, over: boolean) => {
-      const key = `${from.uuid}|${room}|${over}`
-      let m = made.get(key)
-      if (!m) {
-        m = from.clone()
-        m.vertexColors = true
-        m.emissive = new THREE.Color('#2563eb')
-        m.emissiveIntensity = HIGHLIGHT
-        // Just in front of the same thing drawn with the rest.
-        if (over) Object.assign(m, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -8 })
-        this.light(m, room, from)
-        made.set(key, m)
-      }
-      return m
-    }
-    const parts = new Map<THREE.Mesh, Part[]>()
-    for (const p of this.parts) parts.set(p.mesh, [...(parts.get(p.mesh) ?? []), p])
-    for (const o of meshes) {
-      const list = this.standIns.get(o)
-      if (list) {
-        for (const { mesh, part } of list) {
-          if (!(part.material instanceof THREE.MeshStandardMaterial)) continue
-          const back = mesh.userData.mirror ? this.skin(part.material, part.room, false) : (mesh.material as THREE.Material)
-          mesh.userData.baseMat = back
-          const material = blue(part.material, part.room, false)
-          mesh.material = material
-          this.blues.push({ mesh, back, material })
-        }
-      } else if (o.material instanceof THREE.MeshStandardMaterial) {
-        // (A door's frame: each side in its own room's light.)
-        const own = parts.get(o) ?? []
-        for (const p of own[0]?.faces ? own : [undefined]) {
-          const material = blue(o.material, (p ?? own[0])?.room ?? null, true)
-          const mesh = standIn(o, material, p)
-          mesh.castShadow = false
-          this.group.add(mesh)
-          this.blues.push({ mesh, back: null, material })
-        }
-      }
-    }
-  }
-
   /** Every picture on what's drawn. */
   textures(): THREE.Texture[] {
     const all = new Set<THREE.Texture>()
@@ -658,14 +599,12 @@ export class Drawn {
     return [...all]
   }
 
-  /** Leave out the blue, and lamps' own glass (their light's counted from the lamps: and see `Lamps.glass`), for the pictures light's taken from; or put them back. */
+  /** Leave out lamps' own glass (their light's counted from the lamps: and see `Lamps.glass`), for the pictures light's taken from; or put them back. */
   plain(on: boolean) {
-    for (const b of this.blues) b.material.emissiveIntensity = on ? 0 : HIGHLIGHT
     for (const { from, to } of this.skins.values()) if (from.userData.lamp) (to as THREE.MeshStandardMaterial).emissiveIntensity = on ? 0 : (from as THREE.MeshStandardMaterial).emissiveIntensity
   }
 
   dispose() {
-    this.highlight([])
     this.group.removeFromParent()
     for (const x of this.made) {
       if (x instanceof THREE.BufferGeometry) drop(x)

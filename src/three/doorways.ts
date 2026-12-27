@@ -36,7 +36,10 @@ export function openSides(floor: Floor, base: number): Doorway[] {
       let other = across(len / steps / 2)
       const close = (to: number) => {
         // (Seen from both rooms: once is enough.)
-        if (!other || room.id < other) out.push({ rooms: [room.id, other], a: seen(at(from)), b: seen(at(to)), bottom: base * CM, top: (base + floor.height) * CM })
+        if (other && room.id >= other) return
+        const them = other && floor.rooms.find((r) => r.id === other)
+        const past = (end: number) => (them && runsOn(room, them, at(end), n) ? PAST : 0)
+        out.push({ rooms: [room.id, other], a: seen(at(from - past(from))), b: seen(at(to + past(to))), bottom: base * CM, top: (base + floor.height) * CM, side: true })
       }
       for (let k = 1; k < steps; k++) {
         const next = across((len * (k + 0.5)) / steps)
@@ -50,6 +53,27 @@ export function openSides(floor: Floor, base: number): Doorway[] {
     }
   }
   return out
+}
+
+/** A side open right up to a wall that runs on past it is taken to reach this far into the wall (cm): light goes along the wall, not cut off at it. */
+const PAST = 10
+
+/** Whether a wall goes straight on from one room into the other at `p`, an end of the open side between them (which faces `n`). */
+function runsOn(room: Room, other: Room, p: Point, n: Point) {
+  const along = (r: Room, way: number) =>
+    r.points.some((a, i) => {
+      if (r.openEdges?.includes(i)) return false
+      const b = r.points[(i + 1) % r.points.length]
+      // From this end of the line, square to it.
+      return [
+        [a, b],
+        [b, a],
+      ].some(([s, e]) => {
+        const len = Math.hypot(e.x - s.x, e.y - s.y)
+        return len > 1 && Math.hypot(s.x - p.x, s.y - p.y) < 1 && (((e.x - s.x) * n.x + (e.y - s.y) * n.y) * way) / len > 0.99
+      })
+    })
+  return along(room, 1) && along(other, -1)
 }
 
 /** What an opening, a door or a window lets through, if it's in a room's wall: `obj`, as built. */

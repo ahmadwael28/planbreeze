@@ -73,6 +73,20 @@ describe('upgrade', () => {
     expect(symbols(old, 'cove-light')).toHaveLength(2)
   })
 
+  it('takes the TV off a unit with another on the wall over it', () => {
+    // As the example was saved: a unit with a TV of its own, and one on the wall right over it.
+    const tv = { ...newSymbol('tv', 4, 330), rotation: 270, width: 140, elevation: 105 }
+    const unit = { ...newSymbol('tv-unit', 22.5, 330), rotation: 270, width: 200 }
+    // One by itself, and one across the room from a TV: those keep theirs.
+    const alone = { ...newSymbol('tv-unit', 500, 330), rotation: 90, width: 200 }
+    const p = newProject()
+    p.schemaVersion = 1
+    p.floors[0].symbols.push(tv, unit, alone)
+    const out = upgrade(p).floors[0].symbols
+    expect(out.map((s) => s.type)).toEqual(['tv', 'tv-stand', 'tv-unit'])
+    expect(out[1]).toEqual({ ...unit, type: 'tv-stand' })
+  })
+
   it('has nothing to do to a plan made now, from scratch or from a template', () => {
     for (const p of [newProject(), ...TEMPLATES.map(projectFromTemplate)]) {
       expect(STEPS.reduce((q, step) => step(q), p), p.name).toEqual(p)

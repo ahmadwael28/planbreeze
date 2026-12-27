@@ -18,6 +18,8 @@
 import * as THREE from 'three'
 import { lampGrid } from './lampGrid'
 import type { LampGrid } from './lampGrid'
+import { LINES } from './oneSpace'
+import type { Beside } from './oneSpace'
 import type { LitRoom } from './roomLight'
 
 export interface VirtualLight {
@@ -60,6 +62,8 @@ export interface Doorway {
   top: number
   /** What shuts it: open as far as the most open of these (always, with none). */
   leaves?: THREE.Object3D[]
+  /** There's no wall at all: a side of one room open to the next, the two of them one space. */
+  side?: boolean
   /** The door (or window, or opening) itself, as built: each side of a door is lit by the room it faces (see sides). */
   of?: THREE.Object3D
 }
@@ -80,6 +84,10 @@ export interface RoomLamps {
   lampGrid: { value: THREE.Vector4 }
   /** What gets everywhere in the room, bounced: roughly, where that isn't followed, or till it has been. */
   lampFill: { value: THREE.Color }
+  /** Its open side, if it takes the next room's light there (see oneSpace): the lines, how many there are and how far in it goes; and that room's fill. */
+  besideLines: { value: THREE.Vector4[] }
+  besides: { value: THREE.Vector2 }
+  besideFill: { value: THREE.Color }
 }
 
 /** How strong lamps are, against the daylight. */
@@ -87,8 +95,8 @@ export const LAMP_GAIN = 0.55
 const CM = 0.01
 /** Texels a lamp takes in the table. */
 const TEXELS = 6
-/** At most this many lamps light a room: the strongest. (A cell has bits for 96.) */
-const MOST = 72
+/** At most this many lamps light a room: the strongest. (As many as a cell has bits for.) */
+const MOST = 96
 /** How wide the table of cells is. */
 const CELLS_WIDE = 256
 /** As far as shadows go (m). */
@@ -159,6 +167,29 @@ float lampThrough( vec4 p, float bottom, float top, vec3 at, vec3 lamp, float si
 	float soft = 0.004 + max( 0.05, size ) * min( abs( s / t ), 3.0 );
 	return smoothstep( - soft, soft, w ) * smoothstep( - soft, soft, len - w ) * smoothstep( - soft, soft, top - c.y ) * smoothstep( - soft, soft, c.y - bottom + 0.01 );
 }
+
+// How much of the light here is the next room's, by an open side (see oneSpace): all of it at the line, none further in.
+// (Only in the shaders of what's by one: in all the others it'd take a tenth of their time for nothing.)
+#ifdef BESIDE
+uniform vec4 besideLines[ ${LINES} ];
+uniform vec2 besides;
+uniform vec3 besideFill;
+float besideAt( vec3 at ) {
+	float far = besides.y;
+	for ( int i = 0; i < int( besides.x + 0.5 ); i ++ ) {
+		vec4 l = besideLines[ i ];
+		vec2 u = l.zw - l.xy;
+		float len = length( u );
+		u /= len;
+		vec2 p = at.xz - l.xy;
+		float along = dot( p, u );
+		float s = dot( p, vec2( - u.y, u.x ) );
+		// (Something that reaches over the line is in the other room there.)
+		far = min( far, length( vec2( s < 0.0 ? max( 0.0, - s - 1.0 ) : s, max( 0.0, max( - along, along - len ) ) ) ) );
+	}
+	return 1.0 - smoothstep( 0.0, besides.y, far );
+}
+#endif
 
 const vec2 lampTaps[ 5 ] = vec2[ 5 ]( vec2( 0.0 ), vec2( 0.86, 0.26 ), vec2( - 0.26, 0.86 ), vec2( - 0.86, - 0.26 ), vec2( 0.26, - 0.86 ) );
 
@@ -287,11 +318,8 @@ export function fluxOf(v: VirtualLight) {
 
 /** Can a lamp's light get as far as a doorway, to go on through it? */
 export function reaches(v: VirtualLight, d: Doorway) {
-  const { at, way, half } = placeOf(v)
-  const ux = d.b.x - d.a.x
-  const uz = d.b.z - d.a.z
-  const k = THREE.MathUtils.clamp(((at.x - d.a.x) * ux + (at.z - d.a.z) * uz) / Math.max(1e-6, ux * ux + uz * uz), 0, 1)
-  const far = Math.max(0, Math.hypot(at.x - d.a.x - ux * k, at.z - d.a.z - uz * k) - half)
+  const { at, way } = placeOf(v)
+  const far = farFrom(v, d)
   if (at.y < d.bottom && v.kind === 'spot') return false
   // A strip that faces away from all of it (up, in a cove over the door).
   if (v.kind === 'rect' && ![d.a, d.b].some((p) => [d.bottom, d.top].some((y) => (p.x - at.x) * way.x + (y - at.y) * way.y + (p.z - at.z) * way.z > 0.01))) return false
@@ -300,6 +328,18 @@ export function reaches(v: VirtualLight, d: Doorway) {
   if (v.kind === 'spot' && way.y < -0.95) return far < Math.tan(Math.min(1.35, v.angle ?? 0.5)) * 2.6
   return far < 9
 }
+
+/** How far a lamp is from a doorway at least, seen from above (m). */
+function farFrom(v: VirtualLight, d: Doorway) {
+  const { at, half } = placeOf(v)
+  const ux = d.b.x - d.a.x
+  const uz = d.b.z - d.a.z
+  const k = THREE.MathUtils.clamp(((at.x - d.a.x) * ux + (at.z - d.a.z) * uz) / Math.max(1e-6, ux * ux + uz * uz), 0, 1)
+  return Math.max(0, Math.hypot(at.x - d.a.x - ux * k, at.z - d.a.z - uz * k) - half)
+}
+
+/** Nearer an open side than this (m), each lamp shines in by itself; those further off as one glow, as through a door. */
+const BY_ONE = 2.5
 
 /**
  * What glows in a room (strips, shades), as it shines through a doorway: one soft light, where they are on the whole, as
@@ -338,6 +378,22 @@ export function glowThrough(lights: VirtualLight[], d: Doorway): VirtualLight | 
   anchor.updateMatrixWorld()
   const intensity = all * (mid.distanceToSquared(at) + size * size)
   return { kind: 'point', anchor, color, base: intensity, intensity, size }
+}
+
+/** Whether some of a lamp's light goes on through one open side (`by`) and the next (`on`), seen from above. */
+export function goesOn(v: VirtualLight, by: Doorway, on: Doorway) {
+  const { at, axis, half } = placeOf(v)
+  const cross = (ax: number, az: number, bx: number, bz: number) => ax * bz - az * bx
+  for (const s of half ? [-0.95, 0, 0.95] : [0]) {
+    const p = { x: at.x + axis.x * half * s, z: at.z + axis.z * half * s }
+    for (const k of [0.05, 0.5, 0.95]) {
+      const q = { x: on.a.x + (on.b.x - on.a.x) * k, z: on.a.z + (on.b.z - on.a.z) * k }
+      const side = (e: { x: number; z: number }) => cross(q.x - p.x, q.z - p.z, e.x - p.x, e.z - p.z)
+      const end = (e: { x: number; z: number }) => cross(by.b.x - by.a.x, by.b.z - by.a.z, e.x - by.a.x, e.z - by.a.z)
+      if (side(by.a) * side(by.b) < 0 && end(p) * end(q) < 0) return true
+    }
+  }
+  return false
 }
 
 /** Its tile of the shadow map. */
@@ -437,8 +493,20 @@ export class Lamps {
   /** A room's lamps (null: outside), as shaders read them: always the same ones, whatever's in them. */
   of(room: string | null): RoomLamps {
     let r = this.rooms.get(room)
-    if (!r) this.rooms.set(room, (r = { ...this.shared, lampRow: { value: 0 }, lampFrom: { value: new THREE.Vector3() }, lampPer: { value: new THREE.Vector3(1, 1, 1) }, lampGrid: { value: new THREE.Vector4(1, 1, 1, 0) }, lampFill: { value: new THREE.Color(0, 0, 0) } }))
+    if (!r) this.rooms.set(room, (r = { ...this.shared, lampRow: { value: 0 }, lampFrom: { value: new THREE.Vector3() }, lampPer: { value: new THREE.Vector3(1, 1, 1) }, lampGrid: { value: new THREE.Vector4(1, 1, 1, 0) }, lampFill: { value: new THREE.Color(0, 0, 0) }, besideLines: { value: Array.from({ length: LINES }, () => new THREE.Vector4(0, 0, 1, 0)) }, besides: { value: new THREE.Vector2() }, besideFill: { value: new THREE.Color(0, 0, 0) } }))
     return r
+  }
+
+  /** Which rooms take the next one's light at an open side, and where (see oneSpace). */
+  setBesides(beside: Map<string, Beside>) {
+    for (const id of new Set([...this.rooms.keys(), ...beside.keys()])) {
+      const r = this.of(id)
+      const b = id ? beside.get(id) : undefined
+      r.besides.value.set(b?.lines.length ?? 0, b?.wide ?? 0)
+      b?.lines.forEach((l, i) => r.besideLines.value[i].set(l.a.x, l.a.z, l.b.x, l.b.z))
+      // (That room's own, so it's always as it is there.)
+      if (b) r.besideFill.value = this.of(b.to).lampFill.value
+    }
   }
 
   /**
@@ -529,11 +597,20 @@ export class Lamps {
       for (const [to, from] of [d.rooms, [...d.rooms].reverse()] as [string | null, string | null][]) {
         if (to === from) continue
         let more = (own.get(from) ?? []).filter((v) => reaches(v, d))
-        const glows = more.filter((v) => v.kind !== 'spot')
+        // (An open side's as wide as the room: each strip along a wall is seen to go on, or to end, by itself, all but those
+        // far off. And what's in the room beyond that one, open to it in turn, gets here too.)
+        const glows = more.filter((v) => v.kind !== 'spot' && !(d.side && farFrom(v, d) < BY_ONE))
         if (glows.length > 1) {
           const one = glowThrough(glows, d)
-          more = more.filter((v) => v.kind === 'spot')
+          more = more.filter((v) => !glows.includes(v))
           if (one) more.push({ ...one, stands: glows.map((v) => this.numbers.get(v)).join('+') })
+        }
+        if (d.side) {
+          for (const e of this.doorways) {
+            const k = e.side && e !== d ? e.rooms.indexOf(from) : -1
+            const beyond = k < 0 ? null : e.rooms[1 - k]
+            if (beyond && beyond !== to) more.push(...(own.get(beyond) ?? []).filter((v) => reaches(v, e) && goesOn(v, e, d)))
+          }
         }
         if (more.length) all.set(to, [...(all.get(to) ?? []), ...more.map((v) => ({ v, through: d, part }))])
       }
@@ -677,7 +754,10 @@ export class Lamps {
     if (!r) return to
     const area = surfaces(r).all
     for (const { v, through, part } of lights) {
-      const k = (fluxOf(v) * LAMP_GAIN * BOUNCED * (through ? 0.15 : 1) * part) / ((1 - BOUNCED) * Math.max(1, area)) * (this.followed ? SETTLED : 1)
+      // (Through an open side, what falls on it, of all there is round its lamp's room.)
+      const from = through?.side && this.known.find((x) => x.id === v.room)
+      const gets = !through ? 1 : from ? Math.min(0.15, (2 * areaOf(through)) / Math.max(1, surfaces(from).all)) : 0.15
+      const k = (fluxOf(v) * LAMP_GAIN * BOUNCED * gets * part) / ((1 - BOUNCED) * Math.max(1, area)) * (this.followed ? SETTLED : 1)
       to.r += v.color.r * this.tint.r * k
       to.g += v.color.g * this.tint.g * k
       to.b += v.color.b * this.tint.b * k

@@ -6,6 +6,7 @@
  * - A room's things reflect that room, and not the one the camera's in. Reflections are laid out in the room they were taken in: a floor shows the window over where it stands, not one
  *   infinitely far away. Elsewhere, and in corners and under things, they're as bright as the light that gets there.
  *
+ * - By an open side, with no wall between two rooms, one's light turns into the other's by degrees (see oneSpace).
  * - A room's things are lit by its own lamps, all of them, read from a table (see lamps).
  * - Where the sun doesn't reach, its light isn't worked out only to be nothing. The picture's the same.
  * - Cloth whose color comes with its corners (see drawn) has its bright edge in that color.
@@ -102,9 +103,34 @@ export function patchShaders() {
     'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );',
     `vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
 	#if defined( ROOM_LAMPS ) && defined( STANDARD )
-		irradiance += lampFill;
+		#ifdef BESIDE
+			float beside = besideAt( lampSpot );
+			irradiance += mix( lampFill, besideFill, beside );
+		#else
+			irradiance += lampFill;
+		#endif
 	#endif`,
   )
+  // The next room's light, by an open side: read as its own is, but from that room's.
+  const probesAt = 'irradiance += getLightProbeGridIrradiance( probeWorldPos, probeWorldNormal );'
+  swap(
+    'lights_fragment_begin',
+    probesAt,
+    `#if defined( BESIDE ) && defined( STANDARD )
+		if ( beside < 1.0 ) irradiance += getLightProbeGridIrradiance( probeWorldPos, probeWorldNormal ) * ( 1.0 - beside );
+		if ( beside > 0.0 ) irradiance += besideIrradiance( probeWorldPos, probeWorldNormal ) * beside;
+	#else
+		${probesAt}
+	#endif`,
+  )
+  const theirs = (code: string) => code.replace(/\bprobes(SH|Min|Max|Resolution)\b/g, 'beside$1').replaceAll('ROOM_ENV', 'besideEnv')
+  const own = chunk.lightprobes_pars_fragment
+  const from = own.indexOf('vec3 getLightProbeGridIrradiance(')
+  // (With textureGrad, it's skipped where it isn't wanted: see lampPast.)
+  const next = theirs(own.slice(from, own.lastIndexOf('}') + 1))
+    .replace('getLightProbeGridIrradiance', 'besideIrradiance')
+    .replace(/texture\( besideSH, (.*) \);/g, 'textureGrad( besideSH, $1, vec3( 0.0 ), vec3( 0.0 ) );')
+  chunk.lightprobes_pars_fragment = `${own.slice(0, from)}#ifdef BESIDE\nuniform highp sampler3D besideSH;\nuniform vec3 besideMin;\nuniform vec3 besideMax;\nuniform vec3 besideResolution;\n${next}\n#endif\n${own.slice(from)}`
   swap(
     'lights_physical_fragment',
     'material.sheenColor = sheenColor;',
@@ -130,6 +156,19 @@ export function patchShaders() {
 				}
 			#endif`,
   )
+  // (Now that they're as they should be: the same two, of the next room.)
+  const env = chunk.envmap_physical_pars_fragment
+  const body = (name: string) => {
+    const at = env.indexOf(`vec3 ${name}(`)
+    return env.slice(at, env.indexOf('\n\t}', at) + 3)
+  }
+  chunk.envmap_physical_pars_fragment = `${env}
+#if defined( BESIDE ) && defined( USE_ENVMAP ) && defined( USE_LIGHT_PROBES_GRID )
+uniform sampler2D besideEnv;
+${theirs(body('getIBLIrradiance')).replace('getIBLIrradiance', 'besideIBLIrradiance')}
+${theirs(body('getIBLRadiance')).replace('getIBLRadiance', 'besideIBLRadiance')}
+#endif
+`
   swap(
     'lights_fragment_maps',
     'iblIrradiance += getIBLIrradiance( geometryNormal );',
@@ -146,6 +185,15 @@ export function patchShaders() {
 		float lightThere = dot( getIBLIrradiance( geometryNormal ), vec3( 0.2126, 0.7152, 0.0722 ) );
 		float reflected = clamp( ( lightHere + 0.004 ) / ( lightThere + 0.004 ), 0.0, 1.5 );
 		iblRadiance *= mix( mix( reflected, 1.0, 0.35 * step( 0.0001, fract( probesResolution.x ) ) ), reflected, material.roughness );
+		#if defined( BESIDE ) && defined( STANDARD )
+			if ( beside > 0.0 ) {
+				float besideThere = dot( besideIBLIrradiance( geometryNormal ), vec3( 0.2126, 0.7152, 0.0722 ) );
+				float besideReflected = clamp( ( lightHere + 0.004 ) / ( besideThere + 0.004 ), 0.0, 1.5 );
+				vec3 besideRadiance = besideIBLRadiance( geometryViewDir, geometryNormal, material.roughness );
+				besideRadiance *= mix( mix( besideReflected, 1.0, 0.35 * step( 0.0001, fract( besideResolution.x ) ) ), besideReflected, material.roughness );
+				iblRadiance = mix( iblRadiance, besideRadiance, beside );
+			}
+		#endif
 	#endif
 	radiance += iblRadiance;`,
   )

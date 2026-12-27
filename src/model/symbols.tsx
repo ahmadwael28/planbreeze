@@ -297,15 +297,21 @@ export function vanitySinks(sym: Pick<PlanSymbol, 'width' | 'depth' | 'sinks' | 
   return { xs: n === 2 ? [cx - cw / 4, cx + cw / 4] : [cx + off], rx, rz: Math.min(sym.depth * 0.3, 17), z: 2, washer, x0, x1 }
 }
 
-/** A vanity's mirror light: as chosen, or behind a mirror and under a mirror cabinet (with its light on). */
-export function vanityLight(sym: PlanSymbol): 'back' | 'front' | 'bar' | 'under' {
+/**
+ * A vanity's mirror light (with its light on): as chosen, or behind a mirror and under a mirror cabinet; none with nothing
+ * above it.
+ */
+export function vanityLight(sym: PlanSymbol): 'back' | 'front' | 'bar' | 'under' | 'none' {
   const above = sym.mirror ?? 'cabinet'
-  if (above === 'none') return 'under'
   const l = sym.mirrorLight
+  if (above === 'none' || l === 'none') return 'none'
   if (above === 'cabinet') return l === 'back' ? 'back' : 'under'
   // (No room for a bar over a mirror up to the ceiling.)
   return l === 'front' || (l === 'bar' && sym.mirrorSize !== 'ceiling') ? l : 'back'
 }
+
+/** Whether a vanity's lit under the unit too: if it's chosen, or its light has no mirror to be on. */
+export const vanityUnderlit = (sym: PlanSymbol) => !!sym.led && (!!sym.underLight || (sym.mirror ?? 'cabinet') === 'none')
 
 /** Mirror shapes that come one over each basin (on a double vanity), rather than one across it. */
 const EACH_BASIN: MirrorShape[] = ['round', 'oval', 'arch', 'pill']
@@ -517,6 +523,29 @@ export const ALU_FRAMES: FrameColor[] = [
   { name: 'Champagne', hex: '#c8b28e', metal: true },
 ]
 
+/** Windows': plain white unless chosen, or aluminium's. */
+const WINDOW_FRAMES: FrameColor[] = [{ name: 'White', hex: '#f5f5f4' }, ...ALU_FRAMES.filter((f) => f.name !== 'White')]
+
+/**
+ * A window's sashes: how many, and how they open: hinged (each by itself, out of the room) or sliding (two on two
+ * tracks; four across a wide one, the middle two sliding apart).
+ */
+export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors'>): { sliding: boolean; n: number } {
+  const w = sym.width
+  if (sym.doors === 'sliding') return { sliding: true, n: w > 280 ? 4 : 2 }
+  return { sliding: false, n: w > 260 ? Math.round(w / 100) : sym.type === 'window-wide' || w >= 110 ? 2 : 1 }
+}
+
+/** A sliding window on the plan: its sashes on their two tracks. */
+function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: number) {
+  const pw = w / n
+  return Array.from({ length: n }, (_, i) => {
+    const front = n === 2 ? i === 1 : i === 1 || i === 2
+    const y = front ? d * 0.14 : -d * 0.14
+    return <line key={i} x1={-w / 2 + i * pw - (i ? 3 : 0)} y1={y} x2={-w / 2 + (i + 1) * pw + (i < n - 1 ? 3 : 0)} y2={y} {...k.line} />
+  })
+}
+
 export const CURTAIN_COLORS: FrameColor[] = [
   { name: 'Ivory', hex: '#efe9df' },
   { name: 'Linen', hex: '#d9cfbf' },
@@ -548,8 +577,8 @@ export function curtainLayers(sym: PlanSymbol): CurtainLayer[] {
 export function startsShut(sym: PlanSymbol) {
   if (sym.type === 'curtain') return (sym.open ?? 0.7) <= 0.05
   if (sym.type === 'blind') return (sym.open ?? 0) <= 0.05
-  // Shower doors are shut; so are a washer cabinet's.
-  if (sym.type === 'shower' || sym.type === 'shower-quadrant' || sym.type === 'washer-cabinet') return true
+  // Shower doors are shut; so are a washer cabinet's, and windows.
+  if (sym.type === 'window' || sym.type === 'window-wide' || sym.type === 'shower' || sym.type === 'shower-quadrant' || sym.type === 'washer-cabinet') return true
   return false
 }
 
@@ -1313,41 +1342,53 @@ export const SYMBOLS: SymbolDef[] = [
   },
   {
     type: 'window',
+    opens: true,
     name: 'Window',
+    keywords: 'alumetal aluminium aluminum glass casement hinged sliding slider',
     category: 'Doors & Windows',
     width: 120,
     depth: 10,
     height: 120,
     sill: 90,
     wall: true,
-    render: (w, d, t) => {
+    frames: WINDOW_FRAMES,
+    render: (w, d, t, sym) => {
       const k = kit(t)
       return (
         <>
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
-          <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
+          {sym?.doors === 'sliding' ? slidingSashes(k, w, d, windowSashes(sym).n) : <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />}
         </>
       )
     },
   },
   {
     type: 'window-wide',
+    opens: true,
     name: 'Double window',
+    keywords: 'alumetal aluminium aluminum glass casement hinged sliding slider',
     category: 'Doors & Windows',
     width: 180,
     depth: 10,
     height: 140,
     sill: 80,
     wall: true,
-    render: (w, d, t) => {
+    frames: WINDOW_FRAMES,
+    render: (w, d, t, sym) => {
       const k = kit(t)
       return (
         <>
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
-          <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
-          <line x1={0} y1={-d / 2} x2={0} y2={d / 2} {...k.line} />
+          {sym?.doors === 'sliding' ? (
+            slidingSashes(k, w, d, windowSashes(sym).n)
+          ) : (
+            <>
+              <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
+              <line x1={0} y1={-d / 2} x2={0} y2={d / 2} {...k.line} />
+            </>
+          )}
         </>
       )
     },

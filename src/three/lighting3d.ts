@@ -8,7 +8,7 @@ import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, signedArea } from '@/model/geometry'
-import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, hiddenLightInGap, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
+import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, gapOf, LED_OFF, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { symbolPose } from '@/model/project'
 import { frameOf, styleOf } from '@/model/symbols'
 import type { FixtureKind } from '@/model/symbols'
@@ -297,11 +297,11 @@ const STRIP_REACH = 110
 
 /**
  * An LED strip's light: `len` cm of it along `axis` (its frame's x, y or z), shining to one side of it (`way`), as a strip
- * does: from all along it.
+ * does: from all along it. `reach`: how far it lights at all (cm), all the way if left out.
  */
 function stripLight(ctx: Ctx, g: THREE.Object3D, len: number, at: [number, number, number], axis: 'x' | 'y' | 'z', way: [number, number, number], candela = STRIP, reach?: number) {
   const wide = 1.2 * CM
-  const v = virtual(ctx, g, 'rect', ...at, candela / wide, { width: Math.max(len, 1.5) * CM, height: wide, reach })
+  const v = virtual(ctx, g, 'rect', ...at, candela / wide, { width: Math.max(len, 1.5) * CM, height: wide, reach: reach && reach * CM })
   const x = new THREE.Vector3(+(axis === 'x'), +(axis === 'y'), +(axis === 'z'))
   const z = new THREE.Vector3(...way).normalize().negate()
   v.anchor.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, z.clone().cross(x), z))
@@ -374,17 +374,29 @@ function stripFixture(ctx: Ctx, room: Room, floor: Floor, base: number, sym: Pla
   const { runs, up, drop } = coveRuns(room, sym)
   const H = base + floor.height
   const y = H - drop
-  // From a gap or pocket (or a hidden light's gap) the light comes out at its mouth.
-  const inGroove = sym.type === 'gap-light' || sym.type === 'pocket-light' || hiddenLightInGap(room, sym)
-  const mouth = inGroove ? gapDrops(room, sym).mouth : drop
+  // From a gap or pocket (or a hidden light's gap) the light comes out at its mouth, all across it.
+  const gap = gapOf(room, sym)
+  const mouth = gap ? gapDrops(room, sym).mouth : drop
+  const area = signedArea(room.points)
   for (const { a, b } of runs) {
     const len = Math.hypot(b.x - a.x, b.y - a.y)
     if (len < 5) continue
     const seg = new THREE.Group()
     seg.position.set((a.x + b.x) / 2, y, (a.y + b.y) / 2)
     seg.rotation.y = -Math.atan2(b.y - a.y, b.x - a.x)
-    seg.add(lens(ctx, boxOf(len, 1, 1.5)))
-    stripLight(ctx, seg, len, [0, up ? 1 : -(mouth - drop) - 1, 0], 'x', [0, up ? 1 : -1, 0])
+    if (gap) {
+      // On the gypsum's side of the gap, facing the wall. (Its frame's z, seen from above, is to the left going from a to b.)
+      const n = inwardNormal(a, b, area)
+      const wall = n.x * (b.y - a.y) - n.y * (b.x - a.x) > 0 ? 1 : -1
+      const mid = (gap / 2 - LED_OFF) * wall
+      seg.add(lens(ctx, boxOf(len, 1.2, 0.8)))
+      stripLight(ctx, seg, len, [0, -(mouth - drop) - 1, mid], 'x', [0, -1, 0])
+      // And what it does inside: the wall, the slab and the gypsum's edge, seen from right under it.
+      if (mouth - drop > 6) stripLight(ctx, seg, len, [0, -(mouth - drop) + 1, mid], 'x', [0, 1, 0], STRIP * 0.5, (mouth + 6) * 1.5)
+    } else {
+      seg.add(lens(ctx, boxOf(len, 1, 1.5)))
+      stripLight(ctx, seg, len, [0, up ? 1 : -1, 0], 'x', [0, up ? 1 : -1, 0])
+    }
     g.add(seg)
   }
   return g
@@ -767,9 +779,10 @@ export function cabinetLights(
       const geo = s.axis === 'x' ? boxOf(s.len, 0.6, 1) : s.axis === 'z' ? boxOf(1, 0.6, s.len) : boxOf(1, s.len, 0.6)
       g.add(lens(ctx, geo).translateX(s.x).translateY(s.y).translateZ(s.z))
     }
-    if (s.candela !== 0) stripLight(ctx, g, s.len, [s.x, s.y, s.z], s.axis, s.way ?? [0, -1, 0], s.candela, (s.reach ?? STRIP_REACH) * CM)
+    if (s.candela !== 0) stripLight(ctx, g, s.len, [s.x, s.y, s.z], s.axis, s.way ?? [0, -1, 0], s.candela, s.reach ?? STRIP_REACH)
   }
   for (const geo of leds.lenses ?? []) g.add(lens(ctx, geo))
+  if (leds.trims) for (const geo of leds.trims) g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c9c7c3', metalness: 0.55, roughness: 0.5 })))
   for (const h of leds.halos ?? []) g.add(halo(ctx, h.geo, h.map))
   for (const p of leds.spots) spotLight(ctx, g, p.x, p.y, p.z, p.intensity, p.angle)
   return g

@@ -12,11 +12,19 @@ describe('open sides', () => {
     // A's right side is open, along B (from the top to 2 m down) and C (on to 4 m).
     const floor = plan(box('A', 0, 0, 400, 400, { openEdges: [1] }), box('B', 400, 0, 300, 200), box('C', 400, 200, 300, 200))
     const ways = openSides(floor, 0)
-    expect(ways.map((w) => [w.rooms, round(w.a), round(w.b)])).toEqual([
-      [['A', 'B'], [4, 0], [4, 2]],
-      [['A', 'C'], [4, 2], [4, 4]],
+    // (Their outer walls run straight on past the open side, so it reaches a little into them.)
+    expect(ways.map((w) => [w.rooms, round(w.a), round(w.b), w.side])).toEqual([
+      [['A', 'B'], [4, -0.1], [4, 2], true],
+      [['A', 'C'], [4, 2], [4, 4.1], true],
     ])
     expect(ways[0].top).toBeCloseTo(floor.height / 100)
+  })
+
+  it('end at a wall that stops there', () => {
+    // B's narrower than the side: its walls meet A's own, which run across.
+    const ways = openSides(plan(box('A', 0, 0, 400, 400, { openEdges: [1] }), box('B', 400, 100, 300, 200)), 0)
+    const w = ways.find((x) => x.rooms.includes('B'))!
+    expect([round(w.a), round(w.b)]).toEqual([[4, 1], [4, 3]])
   })
 
   it('open on nothing are a way outside', () => {

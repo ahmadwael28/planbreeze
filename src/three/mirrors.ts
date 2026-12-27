@@ -112,7 +112,7 @@ export class Mirrors {
 
   /** Leave the mirrors' own pictures out (or show them again): nothing's to show itself. */
   hide(on: boolean) {
-    for (const s of this.slots) if (s.pane && !s.pane.mesh.userData.baseMat) s.pane.mesh.material = on ? s.pane.plain : s.material
+    for (const s of this.slots) if (s.pane) s.pane.mesh.material = on ? s.pane.plain : s.material
   }
 
   /** Draw what the mirrors nearest the camera show from where it is, `size` px across and down. */
@@ -123,8 +123,8 @@ export class Mirrors {
     const view = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse))
     const near = this.panes
       .map((p) => ({ p, d: p.at.distanceTo(eye), ahead: eye.clone().sub(p.at).dot(p.normal) }))
-      // In front of it, near enough, and in the picture. One being highlighted keeps its highlight.
-      .filter((x) => x.ahead > 0.02 && x.d < REACH && view.intersectsSphere(new THREE.Sphere(x.p.at, x.p.size)) && !x.p.mesh.userData.baseMat)
+      // In front of it, near enough, and in the picture.
+      .filter((x) => x.ahead > 0.02 && x.d < REACH && view.intersectsSphere(new THREE.Sphere(x.p.at, x.p.size)))
       .sort((a, b) => a.d / a.p.size - b.d / b.p.size)
       .slice(0, this.slots.length)
       .map((x) => x.p)

@@ -105,12 +105,10 @@ interface Ctx {
   compiling: boolean
   /** Shown (3D mode); hidden, it stays alive but doesn't draw, listen to keys or rebuild. */
   visible: boolean
-  /** The selection's meshes, picked out in blue (see Stage.highlight). */
+  /** The selection's meshes (see `highlight`). */
   highlighted: THREE.Mesh[]
-  /** What's picked out, as it was when it was selected (see `highlight`). */
-  picked: { keys: string; items: unknown[] } | null
-  /** What's picked was gone to, to be looked at (see `viewIn3D`): it's not picked out in blue, while it's this that's picked. */
-  plain: string | null
+  /** What's shown as selected (see `highlight`). */
+  picked: string
   /** The middle of the selection, which the camera orbits round (see orbitAboutSelection); found when first needed. */
   pivot?: THREE.Vector3 | null
   /** The project last built, to frame a newly opened one. */
@@ -146,6 +144,7 @@ function nearLabel(id: string, shut: boolean) {
   const type = currentFloor(useEditor.getState()).symbols.find((s) => s.id === id)?.type
   if (type === 'curtain') return shut ? t('Open the curtains') : t('Close the curtains')
   if (type === 'blind') return shut ? t('Raise the blind') : t('Lower the blind')
+  if (type?.startsWith('window')) return shut ? t('Open the window') : t('Close the window')
   return shut ? t('Open the door') : t('Close the door')
 }
 
@@ -335,30 +334,27 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   return blob
 }
 
-/**
- * Show the selected items picked out in blue (no rebuild needed): until they're edited, when it's their new look that
- * matters, a color above all, which the blue would hide; and not if they were gone to, to be looked at (`plain`).
- */
+/** Show what's selected, by a line and a glow round it (no rebuild needed): its colors stay as they are (see outline). */
 function highlight(ctx: Ctx, sel: Selection | null) {
   ctx.highlighted = []
   ctx.pivot = undefined
   const refs = refsOf(sel)
   const keys = new Set(refs.map((r) => `${r.kind}:${r.id}`))
   if (!keys.size || !ctx.content) return ctx.stage.highlight([])
-  const floor = currentFloor(useEditor.getState())
-  const items = refs.map((r) => (r.kind === 'symbol' ? floor.symbols : r.kind === 'room' ? floor.rooms : []).find((x) => x.id === r.id))
-  const picked = [...keys].join()
-  if (ctx.picked?.keys !== picked) ctx.picked = { keys: picked, items }
-  const edited = ctx.picked.items.some((x, i) => x !== items[i])
-  if (ctx.plain !== picked) ctx.plain = null
+  const outlined: THREE.Mesh[] = []
   ctx.content.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
     const pick = o.userData.pick as PickInfo | undefined
-    const mat = o.material
-    if (!pick || !keys.has(`${pick.kind}:${pick.id}`) || !(mat instanceof THREE.MeshStandardMaterial) || mat.userData.lens) return
+    // (Not the light it throws on what's behind it: a mirror's halo.)
+    if (!pick || !keys.has(`${pick.kind}:${pick.id}`) || ![o.material].flat().some((m) => m instanceof THREE.MeshStandardMaterial)) return
     ctx.highlighted.push(o)
+    // A room's all round the camera in it: it's its floor that's shown.
+    if (pick.kind !== 'room' || o.userData.floorOf) outlined.push(o)
   })
-  ctx.stage.highlight(edited || ctx.plain ? [] : ctx.highlighted)
+  // It shows itself off when it's picked, not each time the scene's built.
+  const picked = [...keys].join()
+  ctx.stage.highlight(outlined, picked !== ctx.picked)
+  ctx.picked = picked
 }
 
 const _q = new THREE.Quaternion()
@@ -776,8 +772,7 @@ export default function Viewer3D() {
       compiling: false,
       visible: false,
       highlighted: [],
-      picked: null,
-      plain: null,
+      picked: '',
       projectId: null,
       movedAt: 0,
       inset: 0,
@@ -946,8 +941,8 @@ export default function Viewer3D() {
     if (!ctx) return
     ctx.visible = visible
     if (!visible) {
-      // (Coming back, what's selected is picked out again, edited meanwhile or not.)
-      ctx.picked = null
+      // (Coming back, what's selected shows itself off again.)
+      ctx.picked = ''
       return
     }
     ctx.dirty = true
@@ -1197,12 +1192,6 @@ export default function Viewer3D() {
     const t = setTimeout(() => {
       useUi.getState().setPendingView(null)
       const id = pendingView
-      const ctx = ctxRef.current
-      const st = useEditor.getState()
-      if (ctx) {
-        ctx.plain = refsOf(st.selection).map((r) => `${r.kind}:${r.id}`).join()
-        highlight(ctx, st.selection)
-      }
       if (id.startsWith('item:')) return goToItem(id.slice(5))
       if (!viewpoints.some((v) => v.id === id)) return
       setTour(true)
@@ -1300,7 +1289,6 @@ export default function Viewer3D() {
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx?.content) return
-    if (!selection) ctx.picked = ctx.plain = null
     highlight(ctx, selection)
     ctx.dirty = true
   }, [built, selection])
@@ -1333,7 +1321,7 @@ export default function Viewer3D() {
   const moveDoors = (ids: string[], closed: boolean) => swingDoors(ctxRef.current, ids, closed)
   const doorsClosed = useEditor((s) => s.doorsClosed)
   const doorIds = useMemo(
-    () => project.floors.flatMap((f) => f.symbols.filter((s) => SYMBOL_MAP.get(s.type)?.opens && SYMBOL_MAP.get(s.type)?.wall).map((s) => s.id)),
+    () => project.floors.flatMap((f) => f.symbols.filter((s) => SYMBOL_MAP.get(s.type)?.opens && SYMBOL_MAP.get(s.type)?.wall && !s.type.startsWith('window')).map((s) => s.id)),
     [project],
   )
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1429,8 +1417,9 @@ export default function Viewer3D() {
       st.setLightState(sym.id, !(st.lightStates[sym.id] ?? true))
       return
     }
-    // A door opens or shuts (Alt + click selects it instead).
-    if (sym && SYMBOL_MAP.get(sym.type)?.opens && !e.altKey) {
+    // A door opens or shuts (Alt + click selects it instead); a window, once it's selected.
+    const chosen = !sym?.type.startsWith('window') || (st.selection?.kind === 'symbol' && st.selection.id === sym.id)
+    if (sym && SYMBOL_MAP.get(sym.type)?.opens && chosen && !e.altKey) {
       moveDoors([sym.id], !isShut(sym.id))
       return
     }

@@ -21,6 +21,15 @@ export const FLOATING_BENCH = 9
 export const VANITY_TOP = 3
 export const TILED_VANITY = 35
 
+/** How high a vanity's underside is above the floor (cm): off the wall, on its legs or over its plinth. 0: it's down to it. */
+export function vanityClear(sym: PlanSymbol): number {
+  const style = styleOf(sym)
+  if (style === 'tiled') return sym.onFloor ? 0 : Math.max(0, sym.height - (vanityBasin(sym) === 'tiled' ? 0 : VANITY_TOP) - TILED_VANITY)
+  // (An open frame's lowest shelf.)
+  if (style === 'open') return 16
+  return sym.onFloor ? (style === 'shaker' ? 14 : 10) : 30
+}
+
 /** The box of what's built against a wall, in the item's frame (see builtBox). */
 export interface BuiltBox {
   /** How far out from the wall it comes. */

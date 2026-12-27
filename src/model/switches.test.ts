@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
-import { switchesByRoom, unswitchedLights } from './switches'
+import { lightsByRoom, switchesByRoom, unswitchedLights } from './switches'
 import type { Floor, PlanSymbol, Room } from './types'
 
 const room = (id: string, name: string, x: number): Room => ({ ...newRoom(newFloor('Ground'), rectPoints(x, 0, 300, 300), 10), id, name })
@@ -29,6 +29,31 @@ describe('switches by room', () => {
     const wall = { roomId: 'b', edge: 0, offset: 50 }
     const list = switchesByRoom(floor(sw('1', { wall, label: 'Hallway Cove' }), sw('2', { wall, label: 'Mirror' }), sw('3', { wall, label: 'Hallway' }), sw('4', { wall, label: '' })))
     expect(list[0].switches.map((s) => s.name)).toEqual(['Cove', 'Mirror', 'Hallway', undefined])
+  })
+})
+
+describe('switches named alike', () => {
+  it('are numbered, to tell them apart', () => {
+    const wall = { roomId: 'b', edge: 0, offset: 50 }
+    const names = (...labels: string[]) => switchesByRoom(floor(...labels.map((label, i) => sw(`${i}`, { wall, label }))))[0].switches.map((s) => s.name)
+    expect(names('Spots', 'Spots', 'Cove')).toEqual(['Spots 1', 'Spots 2', 'Cove'])
+    expect(names('S3', 'S3')).toEqual(['S3 (1)', 'S3 (2)'])
+  })
+})
+
+describe('lights by room', () => {
+  it('are in the room they stand in, whose ceiling they run round, or that they face from its wall', () => {
+    const niche = { ...newSymbol('wall-niche', 460, 0), id: 'n', led: true, wall: { roomId: 'b', edge: 0, offset: 150 } }
+    const cove = { ...newSymbol('cove-light', 0, 0), id: 'c', room: 'a' }
+    const spots = ['p', 'q'].map((id) => ({ ...newSymbol('light', 700, 100), id }))
+    const far = { ...newSymbol('light', 5000, 100), id: 'far' }
+    const f = floor(spots[0], niche, cove, spots[1], far)
+    expect(lightsByRoom(f, f.symbols, (s) => s.type).map((g) => [g.room?.name ?? null, g.lights.map((l) => [l.sym.id, l.name])])).toEqual([
+      ['Reception', [['c', 'cove-light']]],
+      ['Hallway', [['n', 'wall-niche']]],
+      ['Store', [['p', 'light 1'], ['q', 'light 2']]],
+      [null, [['far', 'light']]],
+    ])
   })
 })
 

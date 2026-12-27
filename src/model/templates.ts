@@ -315,7 +315,7 @@ function example(): Floor {
   b.wall('shower-niche', bath, 2, 110, { width: 60, height: 30, elevation: 70 })
 
   // Living room: a corner sofa facing the TV on a slatted wall, a column built into the wall by the balcony.
-  b.item('tv-unit', 22.5, 330, { rotation: 270, width: 200 })
+  b.item('tv-stand', 22.5, 330, { rotation: 270, width: 200 })
   b.item('tv', 4, 330, { rotation: 270, width: 140, elevation: 105 })
   b.item('sofa-corner', 340, 330, { rotation: 90 })
   b.item('sofa-table', 460, 330, { rotation: 90 })

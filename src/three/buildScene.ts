@@ -564,6 +564,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
         ? floorMaterial(room, photoOf(room.floor), floorOrigin(room, floor.rooms), photos)
         : floorMaterial({ ...room, floor: usualFloor(room, floor) }, undefined, floorOrigin(room, floor.rooms))
       const top = mesh(geo, mat, { floorId: floor.id, kind: 'room', id: room.id })
+      top.userData.floorOf = room.id
       group.add(isOutdoor(room) ? top : rooted(top, middle(room)))
     }
 
@@ -1033,7 +1034,8 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       // Cabinets with LEDs inside: their lights, placed like the cabinet.
       const ledsUnder =
         sym.type === 'alcove-niche' || sym.type === 'toilet' ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : undefined
-      const leds = sym.led ? cabinetLeds(sym, wallGap, ledsUnder) : null
+      // (A niche in a wall is as deep as the wall.)
+      const leds = sym.led ? cabinetLeds(pose.wallThickness ? { ...sym, depth: pose.wallThickness } : sym, wallGap, ledsUnder) : null
       if (leds) {
         // (What's set into a wall is in the room it faces.)
         const r = (pose.rotation * Math.PI) / 180

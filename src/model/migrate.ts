@@ -75,6 +75,27 @@ function wallOutlets(p: Project): Project {
   })
 }
 
+/**
+ * A TV on the wall right over a TV unit that has one of its own (as rooms were designed, and in the example): one TV over
+ * another. The unit goes on without its own.
+ */
+function oneTv(p: Project): Project {
+  const under = (unit: PlanSymbol, all: PlanSymbol[]) =>
+    unit.type === 'tv-unit' &&
+    all.some((tv) => {
+      if (tv.type !== 'tv') return false
+      const r = (unit.rotation * Math.PI) / 180
+      const [dx, dy] = [tv.x - unit.x, tv.y - unit.y]
+      const [along, off] = [dx * Math.cos(r) + dy * Math.sin(r), -dx * Math.sin(r) + dy * Math.cos(r)]
+      // Facing the same way, over it, and no higher than its own would reach.
+      return Math.cos(((tv.rotation - unit.rotation) * Math.PI) / 180) > 0.9 && Math.abs(along) < unit.width / 2 && Math.abs(off) < unit.depth && (tv.elevation ?? 0) < unit.height + 5 + Math.min(unit.width * 0.72, 165) * 0.5625
+    })
+  if (!p.floors.some((f) => f.symbols.some((s) => under(s, f.symbols)))) return p
+  return produce(p, (d) => {
+    for (const f of d.floors) for (const s of f.symbols) if (under(s, f.symbols)) s.type = 'tv-stand'
+  })
+}
+
 /** A room's extra hidden lights of a kind merged into its first (see mergeRoomLights). */
 function roomLights(p: Project): Project {
   if (!p.floors.some((f) => f.symbols.some((s) => s.room && ROOM_LIGHTS.includes(s.type)))) return p
@@ -87,7 +108,7 @@ function roomLights(p: Project): Project {
  * The steps, in order: STEPS[n] brings a plan saved at n up to n + 1. Version 1 is the first with a number: what was
  * done to every plan as it opened until then (each part a no-op on a plan that doesn't need it).
  */
-export const STEPS: Step[] = [(p) => wallOutlets(vanityBasins(floatingBenches(switchNames(roomLights(p)))))]
+export const STEPS: Step[] = [(p) => wallOutlets(vanityBasins(floatingBenches(switchNames(roomLights(p))))), oneTv]
 
 /** Saved by a newer version of the app than this one (opened by a page that hasn't reloaded since an update). */
 export const isNewer = (p: Project) => (p.schemaVersion ?? 0) > SCHEMA_VERSION

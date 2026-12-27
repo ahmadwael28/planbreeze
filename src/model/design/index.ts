@@ -84,6 +84,7 @@ const WORTH: Record<string, number> = {
   'bath-vanity': 12,
   washbasin: 12,
   'tv-unit': 8,
+  'tv-stand': 8,
   wardrobe: 8,
   'dining-table': 12,
   'round-table': 10,

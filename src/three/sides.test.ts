@@ -208,21 +208,43 @@ describe('a door as it is drawn', () => {
     expect(d.face()).toBe(true)
     expect(leaf()).toEqual(shut)
   })
+})
 
-  it('picked out in blue stays so as it is opened', () => {
-    const { world, pose } = plan('door')
-    pose(0)
-    const d = new Drawn(world, () => 'up', () => {})
-    const meshes = [...new Set(d.parts.map((p) => p.mesh))]
-    d.highlight(meshes)
-    const blue = () => d.group.children.flatMap((g) => [g, ...g.children]).filter((o) => o instanceof THREE.Mesh && (o.material as THREE.MeshStandardMaterial).emissive?.getHexString() === '2563eb').length
-    const had = blue()
-    expect(had).toBeGreaterThan(0)
-    pose(1)
-    d.face()
-    expect(blue()).toBe(had)
-    d.highlight([])
-    expect(blue()).toBe(0)
+describe('a window that opens', () => {
+  const sashes = (more: Partial<PlanSymbol>) => {
+    const win = { ...newSymbol('window', 0, 0), id: 'w', width: 120, height: 120, ...more }
+    const obj = symbolModel(win, plainMaterials(), false, 10, 270, true, [], 270, [win])
+    const doors: THREE.Object3D[] = []
+    obj.traverse((o) => void (o.userData.door && doors.push(o)))
+    // Where each reaches, shut and open.
+    const box = (o: THREE.Object3D, open: number) => {
+      poseDoor(o, open)
+      obj.updateMatrixWorld(true)
+      return new THREE.Box3().setFromObject(o, true)
+    }
+    return doors.map((o) => ({ shut: box(o, 0), open: box(o, 1) }))
+  }
+
+  it('turns its sashes out of the room, clear of what hangs in front of it', () => {
+    const two = sashes({})
+    expect(two).toHaveLength(2)
+    for (const { shut, open } of two) {
+      // (The room's on the front of it, z over 0. Shut, a handle sticks out there.)
+      expect(shut.max.z).toBeLessThan(10)
+      expect(open.max.z).toBeLessThan(10)
+      // About 50 cm wide, turned nearly square to the wall.
+      expect(open.min.z).toBeLessThan(-40)
+      expect(open.max.x - open.min.x).toBeLessThan(20)
+    }
+  })
+
+  it('slides the one in front over the other, within its frame', () => {
+    const [one, ...rest] = sashes({ doors: 'sliding' })
+    expect(rest).toHaveLength(0)
+    expect(one.shut.min.x).toBeGreaterThan(-10)
+    expect(one.open.min.x).toBeGreaterThan(-60)
+    expect(one.open.max.x).toBeLessThan(10)
+    expect(one.open.max.z).toBeCloseTo(one.shut.max.z)
   })
 })
 

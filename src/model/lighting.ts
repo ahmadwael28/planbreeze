@@ -1,6 +1,6 @@
 import polygonClipping from 'polygon-clipping'
 import { isDraft } from 'immer'
-import { offsetEdges, offsetEdgesStepped, offsetPolygon, overlapArea, pointInPolygon, projectOnSegment, runsInside, signedArea } from './geometry'
+import { inwardNormal, offsetEdges, offsetEdgesStepped, offsetPolygon, overlapArea, pointInPolygon, projectOnSegment, runsInside, signedArea } from './geometry'
 import type { Ceiling, CeilingStyle, Floor, LightColor, LightSettings, PlanSymbol, Point, Room } from './types'
 
 export const LIGHT_COLORS: Record<LightColor, { label: string; kelvin: number; hex: string }> = {
@@ -90,6 +90,28 @@ export const WIRE_COLORS = ['#f97316', '#8b5cf6', '#10b981', '#ec4899', '#0ea5e9
 
 export function inset(room: Room, by: number): Point[] {
   return by === 0 ? room.points : offsetPolygon(room.points, -by)
+}
+
+/**
+ * `by` in from the room's walls, for what runs along them (one point per wall, so edge i follows wall i): along a side
+ * open to the next room there's no wall to keep off, and it runs right up to the line, to go on from there in the next.
+ */
+export function alongWalls(room: Room, by: number): Point[] {
+  const open = new Set(room.openEdges ?? [])
+  if (!open.size) return inset(room, by)
+  const n = room.points.length
+  const sa = signedArea(room.points)
+  const moved = offsetEdges(room.points, room.points.map((_, i) => (open.has(i) ? undefined : -by)))
+  return room.points.map((v, i) => {
+    const prev = (i - 1 + n) % n
+    if (!open.has(i) || open.has(prev)) return moved[i]
+    // A wall that runs in line into the open side ends as far from it as it was.
+    const [a, b] = [room.points[prev], room.points[(i + 1) % n]]
+    const cross = (v.x - a.x) * (b.y - v.y) - (v.y - a.y) * (b.x - v.x)
+    if (Math.abs(cross) > 1e-6 * Math.hypot(v.x - a.x, v.y - a.y) * Math.hypot(b.x - v.x, b.y - v.y)) return moved[i]
+    const k = inwardNormal(a, v, sa)
+    return { x: v.x + k.x * by, y: v.y + k.y * by }
+  })
 }
 
 /** How far from `o` along `d` the room's outline is, if it's within `max`. */
@@ -510,14 +532,26 @@ export function gapDrops(room: Room, sym?: PlanSymbol): { led: number; mouth: nu
 }
 
 /**
+ * How far an LED strip's middle is from the gypsum it's stuck to, on the side of a gap that faces the wall: up there it's
+ * out of sight from the room, and shines on the wall. (In the middle of the gap, it would hang there for all to see.)
+ */
+export const LED_OFF = 0.5
+
+/** How wide the gap a room light sits up in is (a shadow gap, a curtain pocket, a hidden light's gap), or 0: it's in none. */
+export function gapOf(room: Room, sym: PlanSymbol): number {
+  if (sym.type === 'gap-light') return SHADOW_GAP.width
+  if (sym.type === 'pocket-light') return pocketWidth(room)
+  return hiddenLightInGap(room, sym) ? (sym.cove?.gap ?? HIDDEN_GAP) : 0
+}
+
+/**
  * Where a room's hidden light runs (one point per wall, so edge i follows wall i), and whether it
  * shines up (into a cove or tray) or down (along the walls). A shadow gap light runs in the groove.
  */
 export function covePath(room: Room, sym?: PlanSymbol): { path: Point[]; up: boolean; drop: number } {
-  if (sym?.type === 'gap-light') return { path: inset(room, SHADOW_GAP.width / 2), up: false, drop: gapDrops(room).led }
-  if (sym?.type === 'pocket-light') return { path: inset(room, pocketWidth(room) / 2), up: false, drop: gapDrops(room, sym).led }
-  // A hidden light along the walls of a gypsum ceiling: up in its gap between the gypsum and the wall.
-  if (sym && hiddenLightInGap(room, sym)) return { path: inset(room, (sym.cove?.gap ?? HIDDEN_GAP) / 2), up: false, drop: gapDrops(room, sym).led }
+  // Up in a gap between the gypsum and the wall, on the gypsum's side of it.
+  const gap = sym ? gapOf(room, sym) : 0
+  if (gap) return { path: alongWalls(room, gap - LED_OFF), up: false, drop: gapDrops(room, sym).led }
   const c = room.ceiling
   if (c?.style === 'cove') return { path: bandInset(room, 1, -COVE_WIDTH / 2), up: true, drop: c.drop - 4 }
   if (c?.style === 'floating') return { path: bandInset(room, 1, 4), up: true, drop: c.drop - 6 }
@@ -526,7 +560,7 @@ export function covePath(room: Room, sym?: PlanSymbol): { path: Point[]; up: boo
     const drop = c.style === 'stepped' ? c.drop / 2 : c.drop
     return { path: bandInset(room, c.style === 'stepped' ? 2 : 1, -6), up: true, drop: drop - 3 }
   }
-  return { path: inset(room, 6), up: false, drop: (c?.drop ?? 0) + 3 }
+  return { path: alongWalls(room, 6), up: false, drop: (c?.drop ?? 0) + 3 }
 }
 
 /**
@@ -632,8 +666,8 @@ export function switchesFor(floor: Floor, lightId: string): PlanSymbol[] {
 }
 
 /**
- * A light is on when any switch controlling it is on. Lights with no switch follow the
- * "other lights" toggle. Switch states default to on.
+ * A light is on when any switch controlling it is on. One with no switch has a state of its own (by its id), or, never
+ * having been switched by itself, follows the "other lights" toggle. States default to on.
  */
 export function isLightOn(floor: Floor, lightId: string, states: Record<string, boolean>): boolean {
   return lightsOn(floor, states)(lightId)
@@ -643,7 +677,7 @@ export function isLightOn(floor: Floor, lightId: string, states: Record<string, 
 export function lightsOn(floor: Floor, states: Record<string, boolean>): (lightId: string) => boolean {
   const on = new Map<string, boolean>()
   for (const s of floor.symbols) if (s.type === 'switch') for (const id of s.controls ?? []) on.set(id, on.get(id) || (states[s.id] ?? true))
-  return (id) => on.get(id) ?? states[OTHER_LIGHTS] ?? true
+  return (id) => on.get(id) ?? states[id] ?? states[OTHER_LIGHTS] ?? true
 }
 
 /** Remove wiring to lights that no longer exist. */

@@ -76,20 +76,21 @@ import { cn } from '@/lib/utils'
 import { area, dist, dot, normalize, perimeter, pointInPolygon, sub } from '@/model/geometry'
 import { wallBehind } from '@/model/walls'
 import { alcoveFit, wallColumns, wallSign } from '@/model/developed'
-import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, TRACK_HANG } from '@/model/lighting'
+import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, switchesFor, TRACK_HANG } from '@/model/lighting'
 import { FINISHES } from '@/model/finishes'
-import { beamFinish } from '@/model/built'
+import { beamFinish, vanityClear } from '@/model/built'
 import { roomSurfaces } from '@/model/takeoff'
 import { finishLabel, useTakeoff } from '@/hooks/use-takeoff'
 import { DEFAULT_RAILING, isOpen, isOutdoor, keepBack, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
 import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
-import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
+import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import type { Worktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
 import { doorFit, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
-import { hasToiletCabinet, toiletCabinetSummary } from '@/model/toilet'
+import { builtInLight } from './lightNames'
+import { toiletCabinetSummary } from '@/model/toilet'
 import { ToiletCabinet } from './ToiletCabinet'
 import { CEILING_CABINET, upperCabinets } from '@/model/stacking'
 import { setCorner, UPPER_CORNER, washerCabinetHeight } from '@/model/cabinets'
@@ -853,6 +854,8 @@ const DOOR_DEFAULT: Record<string, 'hinged' | 'sliding'> = {
   'shower-quadrant': 'sliding',
   wardrobe: 'hinged',
   'wardrobe-corner': 'hinged',
+  window: 'hinged',
+  'window-wide': 'hinged',
 }
 
 /** Which sides of a shower have glass: by default the ones not against a wall, or chosen. */
@@ -1159,27 +1162,12 @@ const MIRROR_FRAME_COLORS: [NonNullable<PlanSymbol['mirrorFrame']> | 'none', str
  * single one is, a washing machine under the top at one end, how it's mounted; what's on the wall over it (a mirror
  * cabinet, a mirror in its shape and frame, or nothing) and the light there.
  */
-function VanityOptions({ sym, units }: { sym: PlanSymbol; units: Units }) {
+function VanityOptions({ sym }: { sym: PlanSymbol }) {
   const lay = vanitySinks(sym)
   // Built in and tiled: bowls on its stone top or sinks under it, no washing machine's bay.
   const tiled = styleOf(sym) === 'tiled'
   const above = sym.mirror ?? 'cabinet'
-  const light = sym.led ? vanityLight(sym) : 'off'
   const ring = 'ring-2 ring-primary ring-offset-2 ring-offset-background'
-  const lights: { value: string; label: string }[] =
-    above === 'plain'
-      ? [
-          { value: 'back', label: t('Backlit') },
-          { value: 'front', label: t('Front') },
-          // No room for a bar over a mirror up to the ceiling.
-          ...(sym.mirrorSize === 'ceiling' ? [] : [{ value: 'bar', label: t('Bar above') }]),
-        ]
-      : above === 'cabinet'
-        ? [
-            { value: 'under', label: t('Under it') },
-            { value: 'back', label: t('Backlit') },
-          ]
-        : [{ value: 'under', label: t('Under it') }]
   const basin = vanityBasin(sym)
   const tb = basin === 'tiled' ? tiledBasin(sym) : null
   const single = tb ? tb.faucets.length === 1 : lay.xs.length === 1
@@ -1316,11 +1304,10 @@ function VanityOptions({ sym, units }: { sym: PlanSymbol; units: Units }) {
       <Panel
         id="vanity-mirror"
         icon={Frame}
-        title={t('Mirror and light')}
+        title={t('Mirror')}
         summary={[
           t({ cabinet: 'Mirror cabinet', plain: 'Mirror', none: 'Nothing above it' }[above]),
           above === 'plain' ? t(MIRROR_SHAPES.find(([s]) => s === (sym.mirrorShape ?? 'rect'))?.[1] ?? 'Rectangle') : undefined,
-          light === 'off' ? t('no light') : `${t({ back: 'Backlit', front: 'Front', bar: 'Bar above', under: 'Under it' }[light])} · ${lightSummary(sym)}`,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -1395,21 +1382,80 @@ function VanityOptions({ sym, units }: { sym: PlanSymbol; units: Units }) {
             </Field>
           </>
         )}
+      </Panel>
+    </>
+  )
+}
+
+/** Where a vanity's lit, in a few words. */
+const vanityLit = (sym: PlanSymbol) => {
+  const light = vanityLight(sym)
+  return [light !== 'none' && t({ back: 'Backlit', front: 'Front', bar: 'Bar above', under: 'Under it' }[light]), vanityUnderlit(sym) && t('Under the unit')].filter(Boolean).join(', ')
+}
+
+/** A bathroom vanity's lights: its mirror's (or mirror cabinet's), and a strip under the unit. */
+function VanityLights({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const above = sym.mirror ?? 'cabinet'
+  const options: { value: string; label: string }[] =
+    above === 'plain'
+      ? [
+          { value: 'back', label: t('Backlit') },
+          { value: 'front', label: t('Front') },
+          // No room for a bar over a mirror up to the ceiling.
+          ...(sym.mirrorSize === 'ceiling' ? [] : [{ value: 'bar', label: t('Bar above') }]),
+        ]
+      : [
+          { value: 'under', label: t('Under it') },
+          { value: 'back', label: t('Backlit') },
+        ]
+  const under = vanityUnderlit(sym)
+  return (
+    <>
+      {above !== 'none' && (
         <Choice
-          label={above === 'none' ? t('Light under it') : t('Mirror light')}
-          value={light}
+          label={t('Mirror light')}
+          value={sym.led ? vanityLight(sym) : 'none'}
           onChange={(v) =>
             updateSymbol(sym.id, (s) => {
-              if (v === 'off') return void delete s.led
-              s.led = true
-              if (v === 'under' && above !== 'cabinet') delete s.mirrorLight
-              else s.mirrorLight = v as NonNullable<PlanSymbol['mirrorLight']>
+              s.mirrorLight = v as NonNullable<PlanSymbol['mirrorLight']>
+              if (v !== 'none' || under) s.led = true
+              else {
+                delete s.led
+                delete s.mirrorLight
+              }
             })
           }
-          options={[{ value: 'off', label: t('Off') }, ...lights]}
+          options={[{ value: 'none', label: t('Off') }, ...options]}
         />
-        {sym.led && <LightSection sym={sym} units={units} />}
-      </Panel>
+      )}
+      {vanityClear(sym) > 0 ? (
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span>{t('Light under the unit')}</span>
+          <Switch
+            size="sm"
+            checked={under}
+            onCheckedChange={(on) =>
+              updateSymbol(sym.id, (s) => {
+                // (By itself, with the mirror's light off or no mirror.)
+                const alone = !s.led || vanityLight(s) === 'none'
+                if (on) {
+                  s.led = s.underLight = true
+                  if (alone) s.mirrorLight = 'none'
+                } else {
+                  delete s.underLight
+                  if (alone) {
+                    delete s.led
+                    delete s.mirrorLight
+                  }
+                }
+              })
+            }
+          />
+        </label>
+      ) : (
+        <p className="text-xs text-muted-foreground">{t('Built down to the floor, it has no room for a light under it: hang it on the wall for one.')}</p>
+      )}
+      {sym.led && <LightSection sym={sym} units={units} />}
     </>
   )
 }
@@ -2723,19 +2769,6 @@ function BuiltInLight({ sym, units, label }: { sym: PlanSymbol; units: Units; la
   )
 }
 
-/** The light built into items that have one: what it's called on each. */
-const BUILT_IN_LIGHT: Record<string, string> = {
-  'shower-niche': 'LED strip',
-  'wall-niche': 'LED strip',
-  'alcove-niche': 'LED strip',
-  'wall-cabinet': 'Light under it',
-  'range-hood': 'Hood lights',
-  'dressing-table': 'Mirror light',
-  'display-cabinet': 'LED lighting inside',
-  sideboard: 'LED lighting inside',
-  'coffee-corner': 'LED lighting inside',
-}
-
 /**
  * An item's properties: its size, what's particular to it (a shower's glass, a vanity's basin and mirror, a toilet's
  * mounting…), its style and finish, its light, and where it is; each a panel (see Inspector).
@@ -3030,19 +3063,23 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   }
   if (DOOR_DEFAULT[sym.type] && sym.type !== 'shower') {
     const doors = sym.doors ?? DOOR_DEFAULT[sym.type]
+    const window = sym.type.startsWith('window')
     options.push({
       key: 'doors',
       said: doors === 'sliding' ? t('Sliding') : t('Hinged'),
       node: (
-        <Choice
-          label={t('Doors')}
-          value={doors}
-          onChange={(v) => updateSymbol(sym.id, (s) => void (s.doors = v))}
-          options={[
-            { value: 'hinged', label: t('Hinged') },
-            { value: 'sliding', label: t('Sliding') },
-          ]}
-        />
+        <>
+          <Choice
+            label={window ? t('How it opens') : t('Doors')}
+            value={doors}
+            onChange={(v) => updateSymbol(sym.id, (s) => void (s.doors = v))}
+            options={[
+              { value: 'hinged', label: t('Hinged') },
+              { value: 'sliding', label: t('Sliding') },
+            ]}
+          />
+          {window && <p className="text-xs text-muted-foreground">{t('In 3D, click it once it’s selected to open it or shut it.')}</p>}
+        </>
       ),
     })
   }
@@ -3103,15 +3140,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     .join(' · ')
 
   // Its light: a fixture's, a switch's wiring, or the light built into it.
-  const builtIn = BUILT_IN_LIGHT[sym.type]
-  const lightLabel =
-    sym.type === 'dressing-table' && styleOf(sym) === 'hollywood'
-      ? t('Bulbs lit')
-      : hasToiletCabinet(sym)
-        ? sym.toiletCabinet?.shelf
-          ? t('Shelf light')
-          : t('Light under it')
-        : builtIn && t(builtIn)
+  const vanity = sym.type === 'bath-vanity'
+  const lightLabel = vanity ? undefined : builtInLight(sym)
+  // Which switches turn it on, or that none does.
+  const wired = givesLight(sym) ? switchesFor(floor, sym.id) : []
+  const lit = [lightSummary(sym), wired.length ? wired.map((s) => s.label || t('Switch')).join(', ') : t('no switch')].join(' · ')
 
   // Where it is: in a wall, or free (turned, against a wall, centered).
   const placeSummary = [
@@ -3122,7 +3155,6 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     .filter(Boolean)
     .join(' · ')
 
-  const vanity = sym.type === 'bath-vanity'
   return (
     <Inspector item={sym.id} title={t(def?.name ?? sym.type)} kind={def && <Badge variant="secondary">{t(def.category)}</Badge>} view3d={isLabel ? undefined : viewIn3D} actions={<ItemActions />}>
       {sym.type === 'person' ? (
@@ -3329,7 +3361,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           </label>
         </Panel>
       )}
-      {vanity && <VanityOptions sym={sym} units={units} />}
+      {vanity && <VanityOptions sym={sym} />}
       {SLATTED_DOORS.has(sym.type) && sym.wall && (
         <Panel id="door-slats" icon={Columns4} title={t('Wood slats')} summary={slatsSummary(sym, floor, units)}>
           <DoorSlats sym={sym} floor={floor} units={units} />
@@ -3477,13 +3509,18 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         </Panel>
       )}
       {def?.fixture && def.fixture !== 'switch' && (
-        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={lightSummary(sym)} open>
+        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={lit} open>
           <LightSection sym={sym} units={units} />
         </Panel>
       )}
       {lightLabel && (
-        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={sym.led ? lightSummary(sym) : t('Off')}>
+        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={sym.led ? lit : t('Off')}>
           <BuiltInLight sym={sym} units={units} label={lightLabel} />
+        </Panel>
+      )}
+      {vanity && (
+        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={sym.led ? [vanityLit(sym), lit].join(' · ') : t('Off')}>
+          <VanityLights sym={sym} units={units} />
         </Panel>
       )}
 

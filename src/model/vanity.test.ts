@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
+import { vanityClear } from './built'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import { vanityCeiling } from './stacking'
-import { vanityLight, vanityMirrors } from './symbols'
+import { vanityLight, vanityMirrors, vanityUnderlit } from './symbols'
 import type { PlanSymbol } from './types'
 import { chooseBasin, tiledBasin, vanityBasin, wallSpout } from './vanity'
 
@@ -110,5 +111,26 @@ describe('a vanity’s faucets built into the wall', () => {
     expect(vanityMirrors(vanity({ ...tall, faucetOn: 'wall', basin: 'vessel' }))[0].y).toBe(85 + 20 + 7)
     // A mirror cabinet, 30 cm over the top, is clear of them already.
     expect(vanityMirrors(vanity({ faucetOn: 'wall' }))[0].y).toBe(115)
+  })
+})
+
+describe('a light under the unit', () => {
+  const unit = (more: Partial<PlanSymbol>): PlanSymbol => ({ ...newSymbol('bath-vanity', 0, 0), ...more })
+
+  it('needs room under it: hung on the wall, or on legs, not built down to the floor', () => {
+    expect(vanityClear(unit({}))).toBe(30)
+    expect(vanityClear(unit({ onFloor: true }))).toBe(10)
+    expect(vanityClear(unit({ onFloor: true, style: 'shaker' }))).toBe(14)
+    expect(vanityClear(unit({ onFloor: true, style: 'tiled' }))).toBe(0)
+  })
+
+  it('goes with the mirror’s, or by itself', () => {
+    expect(vanityUnderlit(unit({ led: true }))).toBe(false)
+    expect(vanityUnderlit(unit({ led: true, underLight: true }))).toBe(true)
+    const alone = unit({ led: true, underLight: true, mirrorLight: 'none' })
+    expect(vanityLight(alone)).toBe('none')
+    expect(vanityUnderlit(alone)).toBe(true)
+    // Its light off altogether, there's none.
+    expect(vanityUnderlit(unit({ underLight: true }))).toBe(false)
   })
 })

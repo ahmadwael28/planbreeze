@@ -531,6 +531,8 @@ export default {
   'Close the curtains': 'إغلاق الستائر',
   'Open the curtains': 'فتح الستائر',
   'Close the door': 'إغلاق الباب',
+  'Close the window': 'إغلاق النافذة',
+  'Open the window': 'فتح النافذة',
   'Open the door': 'فتح الباب',
   'Lower the blind': 'إنزال الستارة',
   'Raise the blind': 'رفع الستارة',
@@ -547,7 +549,10 @@ export default {
   '{n} of {total} on': '{n} من {total} مضاءة',
   'All the lights of {name}': 'كل إضاءات {name}',
   'Not in a room': 'خارج الغرف',
-  'with LEDs in niches, cabinets and mirrors': 'مع إضاءة LED في الكوات والخزائن والمرايا',
+  'Click a switch to connect it or take it off.': 'اضغط على مفتاح لتوصيله أو فصله.',
+  'No switch turns it on yet: click the one that should.': 'لا يشغّلها أي مفتاح بعد: اضغط على المفتاح المطلوب.',
+  'Pick from the lights here': 'اختر من الإضاءات هنا',
+  'no switch': 'بلا مفتاح',
   'Every light is off: what you see is daylight from the windows. Choose Evening to see the rooms without it.':
     'كل الإضاءة مطفأة: ما تراه هو ضوء النهار من النوافذ. اختر «مساء» لرؤية الغرف من دونه.',
   'No lights on this floor yet. Add spots, pendants or a cove light from the Library, then switches to control them.':

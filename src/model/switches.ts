@@ -1,4 +1,4 @@
-/** Light switches: which room they're in, and naming them after it. */
+/** Light switches: which room they're in, and naming them after it; and the lights with none. */
 import { pointInPolygon } from './geometry'
 import { symbolPose } from './project'
 import { givesLight } from './symbols'
@@ -71,7 +71,7 @@ export interface ListedSwitch {
   name?: string
 }
 
-/** A floor's switches room by room, in the order of the rooms; those in no room last. */
+/** A floor's switches room by room, in the order of the rooms; those in no room last. Two alike in a room are numbered. */
 export function switchesByRoom(floor: Floor): { room: Room | null; switches: ListedSwitch[] }[] {
   const groups = new Map<Room | null, ListedSwitch[]>([...floor.rooms.map((r): [Room, ListedSwitch[]] => [r, []]), [null, []]])
   floor.symbols
@@ -81,7 +81,39 @@ export function switchesByRoom(floor: Floor): { room: Room | null; switches: Lis
       const name = shortSwitchLabel(sym, room)?.trim()
       groups.get(room ?? null)!.push({ sym, n, ...(name && { name }) })
     })
+  for (const switches of groups.values()) numbered(switches, (s) => s.name, (s, name) => (s.name = name))
   return [...groups].filter(([, switches]) => switches.length).map(([room, switches]) => ({ room, switches }))
+}
+
+/** Number those with the same name as another in the list: Spot 1, Spot 2. */
+function numbered<T>(list: T[], nameOf: (x: T) => string | undefined, rename: (x: T, name: string) => void) {
+  const alike = new Map<string, T[]>()
+  for (const x of list) {
+    const name = nameOf(x)
+    if (name) alike.set(name, [...(alike.get(name) ?? []), x])
+  }
+  for (const [name, xs] of alike) if (xs.length > 1) xs.forEach((x, i) => rename(x, /\d$/.test(name) ? `${name} (${i + 1})` : `${name} ${i + 1}`))
+}
+
+/** The room a light's in: the one whose ceiling it runs round, that it stands in, or that it faces from its wall. */
+export function lightRoom(sym: PlanSymbol, rooms: Room[]): Room | undefined {
+  if (sym.room) return rooms.find((r) => r.id === sym.room)
+  const p = symbolPose(sym, rooms)
+  return rooms.find((r) => pointInPolygon(p, r.points)) ?? switchRoom(sym, rooms)
+}
+
+/** A light in a list of those in its room. */
+export interface ListedLight {
+  sym: PlanSymbol
+  name: string
+}
+
+/** Lights room by room, in the order of the rooms (those in none last), called what `nameOf` says, numbered where alike. */
+export function lightsByRoom(floor: Floor, lights: PlanSymbol[], nameOf: (sym: PlanSymbol) => string): { room: Room | null; lights: ListedLight[] }[] {
+  const groups = new Map<Room | null, ListedLight[]>([...floor.rooms.map((r): [Room, ListedLight[]] => [r, []]), [null, []]])
+  for (const sym of lights) groups.get(lightRoom(sym, floor.rooms) ?? null)!.push({ sym, name: nameOf(sym) })
+  for (const list of groups.values()) numbered(list, (l) => l.name, (l, name) => (l.name = name))
+  return [...groups].filter(([, list]) => list.length).map(([room, list]) => ({ room, lights: list }))
 }
 
 /** The lights no switch turns on or off. */

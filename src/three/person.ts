@@ -81,51 +81,110 @@ function trunk(rings: Ring[]): Field {
   }
 }
 
+/** A face's outline at a height: how far forward it is in the middle, how wide (half) and where along it it's widest, and its back. */
+type Slice = [y: number, front: number, half: number, widest: number, back: number]
+
+/** The front of a head, brow to chin, through these slices (from the bottom up), smooth between them. */
+function mask(slices: Slice[]): Field {
+  const n = slices.length
+  const slopes = [1, 2, 3, 4].map((k) => slices.map((_, i) => {
+    const [a, b] = [slices[Math.max(0, i - 1)], slices[Math.min(n - 1, i + 1)]]
+    return (b[k] - a[k]) / (b[0] - a[0])
+  }))
+  const r = [0, 0, 0, 0]
+  return (x, y, z) => {
+    const h = Math.max(slices[0][0], Math.min(slices[n - 1][0], y))
+    let i = 0
+    while (i < n - 2 && h > slices[i + 1][0]) i++
+    const [a, b] = [slices[i], slices[i + 1]]
+    const l = b[0] - a[0]
+    const t = (h - a[0]) / l
+    const [t2, t3] = [t * t, t * t * t]
+    for (let k = 0; k < 4; k++)
+      r[k] = (2 * t3 - 3 * t2 + 1) * a[k + 1] + (t3 - 2 * t2 + t) * l * slopes[k][i] + (3 * t2 - 2 * t3) * b[k + 1] + (t3 - t2) * l * slopes[k][i + 1]
+    const [front, half, widest, back] = r
+    const long = z > widest ? front - widest : widest - back
+    const q = Math.pow(Math.pow(Math.abs(x) / half, 2.15) + Math.pow(Math.abs(z - widest) / long, 2.15), 1 / 2.15)
+    const round = q < 1e-6 ? -Math.min(half, long) : (q - 1) * Math.min(Math.hypot(x, z - widest) / q, 1.3 * Math.min(half, long))
+    return Math.max(round, slices[0][0] - y, y - slices[n - 1][0])
+  }
+}
+
 /** A head without its features, 23.3 from chin to crown, its middle at the eyes' height between the ears, looking toward z. */
 function skullOf(her: boolean): Field {
-  const skull = egg([0, 3.3, -1.2], [7.3, 8.3, 9.2])
-  const jaw = her ? paired(bone([2.1, -2.0, 3.0], [0.8, -8.9, 5.6], 4.3, 1.85)) : paired(bone([2.2, -2.0, 3.1], [1.2, -8.9, 5.8], 4.4, 2.15))
-  const angle = her ? paired(bone([4.3, -4.4, -0.4], [0.9, -9.3, 5.7], 1.6, 1.3)) : paired(bone([4.9, -4.6, -0.4], [1.2, -9.5, 6.1], 1.6, 1.45))
-  const chin = egg([0, -9.75, 7.1], her ? [1.5, 1.3, 1.25] : [1.9, 1.35, 1.35])
-  const base = lump(2.6, skull, jaw, angle)
-  return (x, y, z) => melt(base(x, y, z), chin(x, y, z), 1.6)
+  const skull = egg([0, 3.3, -1.2], [7.2, 8.4, 9.3])
+  const front = mask(
+    her
+      ? [
+          [-10.7, 7.4, 1.9, 6.0, 4.9],
+          [-9.9, 8.2, 2.9, 4.9, 3.4],
+          [-8.6, 8.05, 4.0, 3.2, 1.2],
+          [-6.5, 8.35, 5.15, 1.2, -1.6],
+          [-4.4, 8.1, 5.95, 0.6, -3.2],
+          [-2.2, 7.85, 6.5, 0.5, -4],
+          [0, 7.7, 6.55, 0.4, -4.4],
+          [2, 8.2, 6.6, 0.2, -4.6],
+          [5, 8.0, 6.3, 0, -4.6],
+        ]
+      : [
+          [-10.8, 7.7, 2.4, 6.0, 4.8],
+          [-9.9, 8.5, 3.6, 4.7, 3.0],
+          [-8.5, 8.2, 4.8, 3.0, 0.8],
+          [-6.5, 8.45, 5.75, 1.0, -1.8],
+          [-4.4, 8.15, 6.3, 0.6, -3.2],
+          [-2.2, 7.9, 6.65, 0.5, -4],
+          [0, 7.8, 6.7, 0.4, -4.4],
+          [2, 8.5, 6.75, 0.2, -4.6],
+          [5, 8.0, 6.4, 0, -4.6],
+        ],
+  )
+  return (x, y, z) => melt(skull(x, y, z), front(x, y, z), 1.8)
 }
 
 /** How the mouth curves, going out from its middle: its line, and the edges of the lips above and below it. */
-const MOUTH = 2.45
-const mouthAt = (x: number) => -6 + 0.34 * (x / MOUTH) ** 2
-const lipTop = (x: number) => mouthAt(x) + 0.64 * Math.max(0, 1 - (x / MOUTH) ** 2) ** 0.8 - 0.13 * Math.exp(-((x / 0.4) ** 2))
-const lipBottom = (x: number) => mouthAt(x) - 0.88 * Math.max(0, 1 - (x / (MOUTH * 0.92)) ** 2) ** 0.8
+const MOUTH = 2.4
+const mouthAt = (x: number) => -6.5 + 0.24 * (x / MOUTH) ** 2
+const lipTop = (x: number) => mouthAt(x) + 0.52 * Math.max(0, 1 - (x / MOUTH) ** 2) ** 0.75 - 0.09 * Math.exp(-((x / 0.4) ** 2))
+const lipBottom = (x: number) => mouthAt(x) - 0.68 * Math.max(0, 1 - (x / (MOUTH * 0.9)) ** 2) ** 0.75
+
+/** An eye's middle, and its radius. */
+const EYE: P3 = [3.15, 0, 6.1]
+const BALL = 1.22
+/** How far open they are (half). */
+const openTo = (her: boolean) => (her ? 0.58 : 0.52)
 
 /** The same with its face, but for the ears. */
 function faceOf(skull: Field, her: boolean): Field {
-  const cheek = paired(egg([3.5, -2.7, 5.5], [2.5, 2.5, 2.2]))
-  const brow = paired(bone([1.3, 1.75, 7.5], [4.8, 1.6, 5.8], her ? 0.7 : 0.9, her ? 0.6 : 0.75))
-  const socket = paired(egg([3.15, 0.25, 9.5], [1.95, 1.2, 2.2]))
-  const n = her ? 0.86 : 1
-  const nose = lump(0.9, bone([0, 1.3, 7.8], [0, -2.7, 9.5], 0.6 * n, 0.8 * n), egg([0, -3.05, 9.7], [0.84 * n, 0.78 * n, 0.92]), paired(egg([0.92 * n, -3.35, 8.8], [0.62 * n, 0.58, 0.85])))
-  const nostril = paired(egg([0.5 * n, -4.0, 9.25], [0.28, 0.32, 0.45]))
-  const muzzle = egg([0, -5.6, 6.5], [2.9, 2.2, 2.2])
-  const full = her ? 1.12 : 1
-  const upperLip = paired(bone([0.45, -5.6, 8.42], [2.0, -5.78, 7.85], 0.46 * full, 0.2))
-  const lowerLip = paired(bone([0, -6.42, 8.36], [1.7, -6.06, 7.9], 0.52 * full, 0.22))
-  // The eye's opening, over the ball in it, and the lids round it.
-  const lids = paired(egg([3.15, 0, 6.72], [1.62, 1.4, 1.66]))
-  const slit = paired(egg([3.17, -0.06, 8.2], [1.42, her ? 0.56 : 0.5, 1.6]))
+  const cheek = paired(egg([3.8, -3.1, 5.1], [2.3, 2.5, 2.0]))
+  const brow = paired(bone([1.4, 2.1, 7.5], [4.5, 2.0, 6.0], her ? 0.5 : 0.7, her ? 0.45 : 0.6))
+  const socket = paired(egg([3.0, 0.25, 9.05], [1.9, 1.1, her ? 1.75 : 1.85]))
+  const n = her ? 0.88 : 1
+  const nose = lump(
+    0.8,
+    bone([0, 0.9, 7.35], [0, -2.9, 9.2], 0.62 * n, 0.74 * n),
+    egg([0, -3.5, 9.35], [0.98 * n, 0.84 * n, 0.95]),
+    paired(egg([(her ? 0.92 : 1.05) * n, -3.9, 8.3], [0.56 * n, 0.55, 0.9])),
+  )
+  // Up into it from underneath, either side of the middle.
+  const nostril = paired(egg([0.58 * n, -4.6, 8.95], [0.33 * n, 0.95, 0.5]))
+  const upperLip = paired(bone([0.4, -6.18, 8.18], [1.9, -6.36, 7.55], 0.4, 0.16))
+  const lowerLip = paired(bone([0, -6.88, 8.1], [1.6, -6.62, 7.6], 0.46, 0.18))
+  // The lids, close round the ball, and the eye's opening in them.
+  const lids = paired(egg(EYE, [1.62, 1.42, 1.4]))
+  const slit = paired(egg([EYE[0], EYE[1] - 0.03, EYE[2] + 1.4], [1.42, openTo(her), 1.5]))
   return (x, y, z) => {
     let d = skull(x, y, z)
     // (Nothing on it stands out further, or goes deeper.)
     if (z < 2 || d > 4.5 || d < -3.5) return d
-    d = melt(melt(d, cheek(x, y, z), 3), brow(x, y, z), 1.8)
-    d = within(d, -socket(x, y, z), 1.6)
-    d = melt(d, muzzle(x, y, z), 2.2)
-    d = melt(d, nose(x, y, z), 1)
-    d = melt(d, melt(upperLip(x, y, z), lowerLip(x, y, z), 0.15), 0.5)
+    d = melt(melt(d, cheek(x, y, z), 2.6), brow(x, y, z), 1.8)
+    d = within(d, -socket(x, y, z), 1.7)
+    d = melt(d, nose(x, y, z), 0.9)
+    d = melt(d, melt(upperLip(x, y, z), lowerLip(x, y, z), 0.15), 0.7)
     // Where the lips meet.
     const m = Math.abs(x)
-    if (z > 6 && m < 2.6) d += 0.2 * Math.exp(-(((y - mouthAt(m)) / 0.17) ** 2)) * (1 - smooth(1.2, 2.1, m))
-    d = within(d, -nostril(x, y, z), 0.25)
-    d = melt(d, lids(x, y, z), 0.6)
+    if (z > 6 && m < 2.6) d += 0.16 * Math.exp(-(((y - mouthAt(m)) / 0.16) ** 2)) * (1 - smooth(1.4, 2.3, m))
+    d = within(d, -nostril(x, y, z), 0.12)
+    d = melt(d, lids(x, y, z), 0.8)
     return within(d, -slit(x, y, z), 0.1)
   }
 }
@@ -136,7 +195,7 @@ const EAR: Field = (() => {
   const lobe = egg([-0.1, -3.3, 0.55], [0.55, 0.95, 0.85])
   return (x, y, z) => {
     // (Turned out from the head, its top further back.)
-    const a = x - 7.25 + 0.32 * (z + 0.6)
+    const a = x - 6.95 + 0.32 * (z + 0.6)
     const b = z + 0.6 + (y + 0.8) * 0.18
     return melt(within(shell(a, y, b), -hollow(a, y, b), 0.4), lobe(a, y, b), 0.5)
   }
@@ -144,8 +203,9 @@ const EAR: Field = (() => {
 
 /** Parts of the head made finer than what's round them: a box, and how fine (cm). */
 type Patch = [lo: P3, hi: P3, step: number]
-const FEATURES: Patch = [[-5.1, -7.6, 4.0], [5.1, 1.9, 12], 0.42]
-const EYES: Patch[] = [-1, 1].map((s) => [[s * 3.15 - 1.8, -1.5, 5.6], [s * 3.15 + 1.8, 1.5, 9], 0.23])
+const FEATURES: Patch = [[-5.1, -8.2, 4.0], [5.1, 1.9, 12], 0.42]
+const EYES: Patch[] = [-1, 1].map((s) => [[s * EYE[0] - 1.8, -1.5, 5.0], [s * EYE[0] + 1.8, 1.5, 8.6], 0.23])
+const NOSE: Patch = [[-2.1, -5.2, 7.2], [2.1, -2.8, 11], 0.21]
 
 /** The surface of a field, without what's in `but` (made by itself, finer). */
 function around(f: Field, [lo, hi, step]: Patch, but: Patch[]) {
@@ -172,8 +232,8 @@ const coat = (face: Field, outline: (x: number, y: number) => number, thick: num
 const lipsOn = (face: Field) => coat(face, (x, y) => Math.max(y - lipTop(x), lipBottom(x) - y, x - 2.25) * 0.85, 0.075)
 const browsOn = (face: Field, her: boolean) => coat(face, (x, y) => {
   const t = Math.min(1, Math.max(0, (x - 1.35) / 3.7))
-  const middle = 2.25 + 0.5 * Math.sin(t * 2.5) - 0.2 * t
-  const half = (her ? 0.23 : 0.31) * smooth(-0.12, 0.12, t) * (1 - 0.7 * smooth(0.4, 1, t))
+  const middle = 2.35 + 0.3 * Math.sin(t * 2.6) - 0.2 * t
+  const half = (her ? 0.19 : 0.27) * smooth(-0.12, 0.12, t) * (1 - 0.7 * smooth(0.4, 1, t))
   return Math.max(Math.abs(y - middle) - half, 1.35 - x, x - 5.05)
 }, 0.09)
 
@@ -209,15 +269,15 @@ function locks(x: number, y: number, z: number, deep: number) {
 /** Where hair starts, going round the head: over the forehead, down to a sideburn, round the ear, down the nape. */
 const HAIRLINE = round([[0, 6.3], [0.55, 6.7], [0.95, 4.6], [1.2, 0.2], [1.36, -1.6], [1.5, 0.9], [1.75, 1.9], [2.05, 0.2], [2.35, -4.6], [2.7, -7.2], [3.15, -7.8]])
 const short = (skull: Field): Field => {
-  const front = egg([-0.5, 8.9, 2.3], [6.2, 2.9, 5.3])
+  const front = egg([-0.4, 8.7, 1.8], [6.0, 2.75, 5.2])
   return (x, y, z) => {
     const d = skull(x, y, z)
     if (d > 7 || d < -2.5) return d - 1.5
     // Short at its edges, longer up.
     const h = y - HAIRLINE(Math.atan2(Math.abs(x), z + 1))
-    const thick = h < 0 ? h * 0.45 : 0.1 + 0.85 * smooth(0, 3, h) + 0.2 * smooth(0, 1.2, h)
+    const thick = h < 0 ? h * 0.45 : 0.1 + 0.6 * smooth(0, 5, h) + 0.2 * smooth(0, 1.2, h)
     const e = d - thick
-    return melt(e, front(x, y, z), 2.4) + locks(x, y, z, 0.34 * smooth(0.3, 3, h))
+    return melt(e, front(x, y, z), 2.4) + locks(x, y, z, 0.24 * smooth(0.3, 3, h))
   }
 }
 
@@ -547,7 +607,7 @@ function bodyOf(of: Figure): Body {
   const collar: Field = (x, y, z) => {
     // Round the bottom of the neck, lower in front.
     const [cy, cz] = [y - (1.035 * spine - 0.12 * z), z + 0.9 * kd]
-    return Math.hypot(Math.hypot(x, cz) - 6.4 * kd, cy * 0.42) - 0.85 * kr
+    return Math.hypot(Math.hypot(x, cz) - 6.1 * kd, cy * 0.42) - 1.15 * kr
   }
   const intoBody = body.clone().invert().elements
   /** The sweater's bottom edge: straight round the hips, and across the lap. */
@@ -607,7 +667,7 @@ function bodyOf(of: Figure): Body {
   })
   const ring = 8 * kd
   sculpted('top', collar, [-ring, spine * 1.03 - 4 * kr, -ring - kd], [ring, spine * 1.03 + 5 * kr, ring], 0.75 * kr, body)
-  sculpted('top', sweater, ...box([...arms.flatMap((a) => [a.shoulder, a.shoulder.clone().lerp(a.elbow, seam / l1)]), upper(18 * kw, -0.17, 8 * kd), upper(-18 * kw, -0.17, -8 * kd), upper(0, 1.08, 0)], 7 * kr), 2 * kr)
+  sculpted('top', sweater, ...box([...arms.flatMap((a) => [a.shoulder, a.shoulder.clone().lerp(a.elbow, seam / l1)]), ...[-0.17, 0.8].flatMap((t) => [upper(18 * kw, t, 8 * kd), upper(-18 * kw, t, -8 * kd)]), upper(0, 1.08, 0)], 7 * kr), 2 * kr)
 
   // ---- feet
   const foot = new Map<Stuff, THREE.BufferGeometry>()
@@ -636,7 +696,9 @@ function bodyOf(of: Figure): Body {
 }
 
 function addHead(of: Figure, { upper, tilt, kd, ks }: Body, add: (stuff: Stuff, geo: THREE.BufferGeometry) => void) {
-  const { height: H, pose, longHair: her } = of
+  const { height: H, pose, longHair } = of
+  // (Children's faces are softer, as hers is.)
+  const her = longHair || H < 150
   const lying = pose === 'lie'
   const turn = (((of.vary >>> 3) % 7) - 3) * 0.07 * (lying ? 0.6 : 1)
   const nod = lying ? 0.02 : 0.05
@@ -650,32 +712,35 @@ function addHead(of: Figure, { upper, tilt, kd, ks }: Body, add: (stuff: Stuff, 
   const n0 = p3(upper(0, 0.93, -1.6 * kd).applyMatrix4(inHead))
   const headIs = headOf(her)
   const who = her ? 'hers' : 'his'
-  const throat = lump(2.5, bone(n0, [0, -4.6, -2.4], ((her ? 5.0 : 5.5) * kd) / ks, her ? 4.6 : 5.0), paired(bone([3.9, -5.2, -3], [4.6, n0[1] + 1, n0[2] - 0.8], 1.6, 2.0)))
+  // (Down in the collar, it's as wide as the body under it, whatever the head's size.)
+  const kn = kd / ks
+  const throat = lump(2.5, bone(n0, [0, -4.6, -2.4], (her ? 4.6 : 5.2) * kn, her ? 4.3 : 4.9), paired(bone([3.7, -5.2, -3], [(her ? 3.4 : 4.1) * kn, n0[1] + 1, n0[2] - 0.8 * kn], 1.5, 1.7 * kn)))
   const skin: Field = (x, y, z) => melt(headIs.face(x, y, z), throat(x, y, z), 2)
   add('skin', around(skin, [[-10, n0[1] - 3, -11.5], [10, 12.6, 12], 0.95], [FEATURES]).applyMatrix4(head))
   const on = (stuff: Stuff, name: string, make: () => THREE.BufferGeometry) => add(stuff, once(name, make).clone().applyMatrix4(head))
-  on('skin', `features ${who}`, () => around(headIs.face, FEATURES, EYES))
+  on('skin', `features ${who}`, () => around(headIs.face, FEATURES, [...EYES, NOSE]))
+  on('skin', `nose ${who}`, () => sculpt(headIs.face, ...NOSE))
   EYES.forEach((q, i) => on('skin', `eye ${who} ${i}`, () => sculpt(headIs.face, ...q)))
-  on('lips', `lips ${who}`, () => sculpt(lipsOn(headIs.face), [-2.7, -7.2, 6.5], [2.7, -5, 9.8], 0.22))
-  on('hair', `brows ${who}`, () => sculpt(browsOn(headIs.face, her), [-5.4, 1.4, 4.4], [5.4, 3.6, 9.2], 0.18))
-  if (!her) for (const side of [-1, 1]) on('skin', `ear ${side}`, () => { const g = sculpt(EAR, [5.6, -5, -3.4], [9.6, 3.2, 2.2], 0.4); return side > 0 ? g : mirrored(g) })
+  on('lips', `lips ${who}`, () => sculpt(lipsOn(headIs.face), [-2.7, -7.7, 6.2], [2.7, -5.5, 9.6], 0.22))
+  on('hair', `brows ${who}`, () => sculpt(browsOn(headIs.face, her), [-5.4, 1.5, 4.4], [5.4, 3.7, 9.2], 0.18))
+  if (!longHair) for (const side of [-1, 1]) on('skin', `ear ${side}`, () => { const g = sculpt(EAR, [5.6, -5, -3.4], [9.6, 3.2, 2.2], 0.4); return side > 0 ? g : mirrored(g) })
   const drop = 13 + (of.vary % 3) * 3
-  if (her) on('hair', `long ${drop}`, () => sculpt(long(headIs.skull, drop), [-11, -drop - 2, -13.5], [11, 14, 10], 0.9))
-  else on('hair', 'short', () => sculpt(short(headIs.skull), [-10, -10, -13], [10, 14, 10.5], 0.75))
+  if (longHair) on('hair', `long ${drop}`, () => sculpt(long(headIs.skull, drop), [-11, -drop - 2, -13.5], [11, 14, 10], 0.9))
+  else on('hair', `short ${who}`, () => sculpt(short(headIs.skull), [-10, -10, -13], [10, 14, 10.5], 0.75))
   for (const side of [-1, 1]) {
     // Looking a little to the side, both the same way.
-    const eye = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(Math.PI / 2 + 0.03, 0, turn * 0.5)).premultiply(new THREE.Matrix4().makeTranslation(side * 3.15, 0, 6.72))
+    const eye = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(Math.PI / 2 + 0.03, 0, turn * 0.5)).premultiply(new THREE.Matrix4().makeTranslation(side * EYE[0], EYE[1], EYE[2]))
     const ball = (r: number, a: number) => new THREE.SphereGeometry(r, 20, 10, 0, Math.PI * 2, 0, a).applyMatrix4(eye).applyMatrix4(head)
-    add('white', ball(1.27, 1.5))
-    add('iris', ball(1.29, 0.48))
-    add('pupil', ball(1.3, 0.22))
+    add('white', ball(BALL, 1.5))
+    add('iris', ball(BALL + 0.02, 0.5))
+    add('pupil', ball(BALL + 0.03, 0.22))
     // The dark line of the lashes, along the upper lid.
     const arc = Array.from({ length: 9 }, (_, i) => {
       const a = lerp(-1, 1, i / 8)
-      const [x, y] = [a * 1.36, (her ? 0.47 : 0.41) * Math.sqrt(1 - a * a * 0.97) - 0.04]
-      return V(side * 3.15 + x, y, 6.75 + 1.5 * Math.sqrt(Math.max(0.05, 1 - (x / 1.55) ** 2 - (y / 1.4) ** 2)))
+      const [x, y] = [a * 1.36, (openTo(her) - 0.06) * Math.sqrt(1 - a * a * 0.97) - 0.03]
+      return V(side * EYE[0] + x, y, EYE[2] + 1.36 * Math.sqrt(Math.max(0.05, 1 - (x / 1.6) ** 2 - (y / 1.4) ** 2)))
     })
-    add('pupil', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arc), 14, 0.1, 5).applyMatrix4(head))
+    add('pupil', new THREE.TubeGeometry(new THREE.CatmullRomCurve3(arc), 14, her ? 0.085 : 0.06, 5).applyMatrix4(head))
   }
 }
 

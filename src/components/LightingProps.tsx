@@ -1,11 +1,13 @@
 import { t } from '@/i18n'
 import { useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { Cable, Lightbulb, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react'
+import { Cable, Check, ChevronDown, Lightbulb, Plus, SlidersHorizontal, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { connectedRooms } from '@/model/divide'
 import { bbox, dist, polygonPath } from '@/model/geometry'
 import {
   bandAt,
@@ -33,10 +35,13 @@ import {
 } from '@/model/lighting'
 import { newSymbol, uid } from '@/model/project'
 import { givesLight, SYMBOL_MAP } from '@/model/symbols'
+import { lightRoom, lightsByRoom, switchesByRoom, switchRoom } from '@/model/switches'
 import { formatLength } from '@/model/units'
 import type { CeilingStyle, LightSettings, PlanSymbol, Project, Room, TrackModule, Units } from '@/model/types'
 import { applyCeiling, draftFloor, toggleWire, useEditor, useFloor } from '@/store/editor'
 import { Choice } from './Choice'
+import { Fold } from './Fold'
+import { lightName } from './lightNames'
 import { LengthInput } from './LengthInput'
 
 export function updateSymbol(id: string, recipe: (s: PlanSymbol) => void) {
@@ -853,7 +858,9 @@ export function LightSection({ sym, units }: { sym: PlanSymbol; units: Units }) 
   const def = SYMBOL_MAP.get(sym.type)
   const light = sym.light ?? { color: 'warm', brightness: 1 }
   const switches = switchesFor(floor, sym.id)
-  const allSwitches = floor.symbols.filter((s) => s.type === 'switch')
+  // Its own room's switches first, then the others', room by room.
+  const own = lightRoom(sym, floor.rooms)
+  const groups = switchesByRoom(floor).sort((a, b) => +(b.room?.id === own?.id) - +(a.room?.id === own?.id))
   // (A magnetic track hung on wires, too.)
   const hangs = def?.fixture === 'pendant' || def?.fixture === 'linear-pendant' || def?.fixture === 'chandelier' || (def?.fixture === 'track' && sym.style === 'suspended')
   const drag = useDragEdit()
@@ -897,26 +904,43 @@ export function LightSection({ sym, units }: { sym: PlanSymbol; units: Units }) 
       {def?.fixture === 'track' && <TrackModules sym={sym} units={units} />}
       <div className="space-y-1.5">
         <span className="text-sm text-muted-foreground">{t('Switched by')}</span>
-        {allSwitches.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {allSwitches.map((sw) => {
-              const on = switches.includes(sw)
-              const color = WIRE_COLORS[allSwitches.indexOf(sw) % WIRE_COLORS.length]
-              return (
-                <button
-                  key={sw.id}
-                  onClick={() => toggleWire(sw.id, sym.id)}
-                  className={cn(
-                    'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
-                    on ? 'text-white' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                  style={on ? { background: color, borderColor: color } : undefined}
-                >
-                  {sw.label || t('Switch')}
-                </button>
-              )
-            })}
-          </div>
+        {groups.length ? (
+          <>
+            <p className="text-xs text-muted-foreground">
+              {switches.length ? t('Click a switch to connect it or take it off.') : t('No switch turns it on yet: click the one that should.')}
+            </p>
+            <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border p-2">
+              {groups.map(({ room, switches: list }) => (
+                <div key={room?.id ?? 'none'} className="space-y-1">
+                  <span className="block truncate text-[11px] text-muted-foreground">
+                    <bdi>{room ? room.name.trim() || t('Room') : t('Not in a room')}</bdi>
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {list.map(({ sym: sw, n, name }) => {
+                      const on = switches.includes(sw)
+                      const color = WIRE_COLORS[n % WIRE_COLORS.length]
+                      return (
+                        <button
+                          key={sw.id}
+                          type="button"
+                          aria-pressed={on}
+                          onClick={() => toggleWire(sw.id, sym.id)}
+                          className={cn(
+                            'flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors',
+                            on ? 'text-white' : 'text-muted-foreground hover:text-foreground',
+                          )}
+                          style={on ? { background: color, borderColor: color } : undefined}
+                        >
+                          {on ? <Check className="size-3" /> : <span className="size-2 rounded-full" style={{ background: color }} />}
+                          <bdi>{name || t('Switch {n}', { n: n + 1 })}</bdi>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         ) : (
           <p className="text-xs text-muted-foreground">{t('Add a light switch from the Library to control this light.')}</p>
         )}
@@ -933,10 +957,13 @@ export function SwitchSection({ sym }: { sym: PlanSymbol }) {
   const byId = new Map(floor.symbols.map((s) => [s.id, s]))
   const lights = (sym.controls ?? []).map((id) => byId.get(id)).filter((s): s is PlanSymbol => !!s)
   const wiring = useEditor((s) => s.tool === 'wire' && s.wireSwitch === sym.id)
-  const name = (s: PlanSymbol) => {
-    if (s.room) return `${t(s.type === 'gap-light' ? 'Shadow gap light' : s.type === 'pocket-light' ? 'Curtain pocket light' : 'Hidden LED')} · ${floor.rooms.find((r) => r.id === s.room)?.name ?? t('the room')}`
-    return t(SYMBOL_MAP.get(s.type)?.name ?? s.type)
-  }
+  // The lights round it to pick from (fixtures, and the LEDs in niches, cabinets and mirrors): its room's, and those of
+  // the rooms open to it.
+  const here = switchRoom(sym, floor.rooms)
+  const near = new Set(here && connectedRooms(here, floor.rooms).map((r) => r.id))
+  const [picking, setPicking] = useState(false)
+  const nearby = lightsByRoom(floor, floor.symbols.filter(givesLight), lightName).filter((g) => g.room && near.has(g.room.id))
+  const name = (s: PlanSymbol) => (s.room ? `${lightName(s)} · ${floor.rooms.find((r) => r.id === s.room)?.name ?? t('the room')}` : lightName(s))
   const startWiring = () => {
     const st = useEditor.getState()
     st.setLayer('lighting')
@@ -976,6 +1003,36 @@ export function SwitchSection({ sym }: { sym: PlanSymbol }) {
         </Button>
       )}
       {wiring && <p className="text-xs text-muted-foreground">{t('Click lights on the plan to connect or disconnect them.')}</p>}
+      {nearby.length > 0 && (
+        <div className="rounded-lg border">
+          <button type="button" aria-expanded={picking} onClick={() => setPicking(!picking)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-start text-sm hover:text-foreground/80">
+            <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-250', !picking && '-rotate-90 rtl:rotate-90')} />
+            {t('Pick from the lights here')}
+          </button>
+          <Fold open={picking}>
+            <div className="space-y-2 border-t p-2">
+              {nearby.map(({ room, lights: list }) => (
+                <div key={room!.id} className="space-y-0.5">
+                  {nearby.length > 1 && (
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      <bdi>{room!.name.trim() || t('Room')}</bdi>
+                    </span>
+                  )}
+                  {list.map(({ sym: l, name }) => (
+                    <label key={l.id} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm hover:bg-muted/60">
+                      <span className="size-2.5 shrink-0 rounded-full border border-black/10" style={{ background: lightHex(l.light) }} />
+                      <span className="min-w-0 flex-1 truncate" title={name}>
+                        <bdi>{name}</bdi>
+                      </span>
+                      <Switch size="sm" checked={!!sym.controls?.includes(l.id)} onCheckedChange={() => toggleWire(sym.id, l.id)} aria-label={name} />
+                    </label>
+                  ))}
+                </div>
+              ))}
+            </div>
+          </Fold>
+        </div>
+      )}
     </div>
   )
 }

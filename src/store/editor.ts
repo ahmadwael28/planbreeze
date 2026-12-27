@@ -112,7 +112,7 @@ interface EditorState {
   layer: PlanLayer
   /** The switch being wired while the wire tool is active. */
   wireSwitch: string | null
-  /** On/off per switch id (and OTHER_LIGHTS for lights without a switch). Missing = on. */
+  /** On/off per switch id, and per light with no switch (or OTHER_LIGHTS, for all those not set by themselves). Missing = on. */
   lightStates: Record<string, boolean>
   /** Doors shut in 3D, by id (the others stand open). Like the lights, not saved with the plan. */
   doorsClosed: Record<string, boolean>

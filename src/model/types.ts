@@ -452,9 +452,12 @@ export interface PlanSymbol {
   mirrorFrame?: 'black' | 'brass' | 'wood' | 'white'
   /**
    * A vanity's mirror light (with `led`): behind it (a halo on the wall), in its glass (a glowing band), or a bar over it;
-   * under a mirror cabinet, or behind it. Behind a mirror, under a cabinet, if left out.
+   * under a mirror cabinet, or behind it. Behind a mirror, under a cabinet, if left out; `none`: only the light under the
+   * vanity itself (`underLight`) is on.
    */
-  mirrorLight?: 'back' | 'front' | 'bar' | 'under'
+  mirrorLight?: 'back' | 'front' | 'bar' | 'under' | 'none'
+  /** Bathroom vanities (with `led`): an LED strip under the unit, washing the floor and the wall below it. */
+  underLight?: boolean
   /**
    * A vanity's mirror: bigger (wider and taller), tall (coming down nearer the top, up to about a door's height), or up
    * to the ceiling from there (as wide as the vanity).

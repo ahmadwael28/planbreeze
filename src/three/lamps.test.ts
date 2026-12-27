@@ -105,6 +105,24 @@ describe('light through a doorway', () => {
     expect(glowThrough([], d)).toBeNull()
   })
 
+  it('comes from each strip by itself at an open side, but for those far off', () => {
+    // A's strips are 0.5, 1 and 3 and 3.5 m from its open side.
+    const down = (o: THREE.Object3D) => void (o.rotation.x = -Math.PI / 2)
+    const strips = [3.5, 3, 1, 0.5].map((x) => lamp('rect', at(x, 2.4, 2, down), { room: 'A', width: 0.2, height: 0.01 }))
+    const seenIn = (side: boolean) => {
+      const lamps = new Lamps()
+      lamps.set(strips, [room('A', 0), room('B', 400)], [way('A', 'B', 4, side ? { side, a: { x: 4, z: 0 }, b: { x: 4, z: 4 } } : {})], 0)
+      lamps.update(0)
+      const { lampTable, lampRow } = lamps.of('B')
+      const { data, width } = lampTable.value.image as { data: Float32Array; width: number }
+      // Each lamp's first four numbers end with its kind: 2 for a strip, 1 for a glow; 4 and 16 say how it got here.
+      const row = Array.from({ length: width }, (_, i) => data[(lampRow.value * width + i) * 4 + 3])
+      return row.filter((_, i) => i % (width / strips.length) === 0).map((k) => k & 3)
+    }
+    expect(seenIn(true).sort()).toEqual([0, 1, 2, 2])
+    expect(seenIn(false).sort()).toEqual([0, 0, 0, 1])
+  })
+
   it('is looked for in the rooms in line, and those next to them', () => {
     const near = sightLines([way('A', 'B', 4), way('B', 'C', 8), way('C', 'D', 12)])
     expect(near('A').has('B')).toBe(true)

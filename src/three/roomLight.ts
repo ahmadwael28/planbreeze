@@ -18,7 +18,10 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { labelPoint, pointInPolygon, projectOnSegment } from '@/model/geometry'
 import type { Point } from '@/model/types'
 import type { Bounce, Probes } from './bounce'
+import type { Lighter } from './drawn'
 import type { Lamps } from './lamps'
+import { comesBeside } from './oneSpace'
+import type { Beside } from './oneSpace'
 import { HERE } from './shaderPatches'
 
 /** A room as the probes see it: its outline (plan cm), and from its floor up to its (lowest) ceiling, in cm. */
@@ -40,6 +43,15 @@ const FIRST = 2
 const NEAR_WALL = 40
 /** This many rooms have reflections of their own, the nearest to the camera (6 MB each at their full size, or 0.4). */
 const KEPT = { big: 12, small: 40 }
+
+/** A room's probes, and those (and the reflections) of the room it's open to, for along the line between them. */
+type RoomProbes = Probes & {
+  besideSH: Probes['probesSH']
+  besideMin: Probes['probesMin']
+  besideMax: Probes['probesMax']
+  besideResolution: Probes['probesResolution']
+  besideEnv: { value: THREE.Texture | null }
+}
 
 interface Grid {
   id: string
@@ -82,6 +94,8 @@ export interface Effort {
   moving: boolean
 }
 
+const _box = new THREE.Box3()
+
 export class RoomLight {
   private renderer: THREE.WebGLRenderer
   private scene: THREE.Scene
@@ -94,7 +108,9 @@ export class RoomLight {
   private focus: string | null = null
   private found = new Map<string, string | null>()
   /** Each room's probes, as its materials read them. */
-  private probes = new Map<string, Probes>()
+  private probes = new Map<string, RoomProbes>()
+  /** Whose light a room takes along its open side, if it does (see oneSpace). */
+  private beside = new Map<string, Beside>()
   private cube: THREE.WebGLCubeRenderTarget | null = null
   private cubeCamera: THREE.CubeCamera | null = null
   private pmrem: THREE.PMREMGenerator
@@ -197,30 +213,43 @@ export class RoomLight {
 
  
    /** A room's probes, as its materials read them: always the same ones, whatever they hold. */
-  private of(id: string): Probes {
+  private of(id: string): RoomProbes {
     let p = this.probes.get(id)
-    if (!p) this.probes.set(id, (p = { probesSH: { value: null }, probesMin: { value: new THREE.Vector3() }, probesMax: { value: new THREE.Vector3(1, 1, 1) }, probesResolution: { value: new THREE.Vector3(2, 2, 2) } }))
+    if (!p) {
+      const v = (x: number) => ({ value: new THREE.Vector3(x, x, x) })
+      this.probes.set(id, (p = { probesSH: { value: null }, probesMin: v(0), probesMax: v(1), probesResolution: v(2), besideSH: { value: null }, besideMin: v(0), besideMax: v(1), besideResolution: v(2), besideEnv: { value: null } }))
+    }
     return p
   }
 
+  /** Whether a mesh of a room takes some of the next one's light, at an open side (see oneSpace). None given: whether anything there does. */
+  private mixes = (room: string | null, mesh?: THREE.Mesh) => {
+    const by = room ? this.beside.get(room) : undefined
+    if (!by || !mesh) return !!by
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
+    const { min, max } = _box.copy(mesh.geometry.boundingBox!).applyMatrix4(mesh.matrixWorld)
+    return comesBeside(by, min, max)
+  }
+
   /** Give a material the light of a room (null: outside): its lamps, and its probes. `like`: what it's a copy of, whose own changes to its shader it keeps. */
-  light = (m: THREE.MeshStandardMaterial, room: string | null, like: THREE.Material = m) => {
+  light: Lighter = Object.assign((m: THREE.MeshStandardMaterial, room: string | null, like: THREE.Material = m, mixes = false) => {
     const own = Object.hasOwn(like, 'onBeforeCompile') ? like.onBeforeCompile : null
     const key = like.customProgramCacheKey()
     const light = { ...this.lamps.of(room), ...(this.probing ? { ...this.of(room ?? OUTSIDE), roomEnv: this.lentTo(room ?? OUTSIDE) } : {}) }
-    m.defines = { ...m.defines, ROOM_LAMPS: '', ...(this.probing ? { USE_LIGHT_PROBES_GRID: '' } : {}) }
+    m.defines = { ...m.defines, ROOM_LAMPS: '', ...(this.probing ? { USE_LIGHT_PROBES_GRID: '' } : {}), ...(mixes ? { BESIDE: '' } : {}) }
     m.onBeforeCompile = (shader, renderer) => {
       own?.call(m, shader, renderer)
       Object.assign(shader.uniforms, light)
     }
     m.customProgramCacheKey = () => key
-  }
+  }, { mixes: this.mixes })
 
   /**
-   * The rooms of a new scene, `box` round it all (m). `spacing`: metres between probes, 0 for none. Then say what light's
-   * changed (`invalidate`).
+   * The rooms of a new scene, `box` round it all (m). `spacing`: metres between probes, 0 for none. `beside`: which take
+   * the next one's light at an open side. Then say what light's changed (`invalidate`).
    */
-  setRooms(rooms: LitRoom[], box: THREE.Box3, spacing: number, envSize: number) {
+  setRooms(rooms: LitRoom[], box: THREE.Box3, spacing: number, envSize: number, beside = new Map<string, Beside>()) {
+    this.beside = beside
     // The same rooms (something in them changed): the light there was is a good start.
     const old = new Map(this.grids.map((g) => [g.id, g]))
     this.grids = []
@@ -310,6 +339,15 @@ export class RoomLight {
       p.probesMax.value.copy(grid.boundingBox.max)
       p.probesResolution.value.copy(grid.resolution)
     }
+    for (const [id, { to }] of this.beside) {
+      const p = this.of(id)
+      const next = this.of(to)
+      p.besideSH.value = next.probesSH.value
+      // (That room's own, so they're always what they are there.)
+      p.besideMin.value = next.probesMin.value
+      p.besideMax.value = next.probesMax.value
+      p.besideResolution.value = next.probesResolution.value
+    }
     this.lend()
   }
 
@@ -326,6 +364,7 @@ export class RoomLight {
       const own = this.envs.get(id) ?? (this.grids.some((g) => g.id === id) ? null : this.envs.get(OUTSIDE))
       l.value = own?.target.texture ?? this.env?.texture ?? null
     }
+    for (const [id, { to }] of this.beside) this.of(id).besideEnv.value = this.lentTo(to).value
     for (const g of this.grids) this.of(g.id).probesResolution.value.x = shownOf(g).resolution.x + (g.boxy && this.envs.has(g.id) ? HERE : 0)
   }
 

@@ -331,11 +331,12 @@ function living(ctx: Ctx) {
     return v
   }
   let seat: Placed | null = null
-  const unit = anchor(L, wallCands(L, 'tv-unit', unitW, 45, 0, 50), score, ctx.variant, (u) => {
+  const unit = anchor(L, wallCands(L, 'tv-stand', unitW, 45, 0, 50), score, ctx.variant, (u) => {
     // A kept unit out in the room: the sofa is up to you.
     if (u.face === undefined) return true
     const tb = tvBox(u.face!, u.s!)
-    const set = L.tryPlace([{ sym: L.sym('tv', tb, { ...tv, depth: 8, elevation: 100 }), box: tb }])
+    // (One that's kept may be the unit with a TV of its own on it.)
+    const set = u.sym.type === 'tv-unit' ? null : L.tryPlace([{ sym: L.sym('tv', tb, { ...tv, depth: 8, elevation: 100 }), box: tb }])
     seat = facingSofa(ctx, u)
     if (seat) return true
     if (set) L.remove(set)
@@ -497,7 +498,7 @@ function diningTable(ctx: Ctx, sizes: [number, number][], away?: Point): Placed 
 function reception(ctx: Ctx) {
   living(ctx)
   // The table in the other part of the room, away from the seats round the TV.
-  const seats = ctx.L.placed.filter((p) => ['sofa', 'sofa-corner', 'coffee-table', 'tv-unit'].includes(p.sym.type))
+  const seats = ctx.L.placed.filter((p) => ['sofa', 'sofa-corner', 'coffee-table', 'tv-unit', 'tv-stand'].includes(p.sym.type))
   const away = seats.length ? { x: seats.reduce((s, p) => s + p.box.x, 0) / seats.length, y: seats.reduce((s, p) => s + p.box.y, 0) / seats.length } : undefined
   ctx.marks.table = diningTable(ctx, [[220, 100], [200, 100], [180, 90], [160, 90], [140, 80], [110, 110]], away) ?? undefined
 }

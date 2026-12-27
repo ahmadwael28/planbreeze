@@ -221,6 +221,11 @@ export class Film {
     return this.q.film ? to.multiplyScalar(this.scale).floor() : to
   }
 
+  /** How far everything in the last picture is (null: drawn straight to the screen, it isn't known). */
+  get depth(): THREE.Texture | null {
+    return this.q.film ? (this.rigs.get(this.scaled)?.raw.depthTexture ?? null) : null
+  }
+
   private fit(): Rig {
     const { x, y } = this.drawnSize(this.size)
     const w = Math.max(1, x)
