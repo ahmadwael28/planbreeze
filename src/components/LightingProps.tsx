@@ -785,7 +785,8 @@ function TrackModules({ sym, units }: { sym: PlanSymbol; units: Units }) {
 const DEFAULT_LIGHT: LightSettings = { color: 'warm', brightness: 1 }
 
 /** Changes made while dragging a slider: `live` for each move, `done` when let go; the whole drag is one undo step. */
-function useDragEdit() {
+/** A drag that changes the plan as it goes, as one undo step. */
+export function useDragEdit() {
   const dragging = useRef(false)
   return {
     live(recipe: (d: Project) => void) {

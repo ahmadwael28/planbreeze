@@ -13,6 +13,12 @@ export function formatLength(cm: number, units: Units): string {
   return `${sign}${ft}' ${inch}"`
 }
 
+/** A small thing's size: in centimeters (or inches and tenths), where 0.07 m says little. */
+export function formatSmall(cm: number, units: Units): string {
+  const v = Math.round((units === 'metric' ? cm : cm / CM_PER_INCH) * 10) / 10
+  return units === 'metric' ? `${v} cm` : `${v}"`
+}
+
 export function formatArea(cm2: number, units: Units): string {
   if (units === 'metric') return `${(cm2 / 10000).toFixed(2)} m²`
   return `${(cm2 / CM2_PER_FT2).toFixed(1)} ft²`

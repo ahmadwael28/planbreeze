@@ -44,7 +44,7 @@ import { loadImages, readyImage } from '@/lib/images'
 import type { FloorFilter, PickInfo } from '@/three/buildScene'
 import { KEY_HELP, KeyboardNav, NUMPAD_HELP } from '@/three/keyboardNav'
 import { poseDoor } from '@/three/furniture'
-import { applyLightState, DETAIL_DISTANCE } from '@/three/lighting3d'
+import { applyLightState } from '@/three/lighting3d'
 import { roomStoodIn } from '@/three/inView'
 import type { Doorway } from '@/three/lamps'
 import type { LightHandle } from '@/three/lighting3d'
@@ -267,7 +267,7 @@ function lookAround(ctx: Ctx, dx: number, dy: number) {
   ctx.movedAt = performance.now()
 }
 
-/** What goes with where the camera is: the room it's in, the door in reach, and small parts that only show close by. */
+/** What goes with where the camera is: the room it's in, and the door in reach. */
 function updatePlace(ctx: Ctx) {
   ctx.placeDirty = false
   ctx.placeAt = performance.now()
@@ -277,18 +277,6 @@ function updatePlace(ctx: Ctx) {
   ctx.stage.setPlace(inside?.id ?? null)
   const door = inside ? doorInReach(ctx) : null
   if (door !== useReach.getState().door) useReach.setState({ door })
-  // Small fixture parts only near the camera; once shown, they stay a little further, so they don't blink at the edge.
-  const at = new THREE.Vector3()
-  let changed = false
-  for (const g of (content.userData.detailed ?? []) as THREE.Object3D[]) {
-    const dist = g.getWorldPosition(at).distanceTo(ctx.camera.position)
-    const near = dist < DETAIL_DISTANCE || (g.userData.near === true && dist < DETAIL_DISTANCE + 1.5)
-    if (near === g.userData.near) continue
-    g.userData.near = near
-    for (const d of g.userData.details as THREE.Object3D[]) d.visible = near
-    changed = true
-  }
-  if (changed) ctx.stage.partsShown()
   ctx.dirty = true
 }
 

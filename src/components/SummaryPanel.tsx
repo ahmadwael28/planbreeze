@@ -9,6 +9,7 @@ import type { Place } from '@/model/finishes'
 import type { ProjectImage, Surface, Units } from '@/model/types'
 import { floorStats } from '@/model/project'
 import { SYMBOL_MAP } from '@/model/symbols'
+import { spotCounts, spotLine } from './SpotProps'
 import { isCovered } from '@/model/project'
 import { finishTotals, panelTotals, roomSurfaces, skirtingTotals, stoneTotals, stripTotals } from '@/model/takeoff'
 import { formatArea, formatLength } from '@/model/units'
@@ -51,6 +52,7 @@ export function SummaryPanel() {
   const strips = useMemo(() => stripTotals(floor), [floor])
   const stones = useMemo(() => stoneTotals(parts), [parts])
   const panelling = useMemo(() => panelTotals(parts), [parts])
+  const spots = useMemo(() => spotCounts(floor), [floor])
   const surfaces = floor.rooms.map((r) => ({ room: r, ...roomSurfaces(parts, r.id) }))
   const total = surfaces.reduce((s, r) => ({ floor: s.floor + r.floor, walls: s.walls + r.walls, ceiling: s.ceiling + r.ceiling }), { floor: 0, walls: 0, ceiling: 0 })
 
@@ -324,7 +326,18 @@ export function SummaryPanel() {
                 .sort((a, b) => b.count - a.count)
                 .map((c) => (
                   <TableRow key={c.type}>
-                    <TableCell>{t(SYMBOL_MAP.get(c.type)?.name ?? c.type)}</TableCell>
+                    <TableCell className="whitespace-normal">
+                      <div>{t(SYMBOL_MAP.get(c.type)?.name ?? c.type)}</div>
+                      {/* Spotlights by the hole and the kind, as they're bought. */}
+                      {c.type === 'spot' &&
+                        spots.map(({ sym, count }) => (
+                          <div key={sym.id} className="text-xs text-muted-foreground">
+                            <bdi>
+                              {count} × {spotLine(sym, units)}
+                            </bdi>
+                          </div>
+                        ))}
+                    </TableCell>
                     <TableCell className="text-end font-medium tabular-nums">{c.count}</TableCell>
                   </TableRow>
                 ))}

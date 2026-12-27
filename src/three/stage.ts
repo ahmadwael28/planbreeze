@@ -442,7 +442,7 @@ export class Stage {
     this.tinted.copy(this.lamps.tint)
   }
 
-  /** Parts of the built scene were shown or hidden (small ones, by how near they are). */
+  /** Parts of the built scene were shown or hidden. */
   partsShown() {
     this.drawn?.refresh()
     for (const m of this.late) m.visible = false

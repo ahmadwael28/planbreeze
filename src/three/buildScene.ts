@@ -1152,13 +1152,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
 
   models.end()
   bakeGlows(root, handles.lights)
-  const details: THREE.Object3D[] = []
-  root.traverse((o) => {
-    if (o.userData.details) details.push(o)
-  })
   root.userData.walls = walls
-  /** Fixtures whose small parts only show near the camera (see DETAIL_DISTANCE). */
-  root.userData.detailed = details
   root.userData.lightHandles = handles.lights
   root.userData.switchHandles = handles.switches
   root.userData.litRooms = litRooms

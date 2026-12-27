@@ -372,6 +372,22 @@ export interface LightSettings {
   brightness: number
 }
 
+/** What about a spotlight isn't as usual for its kind (see model/spots). */
+export interface SpotOptions {
+  /** How many lamps it has in one frame: two or three in a row, or four in a square; a linear one's cells. */
+  lamps?: number
+  /** Square, or a square frame with round lamps in it; round if left out. */
+  shape?: 'square' | 'framed'
+  /** A slim frame, or none: plastered in. */
+  rim?: 'slim' | 'none'
+  /** What color it is inside, round its lamp (hex). */
+  inside?: string
+  /** How wide its light spreads (degrees). */
+  beam?: number
+  /** An adjustable one: how far it's tilted to its front (degrees). */
+  tilt?: number
+}
+
 /** A module clipped into a magnetic track. */
 export interface TrackModule {
   id: string
@@ -542,6 +558,8 @@ export interface PlanSymbol {
   casing?: string
   /** Magnetic tracks: the modules clipped into them. */
   modules?: TrackModule[]
+  /** Spotlights: what about them isn't as usual (see model/spots). Their kind's their `style`. */
+  spot?: SpotOptions
   /** Magnetic tracks: a slim (15 mm) or wide (35 mm) profile, not the usual 20 mm (see TRACK_PROFILES). */
   trackProfile?: 'slim' | 'wide'
   /** Dressing tables and kitchen islands: with their stool(s) (unless false). */

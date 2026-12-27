@@ -185,8 +185,7 @@ export class Bounce {
    * where anything's there that wasn't, or looks different: the light in the others hasn't changed for it.
    */
   setParts(parts: Part[]): Set<string | null> {
-    // Fixtures' small trims are too small to matter.
-    this.parts = parts.filter((p) => !p.detail)
+    this.parts = parts.filter((p) => !p.small)
     return this.plan()
   }
 

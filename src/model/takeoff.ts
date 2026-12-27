@@ -881,7 +881,10 @@ const UNTOUCHED = new Set([
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
   'ac-split', 'ac-floor', 'ac-outdoor',
-  'outlet', 'switch', 'light', 'spot', 'led-profile', 'cove-light', 'gap-light', 'pocket-light',
+  'outlet', 'switch', 'light', 'led-profile',
+  // (Their holes in the ceiling are too small to take off it, as nobody buys less paint or board for them.)
+  'spot', 'spot-frameless', 'spot-double', 'spot-triple', 'spot-linear', 'spot-surface',
+  'cove-light', 'gap-light', 'pocket-light',
   'pendant', 'bedside-pendant', 'linear-pendant', 'chandelier', 'wall-light',
   'ceiling-flat', 'ceiling-tray', 'ceiling-cove', 'ceiling-floating', 'ceiling-stepped',
   'person', 'label',

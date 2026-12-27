@@ -19,7 +19,7 @@ Built with React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui (Radix), zusta
 **Lighting design**
 - Plan / Lighting layers: the lighting layer is a ceiling plan with furniture faded
 - Gypsum ceilings per room: flat drop, tray (bulkhead), cove with hidden LED, floating panel, double step, plus free gypsum boxes
-- Fixtures: recessed spots, LED profiles, magnetic tracks with spot / linear / grille modules, cove & hidden LED strips, pendants, linear pendants, chandeliers, ceiling and wall lights
+- Fixtures: spotlights by the hole they need (7 cm, 9 cm…), regular, deep, adjustable, wall washer, pinhole, flat, linear or surface-mounted, single to four in one, with a frame or plastered in without one; LED profiles, magnetic tracks with spot / linear / grille modules, cove & hidden LED strips, pendants, linear pendants, chandeliers, ceiling and wall lights
 - Switches wired to lights with the wiring tool (`W`); each switch's wires get their own color
 - 3D: real lights you can switch on and off (panel or click a wall switch), warm / white / cool color, day-to-night slider, walk-inside eye-level view with ceilings
 

@@ -35,7 +35,27 @@ function beforeVersions(): Project {
 
 const symbols = (p: Project, type: string) => p.floors[0].symbols.filter((s) => s.type === type)
 
+/** A plan saved at version 2, when spotlights were put in at 16 cm. */
+const withSpots = (...spots: Partial<PlanSymbol>[]): Project => {
+  const p: Project = { ...newProject('Spots'), schemaVersion: 2 }
+  for (const s of spots) p.floors[0].symbols.push({ ...newSymbol('spot', 50, 50), width: 16, depth: 16, ...s })
+  return p
+}
+
 describe('upgrade', () => {
+  it('keeps old spotlights looking as they did in 3D', () => {
+    const [plain, gold, small, other] = symbols(upgrade(withSpots({}, { frame: '#c9a45c', rotation: 30 }, { width: 7, depth: 7 }, { width: 22, depth: 22 })), 'spot')
+    // 16 cm by the plan was 10 cm in 3D: an 8 cm hole, and a frame 1 cm wide round it.
+    expect([plain.width, plain.depth]).toEqual([10, 10])
+    expect(gold).toMatchObject({ width: 10, depth: 10, frame: '#c9a45c', rotation: 30 })
+    // A size someone chose stays.
+    expect([small.width, small.depth]).toEqual([7, 7])
+    expect([other.width, other.depth]).toEqual([22, 22])
+    // Once only: one made 16 cm now is left so.
+    const now = { ...withSpots({}), schemaVersion: SCHEMA_VERSION }
+    expect(symbols(upgrade(now), 'spot')[0].width).toBe(16)
+  })
+
   it('has a step for each version', () => {
     expect(STEPS).toHaveLength(SCHEMA_VERSION)
     expect(newProject().schemaVersion).toBe(SCHEMA_VERSION)

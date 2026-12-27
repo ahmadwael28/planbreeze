@@ -9,6 +9,7 @@ import props from './ar/props'
 import dialogs from './ar/dialogs'
 import model from './ar/model'
 import joinery from './ar/joinery'
+import spots from './ar/spots'
 
 export const AR: Record<string, string> = {
   ...shell,
@@ -18,4 +19,5 @@ export const AR: Record<string, string> = {
   ...dialogs,
   ...model,
   ...joinery,
+  ...spots,
 }

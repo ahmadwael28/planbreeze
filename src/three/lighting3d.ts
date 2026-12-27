@@ -7,15 +7,18 @@
 import * as THREE from 'three'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, signedArea } from '@/model/geometry'
+import { cutOut, inwardNormal, labelPoint, offsetEdges, pointInPolygon, rotate, signedArea } from '@/model/geometry'
 import { bandEdge, CEILING_WHITE, ceilingColor, ceilingColorAt, ceilingDropAt, TRACK_HANG, trackProfile, ceilingHeightAt, ceilingLight, ceilingOutline, ceilingRoom, ceilingZones, COVE_LIP, COVE_WIDTH, coveRuns, PANEL_EDGE, gapDrops, gapOf, LED_OFF, lightHex, onCeilingJoin, openingSides, SHADOW_GAP } from '@/model/lighting'
 import { isCovered, isOutdoor, overRailing, symbolPose } from '@/model/project'
-import { frameOf, styleOf } from '@/model/symbols'
+import { frameOf, SPOT_FRAMES, styleOf } from '@/model/symbols'
+import { insideOf, spotBuilt, spotHoles } from '@/model/spots'
 import type { FixtureKind } from '@/model/symbols'
 import type { Floor, PlanSymbol, Point, Room } from '@/model/types'
 import type { CabinetLeds } from './furniture'
 import type { VirtualLight } from './lamps'
 import type { Shapes } from './modelStore'
+import { spotShapes } from './spots'
+import type { SpotPart } from './spots'
 
 const CM = 0.01 // RectAreaLight sizes ignore parent scale, so they're given in meters
 
@@ -43,6 +46,12 @@ export interface SwitchHandle {
 
 /** Gypsum board (or the slab), painted: white, or a room's ceiling color. */
 const gypsum = (color = CEILING_WHITE) => new THREE.MeshStandardMaterial({ color, roughness: 0.95 })
+
+/** Whether a point's under a gypsum box or a beam. */
+function inBox(s: PlanSymbol, p: Point) {
+  const q = rotate({ x: p.x - s.x, y: p.y - s.y }, -s.rotation)
+  return Math.abs(q.x) <= s.width / 2 && Math.abs(q.y) <= s.depth / 2
+}
 
 /** Downward-facing plane (visible from below only) covering `outer` minus `inner`, at height y. */
 function ceilingPlane(outer: Point[], holes: Point[][], y: number): THREE.BufferGeometry {
@@ -85,8 +94,14 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
   // Each room's ceiling, in its color: its pieces merged into one mesh, rooted in the room (lit by its light probes).
   const painted = new Map<Room, THREE.BufferGeometry[]>()
   const gapGeos: THREE.BufferGeometry[] = []
-  // A level of ceiling, less the stairs going up through it (`openings`).
-  const level = (outer: Point[], holes: Point[][], y: number) => cutOut(outer, holes, openings).map((p) => ceilingPlane(p.outer, p.holes, y))
+  // The holes spotlights are set in: through the gypsum boxes (and beams) they're under, or else each room's ceiling.
+  const boxes = floor.symbols.filter((s) => s.type === 'gypsum-box' || s.type === 'beam')
+  const spots = floor.symbols.filter((s) => s.type === 'spot').map((s) => ({ at: { x: s.x, y: s.y }, holes: spotHoles(s) })).filter((s) => s.holes.length)
+  const boxOver = (p: Point) => boxes.filter((s) => inBox(s, p)).sort((a, b) => (b.height || 30) - (a.height || 30))[0]
+  let here: { y: number; holes: Point[][] }[] = []
+  // A level of ceiling, less the stairs going up through it (`openings`), and the spotlights in it (`here`).
+  const level = (outer: Point[], holes: Point[][], y: number) =>
+    cutOut(outer, holes, [...openings, ...here.flatMap((s) => (Math.abs(s.y - y) < 0.3 ? s.holes : []))]).map((p) => ceilingPlane(p.outer, p.holes, y))
   for (const plain of floor.rooms) {
     // (A terrace is open to the sky, and a balcony that's set so.)
     if (plain.points.length < 3 || !isCovered(plain)) continue
@@ -95,6 +110,7 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
     const c = room.ceiling
     const geos: THREE.BufferGeometry[] = []
     painted.set(plain, geos)
+    here = spots.filter((s) => pointInPolygon(s.at, plain.points) && !boxOver(s.at)).map((s) => ({ y: H - ceilingDropAt(room, s.at), holes: s.holes }))
     // A balcony's slab goes on over its railing, to the edge of the one above.
     for (const strip of isOutdoor(plain) ? overRailing(plain, floor.rooms) : []) geos.push(...level(strip, [], H - 0.2))
     // Shadow gaps: the ceiling that meets the wall stops short of it, leaving a dark groove. Curtain pockets: it stops
@@ -194,16 +210,31 @@ export function buildCeilings(floor: Floor, base: number, openings: Point[][] = 
   }
   // Free-standing gypsum boxes (e.g. over a kitchen counter) and beams. The top is hidden so the view from above stays
   // clear.
-  for (const s of floor.symbols) {
-    if (s.type !== 'gypsum-box' && s.type !== 'beam') continue
+  for (const s of boxes) {
     const drop = s.height || 30
     const hidden = new THREE.MeshBasicMaterial({ visible: false })
     const mat = gypsum(ceilingColorAt(floor, s))
-    const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, drop, s.depth), [mat, mat, hidden, mat, mat, mat])
+    // With spotlights in it, its underside is a face of its own, with their holes.
+    const set = spots.filter((x) => boxOver(x.at)?.id === s.id)
+    const box = new THREE.Mesh(new THREE.BoxGeometry(s.width, drop, s.depth), [mat, mat, hidden, set.length ? hidden : mat, mat, mat])
     box.position.set(s.x, H - drop / 2, s.y)
     box.rotation.y = (-s.rotation * Math.PI) / 180
-    box.userData.pick = { floorId: floor.id, kind: 'symbol', id: s.id }
+    const pick = { floorId: floor.id, kind: 'symbol', id: s.id }
+    box.userData.pick = pick
     out.push(box)
+    if (!set.length) continue
+    const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => {
+      const p = rotate({ x: (x * s.width) / 2, y: (y * s.depth) / 2 }, s.rotation)
+      return { x: s.x + p.x, y: s.y + p.y }
+    })
+    const under = mergeGeometries(cutOut(corners, [], set.flatMap((x) => x.holes)).map((p) => ceilingPlane(p.outer, p.holes, H - drop)))
+    if (!under) continue
+    under.translate(-s.x, -(H - drop), -s.y)
+    const m = new THREE.Mesh(under, mat)
+    m.position.set(s.x, H - drop, s.y)
+    m.receiveShadow = true
+    m.userData.pick = pick
+    out.push(m)
   }
   return out
 }
@@ -402,6 +433,58 @@ function stripFixture(ctx: Ctx, room: Room, floor: Floor, base: number, sym: Pla
     g.add(seg)
   }
   return g
+}
+
+/** A usual spotlight's light, straight down (candela), its beam 60° across; what it is for a narrower or wider one: as much light in all. */
+const SPOT = 12
+const halfBeam = (beam: number) => (beam / 60) * 0.5
+const spread = (beam: number) => 1 - Math.cos(halfBeam(beam) * 0.8)
+const candela = (beam: number) => Math.min(45, (SPOT * spread(60)) / spread(beam))
+
+/** How big the glow round a lamp's face is, against its opening: next to none round one that's set back to not dazzle. */
+const GLOW: Partial<Record<string, number>> = { fixed: 2.75, tilting: 2.4, panel: 1.7, linear: 1.6 }
+
+/** A spotlight, as it's made (see model/spots), set into the ceiling at `top` (in the holes cut for it) or under it. */
+function spotFixture(ctx: Ctx, g: THREE.Group, sym: PlanSymbol, floor: Floor, top: number) {
+  const b = spotBuilt(sym)
+  const can = b.kind === 'surface'
+  const tall = can ? sym.height : 0
+  const y = top - tall
+  const metal = new Map(SPOT_FRAMES.map((f) => [f.hex, f.metal]))
+  const inner = insideOf(sym, frameOf(sym)?.hex ?? '#fafafa')
+  const shines = metal.get(inner)
+  // Lit, the inside takes some of its lamp's light on itself.
+  const inside = new THREE.MeshStandardMaterial({ color: inner, roughness: shines ? 0.3 : 0.55, metalness: shines ? 0.85 : 0, emissive: ctx.color.clone().multiply(new THREE.Color(inner)), emissiveIntensity: 0 })
+  Object.assign(inside.userData, { lens: true, lamp: true, lit: 0.35 })
+  ctx.handle.emissive.push(inside)
+  const materials: Record<SpotPart, () => THREE.Material | null> = {
+    frame: () => frameMat(sym, white),
+    board: () => gypsum(ceilingColorAt(floor, sym)),
+    inside: () => inside,
+    glass: () => null,
+  }
+  const body = new THREE.Group()
+  body.position.y = y
+  body.scale.set(sym.flipX ? -1 : 1, 1, sym.flipY ? -1 : 1)
+  g.add(body)
+  // The parts are made together, and kept one by one: made only if one of them isn't there.
+  const key = JSON.stringify([b, tall])
+  let made: ReturnType<typeof spotShapes> | undefined
+  for (const part of ['frame', 'board', 'inside', 'glass'] as const) {
+    if (part === 'frame' ? !b.frame : part === 'board' && b.frame) continue
+    const geo = shape(`spot ${part} ${key}`, () => (made ??= spotShapes(b, tall))[part] ?? new THREE.BufferGeometry())
+    const mat = materials[part]()
+    const m = mat ? new THREE.Mesh(geo, mat) : lens(ctx, geo)
+    m.userData.small = true
+    body.add(m)
+  }
+  const halo = GLOW[b.kind]
+  if (halo) for (const { mouth } of b.lamps) g.add(glow(ctx, mouth.a * 2 * halo, mouth.x, y - 1.5, mouth.y))
+  const lean = (-b.tilt * (sym.flipY ? -1 : 1) * Math.PI) / 180
+  for (const { x, share } of b.lights) {
+    const size = Math.max(b.lamps[0].face.a, b.kind === 'linear' ? 0 : (b.whole.a - b.whole.b) * 0.5) * CM
+    spotLight(ctx, g, x, y - 1.5, 0, candela(b.beam) * share, halfBeam(b.beam), { size }).anchor.rotation.x = lean
+  }
 }
 
 const brass = () => new THREE.MeshStandardMaterial({ color: '#b08d57', metalness: 0.8, roughness: 0.3 })
@@ -634,6 +717,11 @@ export function buildFixture(
   shape = shapes
   const pose = symbolPose(sym, floor.rooms)
   const pick = { floorId: floor.id, kind: 'symbol' as const, id: sym.id }
+  // (In the shade of the ceiling, like all in the room: or the sun would shine on it straight through the roof.)
+  const own = (o: THREE.Object3D) => {
+    o.userData.pick = pick
+    o.receiveShadow = true
+  }
 
   if (kind === 'switch') {
     const g = new THREE.Group()
@@ -646,7 +734,7 @@ export function buildFixture(
     // Local +Z is the symbol's local +y, which points into the room; the plate sits on the wall behind.
     g.rotation.y = (-pose.rotation * Math.PI) / 180
     plate.position.z = -(sym.depth / 2 - 0.6)
-    g.traverse((o) => (o.userData.pick = pick))
+    g.traverse(own)
     handles.switches.push({ floorId: floor.id, id: sym.id, indicator })
     return g
   }
@@ -665,7 +753,7 @@ export function buildFixture(
     if (!plain) return null
     const room = ceilingRoom(plain, floor)
     const g = stripFixture(ctx, room, floor, base, ceilingLight(sym, room))
-    g.traverse((o) => (o.userData.pick = pick))
+    g.traverse(own)
     return g
   }
 
@@ -678,18 +766,10 @@ export function buildFixture(
   const hang = base + (sym.elevation ?? 170)
 
   switch (kind) {
-    case 'spot': {
-      // Sized by its diameter (16 cm by default), in the chosen frame finish.
-      const s = (w || 16) / 16
-      const trim = frameMat(sym, white)
-      g.add(mesh(cylinderOf(5 * s, 5 * s, 1.2, 24), trim, 0, top - 0.6, 0))
-      g.add(ring(4.6 * s, 0.45, trim, 0, top - 1.2, 0)) // trim
-      g.add(mesh(cylinderOf(3.6 * s, 2.8 * s, 2.2, 24, 1, true), dark(), 0, top - 1.6, 0)) // recessed reflector
-      g.add(lens(ctx, cylinderOf(3.4 * s, 3.4 * s, 0.4, 24)).translateY(top - 1.3))
-      g.add(glow(ctx, 22 * s, 0, top - 3, 0))
-      spotLight(ctx, g, 0, top - 2, 0, 12, 0.5)
+    case 'spot':
+      // (Against the slab, its ceiling's drawn a hair under it.)
+      spotFixture(ctx, g, sym, floor, Math.min(top, base + floor.height - 0.2))
       break
-    }
     case 'profile': {
       g.add(mesh(boxOf(w, 2, d), new THREE.MeshStandardMaterial({ color: '#a1a1aa', metalness: 0.6, roughness: 0.35 }), 0, top - 1, 0))
       g.add(lens(ctx, boxOf(w - 2, 0.4, d - 2)).translateY(top - 2.2))
@@ -840,15 +920,7 @@ export function buildFixture(
       break
     }
   }
-  g.traverse((o) => (o.userData.pick = pick))
-  // A spot's trim and housing only show up close by; further away its lit lens and glow are all there is to see.
-  if (kind === 'spot') {
-    const details: THREE.Object3D[] = []
-    g.traverse((o) => {
-      if (o instanceof THREE.Mesh && !(o.material as THREE.Material).userData.lens) details.push(o)
-    })
-    g.userData.details = details
-  }
+  g.traverse(own)
   return g
 }
 
@@ -1030,9 +1102,6 @@ function chandelier(ctx: Ctx, g: THREE.Group, style: string, r: number, h: numbe
     }
   }
 }
-
-/** Within this distance of the camera (m), spots show their trim and housing. */
-export const DETAIL_DISTANCE = 8
 
 const glowVertex = `
 attribute float size;

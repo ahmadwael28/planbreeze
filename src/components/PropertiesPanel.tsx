@@ -31,6 +31,7 @@ import {
   ImageIcon,
   ImageOff,
   Layers,
+  LampCeiling,
   Lightbulb,
   Link2Off,
   Lock,
@@ -151,6 +152,8 @@ import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize,
 import { mirrorName, MirrorShapes } from './MirrorShapes'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
 import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
+import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
+import { insideOf, isRecessed, SPOT_INSIDES, spotOf } from '@/model/spots'
 import { Choice } from './Choice'
 import { ColorInput } from './ColorInput'
 import { doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, startsLeft, wayIn } from '@/model/shower'
@@ -2801,6 +2804,9 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const fitted = FITTED.has(sym.type)
   const corner = sym.type === DRESSING
   const media = sym.type === MEDIA
+  const spot = sym.type === 'spot'
+  // One plastered in has no frame to color.
+  const unframed = spot && isRecessed(sym) && spotOf(sym).rim === 'none'
   const toCeiling = upper === 'tall' || (sym.type === 'washer-cabinet' && !!sym.toCeiling) || (panelling && !!sym.toCeiling && sym.panel?.layout !== 'low')
   const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : []
   const upperRun =
@@ -2837,11 +2843,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           !toCeiling,
       ],
     ] as [Dim, string, boolean][]
-  ).filter(([, , shown]) => shown)
+  ).filter(([, , shown]) => shown && !spot)
   const sizeSummary = [
     isLabel ? sym.label : undefined,
     sym.type === 'tv' ? `${tvInches(sym.width)}″` : undefined,
-    dims.map(([d]) => formatLength(sym[d], units)).join(' × '),
+    spot ? spotSizeSummary(sym, units) : dims.map(([d]) => formatLength(sym[d], units)).join(' × '),
     def?.fullHeight ? t('floor to ceiling') : undefined,
     toCeiling ? t('up to the ceiling') : undefined,
     upper === 'top' ? t('at the ceiling') : undefined,
@@ -3122,8 +3128,9 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const hiddenDoor = WOOD_DOORS.has(sym.type) && doorFit(sym) === 'wall'
   const lookSummary = [
     panelling ? panelLookSummary(sym) : fitted ? fittedLookSummary(sym) : undefined,
-    STYLES[sym.type] ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
-    hiddenDoor ? t('finished like the wall') : def?.frames ? t(frameOf(sym)?.name ?? '') : undefined,
+    STYLES[sym.type] && !spot ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
+    hiddenDoor ? t('finished like the wall') : def?.frames && !unframed ? t(frameOf(sym)?.name ?? '') : undefined,
+    spot ? t('{color} inside', { color: t(SPOT_INSIDES.find((c) => c.hex === insideOf(sym, frameOf(sym)?.hex ?? ''))?.name ?? 'Custom') }) : undefined,
     sym.casing && !hiddenDoor ? t('White frame') : undefined,
     hasWorktop(sym) ? t(worktopOf(sym).name) : undefined,
     sym.type === 'nightstand' ? nightLookSummary(sym) : BEDS.has(sym.type) ? bedLookSummary(sym) : undefined,
@@ -3162,6 +3169,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             </Field>
           )}
           {sym.type === 'tv' && <TvSize sym={sym} />}
+          {spot && <SpotSize sym={sym} units={units} />}
           {dims.map(([dim, label]) => {
             const rule = sizeRule(sym, dim)
             return (
@@ -3206,6 +3214,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         </Panel>
       )}
 
+      {spot && (
+        <Panel id="spot-type" icon={LampCeiling} title={t('Kind and frame')} summary={spotSummary(sym)} open>
+          <SpotType sym={sym} floor={floor} />
+        </Panel>
+      )}
       {panelling && <PanelLayout sym={sym} units={units} />}
       {corner && <DressingPanels sym={sym} units={units} />}
       {media && <MediaPanels sym={sym} floor={floor} units={units} />}
@@ -3397,7 +3410,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           {fitted && <FittedLooks sym={sym} />}
           {fitted && <FittedLook sym={sym} units={units} />}
           {sym.type === 'nightstand' && <NightLooks sym={sym} />}
-          {STYLES[sym.type] && (
+          {STYLES[sym.type] && !spot && (
             <Field label={t('Style')}>
               {(id) => (
                 <Select
@@ -3475,7 +3488,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
                   : t('A boarded panel hung by straps and wheels from a steel rail on show.')}
             </p>
           )}
-          {def?.frames && !hiddenDoor && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
+          {def?.frames && !hiddenDoor && !unframed && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
+          {spot && <SpotInside sym={sym} />}
           {(WOOD_DOORS.has(sym.type) || sym.type === 'door-pocket') && !hiddenDoor && (
             <Choice
               label={t('Its frame')}
@@ -3526,7 +3540,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         </Panel>
       )}
       {def?.fixture && def.fixture !== 'switch' && (
-        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={lit} open>
+        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={spot ? [`${spotOf(sym).beam}°`, lit].join(' · ') : lit} open>
+          {spot && <SpotBeam sym={sym} floor={floor} />}
           <LightSection sym={sym} units={units} />
         </Panel>
       )}

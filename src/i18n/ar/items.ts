@@ -109,7 +109,6 @@ export default {
 
   // Lighting
   'Ceiling light': 'إضاءة سقفية',
-  'Recessed spot': 'سبوت مدفون',
   'LED profile': 'بروفايل LED',
   'Magnetic track': 'تراك مغناطيسي',
   'Cove / hidden light': 'إضاءة مخفية (كوف)',

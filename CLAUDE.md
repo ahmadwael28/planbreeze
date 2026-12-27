@@ -41,6 +41,14 @@ Panelling (`model/panelling.ts`), what stands by the bed (`model/bedside.ts`), a
 - **What's against panelling stands off the wall by it, what hangs there is on its face**: `standClear` moves furniture as panelling's put up or taken down, and `seated` gives the plan's drawing and the 3D view a floor with it there, what's saved unchanged. An item that hangs on walls needs nothing more; one that never goes there is in `NOT_ON`.
 - **Bed wall and TV wall in the library are presets**: placed, they're a `wall-panel`.
 
+## Spotlights: one model too
+
+A spotlight (`model/spots.ts`) goes by the hole it needs in the ceiling, as they're sold: 7 cm unless changed. `spotBuilt` says what it's made of, and the plan, its pictures (`SpotPicture`), the 3D view (`three/spots.ts`), the holes in the ceiling and the size limits all go by it. Its `style` is its kind (`SPOT_KINDS`), the rest is in `spot`, and what's as usual is left out.
+- **Change one through `remade`**, never its `width` and `depth` by themselves: they come from the hole, the lamps and the frame. The others in the library (frameless, double, linear…) are presets of `spot`.
+- **Its hole is a real one**, cut in the ceiling it's in: a room's, a gypsum box's or a beam's (`buildCeilings`). It isn't taken off the surfaces to finish.
+- **Its parts are too small to change the light** (`userData.small`): they're drawn, and left out of the light's copy.
+- **All of a fixture is in the shade** (`receiveShadow`, set by `buildFixture`): without it, the sun shines on it through the roof.
+
 ## Lengths and room shapes
 
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.

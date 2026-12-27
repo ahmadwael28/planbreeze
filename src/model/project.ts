@@ -37,7 +37,7 @@ export function newFloor(name: string): Floor {
 }
 
 /** The version of the format plans are saved in now: one for each step in model/migrate's STEPS. */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 export function newProject(name = t('Untitled plan')): Project {
   const now = Date.now()

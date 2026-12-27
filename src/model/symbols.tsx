@@ -20,6 +20,8 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
+import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
+import type { Outline, SpotChange } from './spots'
 import { deskArm, deskSeat, upperArm } from './cabinets'
 import type { PanelBuilt } from './panelling'
 import { dressingBuilt, mediaBuilt } from './fitted'
@@ -476,6 +478,7 @@ const BED_STYLES: ItemStyle[] = [
 
 /** Items that come in styles, and theirs (the first is the default). */
 export const STYLES: Record<string, ItemStyle[]> = {
+  spot: SPOT_KINDS.map(({ id, name }) => ({ id, name, kind: 'Modern' })),
   track: TRACK_STYLES,
   door: DOOR_STYLES,
   'door-double': DOOR_STYLES,
@@ -548,13 +551,8 @@ export interface FrameColor {
   metal?: boolean
 }
 
-export const SPOT_FRAMES: FrameColor[] = [
-  { name: 'White', hex: '#fafafa' },
-  { name: 'Black', hex: '#1c1c1f' },
-  { name: 'Silver', hex: '#c4c7cc', metal: true },
-  { name: 'Gold', hex: '#c9a45c', metal: true },
-  { name: 'Bronze', hex: '#7a5a3a', metal: true },
-]
+/** A spotlight's frame comes in what it can be inside, too. */
+export const SPOT_FRAMES: FrameColor[] = SPOT_INSIDES
 
 export const TRACK_FRAMES: FrameColor[] = [
   { name: 'Black', hex: '#232326' },
@@ -657,6 +655,50 @@ export function frameOf(sym: PlanSymbol): FrameColor | null {
 }
 
 const glow = (sym?: PlanSymbol) => lightHex(sym?.light)
+
+/**
+ * A spotlight as plans show one: its frame (dashed round one that's plastered in, as there's none), its lamps, a cross
+ * over it, and an arrow the way it's aimed.
+ */
+function spotGlyph(t: PlanTheme, sym?: PlanSymbol) {
+  const k = kit(t)
+  const { whole, lamps, frame, kind, tilt } = spotBuilt(sym ?? spotLike({}))
+  const box = (o: Outline) => ({ x: o.x - o.a, y: o.y - o.b, width: o.a * 2, height: o.b * 2, rx: Math.min(o.r, o.a, o.b) })
+  // (Small as they are, the cross can be made out from far off.)
+  const [ax, ay] = [whole.a + 4, whole.b + 4]
+  const dashed = { ...whole, a: whole.a + 1, b: whole.b + 1, r: whole.r + 1 }
+  return (
+    <>
+      <rect {...box(frame ? whole : dashed)} {...k.s()} strokeWidth={kind === 'surface' ? 2 : 1.2} strokeDasharray={frame ? undefined : '2 2'} />
+      <line x1={-ax} y1={0} x2={ax} y2={0} {...k.thin} />
+      {(kind === 'linear' ? [0] : [...new Set(lamps.map((l) => l.mouth.x))]).map((x) => (
+        <line key={x} x1={x} y1={-ay} x2={x} y2={ay} {...k.thin} />
+      ))}
+      {lamps.map(({ mouth }, i) => (
+        <rect key={i} {...box(kind === 'pinhole' ? mouth : { ...mouth, a: mouth.a * 0.75, b: mouth.b * 0.75, r: mouth.r * 0.75 })} {...k.s(glow(sym))} strokeWidth={0.8} />
+      ))}
+      {tilt > 0 && <path d={`M-3,${ay} L0,${ay + 4} L3,${ay}`} {...k.line} />}
+    </>
+  )
+}
+
+/** A spotlight in the library: the usual one, or one made another way (placed, it's a `spot` like any other). */
+function spotInLibrary(type: string, name: string, keywords: string, change: SpotChange): SymbolDef {
+  const { width, depth, height, style, spot } = spotLike(change)
+  return {
+    type,
+    name,
+    keywords,
+    category: 'Lighting',
+    frames: SPOT_FRAMES,
+    width,
+    depth,
+    height,
+    fixture: 'spot',
+    ...(type !== 'spot' && { preset: { of: 'spot', set: { ...(style && { style }), ...(spot && { spot }) } } }),
+    render: (_w, _d, t, sym) => spotGlyph(t, sym),
+  }
+}
 
 /** How many seats fit along a sofa run (about 65 cm each), so longer sofas get more cushions, not wider ones. */
 export const seatsAlong = (len: number) => Math.max(1, Math.round(len / 65))
@@ -3000,28 +3042,12 @@ export const SYMBOLS: SymbolDef[] = [
   },
 
   // ---------- Lighting ----------
-  {
-    type: 'spot',
-    name: 'Recessed spot',
-    keywords: 'downlight',
-    category: 'Lighting',
-    frames: SPOT_FRAMES,
-    width: 16,
-    depth: 16,
-    height: 8,
-    fixture: 'spot',
-    render: (w, _d, t, sym) => {
-      const k = kit(t)
-      return (
-        <>
-          <circle cx={0} cy={0} r={w / 2} {...k.s()} />
-          <circle cx={0} cy={0} r={w / 4} {...k.s(glow(sym))} />
-          <line x1={-w * 0.7} y1={0} x2={w * 0.7} y2={0} {...k.thin} />
-          <line x1={0} y1={-w * 0.7} x2={0} y2={w * 0.7} {...k.thin} />
-        </>
-      )
-    },
-  },
+  spotInLibrary('spot', 'Spotlight', 'downlight recessed', {}),
+  spotInLibrary('spot-frameless', 'Frameless spotlight', 'downlight recessed trimless plastered in seamless deep', { kind: 'deep', rim: 'none' }),
+  spotInLibrary('spot-double', 'Double spotlight', 'downlight recessed twin two lamps', { lamps: 2, shape: 'framed' }),
+  spotInLibrary('spot-triple', 'Triple spotlight', 'downlight recessed three lamps', { lamps: 3, shape: 'framed' }),
+  spotInLibrary('spot-linear', 'Linear spotlight', 'downlight recessed laser blade row cells', { kind: 'linear' }),
+  spotInLibrary('spot-surface', 'Surface-mounted spotlight', 'downlight can cylinder ceiling tube', { kind: 'surface', hole: 8 }),
   {
     type: 'led-profile',
     name: 'LED profile',

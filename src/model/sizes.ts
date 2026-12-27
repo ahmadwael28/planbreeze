@@ -3,6 +3,7 @@
  * sensible limits, and round items keep their width and depth equal. Items and sizes not listed can be any size.
  */
 import { uid } from './project'
+import { spotFixed, spotRule, spotStretched } from './spots'
 import { SYMBOL_MAP } from './symbols'
 import type { PlanSymbol, Project, TrackModule } from './types'
 
@@ -102,7 +103,6 @@ const RULES: Record<string, Rules> = {
   outlet: { width: 'fixed', depth: 'fixed', height: [10, 200] },
   switch: { width: 'fixed', depth: 'fixed', height: [20, 200] },
   light: { width: [15, 100], height: [3, 30], round: true },
-  spot: { width: [6, 30], height: 'fixed', round: true },
   'led-profile': { width: [20, 1000], depth: [2, 12], height: 'fixed' },
   track: { width: [30, 1200], depth: 'fixed', height: 'fixed' },
   pendant: { width: [10, 120], height: [10, 100], round: true },
@@ -120,8 +120,10 @@ const RULES: Record<string, Rules> = {
 }
 
 /** The limits on one size of an item (fixed: always its standard size), or null if it can be anything. */
-export function sizeRule(of: string | Pick<PlanSymbol, 'type' | 'mount' | 'corner'>, dim: Dim): { min: number; max: number; fixed: boolean } | null {
+export function sizeRule(of: string | (Pick<PlanSymbol, 'type'> & Partial<PlanSymbol>), dim: Dim): { min: number; max: number; fixed: boolean } | null {
   const type = typeof of === 'string' ? of : of.type
+  // (A spotlight's go by its hole, and what kind it is.)
+  if (type === 'spot') return spotRule(typeof of === 'string' ? {} : of, dim)
   const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : type
   const r = RULES[variant]?.[dim]
   if (!r) return null
@@ -132,7 +134,7 @@ export function sizeRule(of: string | Pick<PlanSymbol, 'type' | 'mount' | 'corne
   return { min: r[0], max: r[1], fixed: false }
 }
 
-/** Round items (spots, round tables…): width and depth are one diameter. */
+/** Round items (round tables, pendants…): width and depth are one diameter. */
 export const isRound = (type: string) => !!RULES[type]?.round
 
 /** Whether this size can be changed at all. */
@@ -147,6 +149,7 @@ const round1 = (v: number) => Math.round(v * 10) / 10
 export function resized(sym: PlanSymbol, size: Partial<Record<Dim, number>>): Pick<PlanSymbol, Dim | 'modules'> {
   let { width = sym.width, depth = sym.depth } = size
   const { height = sym.height } = size
+  if (sym.type === 'spot') ({ width, depth } = spotStretched(sym, width, depth))
   if (isRound(sym.type)) {
     const d = Math.abs(width - sym.width) >= Math.abs(depth - sym.depth) ? width : depth
     width = depth = d
@@ -187,13 +190,14 @@ export function fixSizes(p: Project): Project {
   let changed = false
   const floors = p.floors.map((f) => {
     const symbols = f.symbols.map((s) => {
-      const r = RULES[s.type]
+      const r: Rules | undefined = s.type === 'spot' ? {} : RULES[s.type]
       if (!r) return s
       const fix: Partial<PlanSymbol> = {}
       for (const dim of ['width', 'depth', 'height'] as const) {
-        const v = sizeRule(s.type, dim)
+        const v = sizeRule(s, dim)
         if (v?.fixed && s[dim] !== v.min && !(dim === 'depth' && s.wall)) fix[dim] = v.min
       }
+      if (s.type === 'spot') Object.assign(fix, spotFixed(s))
       if (r.round && s.depth !== (fix.width ?? s.width)) fix.depth = fix.width ?? s.width
       if (!Object.keys(fix).length) return s
       changed = true

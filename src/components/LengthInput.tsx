@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import { t } from '@/i18n'
-import { formatLength, isHuge, parseLength } from '@/model/units'
+import { formatLength, formatSmall, isHuge, parseLength } from '@/model/units'
 import type { Units } from '@/model/types'
 
 /** How a length being typed reads (under the field while typing): the length, flagged if it's huge, or not a length. */
-export function LengthReading({ text, units, near, className }: { text: string; units: Units; near?: number; className?: string }) {
+export function LengthReading({ text, units, near, className, small }: { text: string; units: Units; near?: number; className?: string; small?: boolean }) {
   if (!text.trim()) return null
   const v = parseLength(text, units, near)
   return (
@@ -18,7 +18,7 @@ export function LengthReading({ text, units, near, className }: { text: string; 
         className,
       )}
     >
-      {v === null ? t('Not a length') : `= ${formatLength(v, units)}`}
+      {v === null ? t('Not a length') : `= ${small && v < 100 ? formatSmall(v, units) : formatLength(v, units)}`}
     </span>
   )
 }
@@ -30,6 +30,8 @@ interface Props {
   min?: number
   className?: string
   id?: string
+  /** Something small: shown in centimeters, to the millimeter (a spotlight's hole). */
+  small?: boolean
 }
 
 /**
@@ -37,7 +39,7 @@ interface Props {
  * number is read by the length there now (metres or centimetres, whichever's nearer it), and how it reads shows below
  * as it's typed.
  */
-export function LengthInput({ value, units, onChange, min = 0.5, className, id }: Props) {
+export function LengthInput({ value, units, onChange, min = 0.5, className, id, small }: Props) {
   const [draft, setDraft] = useState<string | null>(null)
   const [invalid, setInvalid] = useState(false)
 
@@ -66,7 +68,7 @@ export function LengthInput({ value, units, onChange, min = 0.5, className, id }
         id={id}
         className={cn('h-8 tabular-nums', className)}
         aria-invalid={invalid || undefined}
-        value={draft ?? formatLength(value, units)}
+        value={draft ?? (small ? formatSmall(value, units) : formatLength(value, units))}
         title={units === 'metric' ? t('e.g. 3.45 m, 345 cm') : t('e.g. {examples}', { examples: `11' 4", 11.5', 136"` })}
         onChange={(e) => {
           setDraft(e.target.value)
@@ -84,7 +86,7 @@ export function LengthInput({ value, units, onChange, min = 0.5, className, id }
           }
         }}
       />
-      {draft !== null && <LengthReading text={draft} units={units} near={near} className="absolute top-full left-0 z-10 mt-1" />}
+      {draft !== null && <LengthReading text={draft} units={units} near={near} small={small} className="absolute top-full left-0 z-10 mt-1" />}
     </div>
   )
 }

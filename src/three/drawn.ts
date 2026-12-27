@@ -25,8 +25,8 @@ export interface Part {
   /** It moves or is see-through: drawn by itself. */
   loose: boolean
   moves: boolean
-  /** One of a fixture's small parts, shown only from close by (all of a room's, if any is). */
-  detail: boolean
+  /** Too small to matter to the light in the room (a spotlight's): left out of its copy (see bounce). */
+  small: boolean
   /** One side of a door (1: its front), in the room it faces, which is another as it's opened or shut (see sides). */
   faces?: { way: Doorway; side: 1 | -1 }
 }
@@ -40,14 +40,11 @@ export type Lighter = ((material: THREE.MeshStandardMaterial, room: string | nul
 interface Switched {
   lightHandles?: { emissive: THREE.Material[] }[]
   switchHandles?: { indicator: THREE.Material }[]
-  detailed?: THREE.Object3D[]
   doorways?: Doorway[]
 }
 
 /** Every part of a scene that's seen, with the room it's in by `roomOf` (where its mesh is); a door's two sides, each a part, in the room it faces. */
 export function partsOf(content: THREE.Object3D, roomOf: (at: THREE.Vector3) => string | null): Part[] {
-  const details = new Set<THREE.Object3D>()
-  for (const g of (content.userData as Switched).detailed ?? []) for (const d of g.userData.details as THREE.Object3D[]) d.traverse((o) => details.add(o))
   const doors = new Map(((content.userData as Switched).doorways ?? []).filter((d) => d.of).map((d) => [d.of!, d]))
   const parts: Part[] = []
   const at = new THREE.Vector3()
@@ -59,12 +56,12 @@ export function partsOf(content: THREE.Object3D, roomOf: (at: THREE.Vector3) => 
       at.setFromMatrixPosition(o.matrixWorld)
       // (What's part of no room, like walls' outer faces and a balcony's floor, is left where the plan starts, which may be in one.)
       const room = at.x === 0 && at.z === 0 ? null : roomOf(at)
-      const detail = details.has(o)
+      const small = !!o.userData.small
       const add = (material: THREE.Material | undefined, start: number, count: number, side?: 1 | -1) => {
         // (A face hidden on purpose, like the top of a gypsum box.)
         if (!material || count < 3 || (!material.visible && !material.transparent)) return
         const faces = way && side && { way, side }
-        parts.push({ mesh: o, material, start, count, room: faces ? roomFaced(way!, sides!, side!, o.matrixWorld) : room, detail, moves, loose: moves || material.transparent || !!material.userData.mirror || material.side === THREE.BackSide || !plain(o.geometry), ...(faces && { faces }) })
+        parts.push({ mesh: o, material, start, count, room: faces ? roomFaced(way!, sides!, side!, o.matrixWorld) : room, small, moves, loose: moves || material.transparent || !!material.userData.mirror || material.side === THREE.BackSide || !plain(o.geometry), ...(faces && { faces }) })
       }
       const sides = o.userData.sides as Sides | undefined
       if (Array.isArray(o.material)) for (const g of o.geometry.groups) add(o.material[g.materialIndex ?? 0], g.start, Math.min(g.count, all - g.start))
@@ -271,7 +268,6 @@ interface Batch {
   casts: boolean
   receives: boolean
   double: boolean
-  detail: boolean
   /** Near an open side: with a shader that takes a tenth longer, so what isn't is drawn without. */
   mixes: boolean
   parts: Part[]
@@ -344,7 +340,6 @@ export class Drawn {
   private light: Lighter
   /** What gives off light (or can, switched on), and which corners are its. */
   private glows = new Map<THREE.MeshStandardMaterial, { glow: THREE.BufferAttribute; to: [number, number] }[]>()
-  private details: { mesh: THREE.Mesh; parts: Part[] }[] = []
   private skins = new Map<string, { from: THREE.Material; to: THREE.Material; own: boolean }>()
   /** The last scene's: those of the materials it still has go on being drawn with, their shaders found already. */
   private worn: Drawn['skins'] | undefined
@@ -379,11 +374,11 @@ export class Drawn {
       if (!kind) kinds.set(p.material, (kind = kindOf(p.material)))
       const { castShadow: casts, receiveShadow: receives } = p.mesh
       const mixes = !!light.mixes?.(p.room, p.mesh)
-      const key = `${kind}|${casts}|${receives}|${p.detail}|${mixes}`
+      const key = `${kind}|${casts}|${receives}|${mixes}`
       let batches = rooms.get(p.room)
       if (!batches) rooms.set(p.room, (batches = new Map()))
       let b = batches.get(key)
-      if (!b) batches.set(key, (b = { room: p.room, material: p.material, casts, receives, double: p.material.side === THREE.DoubleSide, detail: p.detail, mixes, parts: [] }))
+      if (!b) batches.set(key, (b = { room: p.room, material: p.material, casts, receives, double: p.material.side === THREE.DoubleSide, mixes, parts: [] }))
       b.parts.push(p)
     }
     const front = this.keep(new THREE.MeshBasicMaterial(depthOnly))
@@ -431,8 +426,7 @@ export class Drawn {
   /** A room's surfaces: a mesh for each kind, and what they are together for depth and for shadows. */
   private addRoom(room: string | null, batches: Batch[], front: THREE.Material, double: THREE.Material, switched: Set<THREE.Material>, last?: Drawn | null) {
     // So that everything one-sided, everything two-sided, and what of each throws a shadow, are each one stretch too.
-    // (What comes and goes is in none of those.)
-    const rank = (b: Batch) => (b.detail ? 4 : b.double ? (b.casts ? 3 : 2) : b.casts ? 0 : 1)
+    const rank = (b: Batch) => (b.double ? (b.casts ? 3 : 2) : b.casts ? 0 : 1)
     batches.sort((a, b) => rank(a) - rank(b))
     const colored = batches.map((b) => colorable(b.material))
     const from = batches.map((b, i) => ({ rank: rank(b), sources: b.parts.map((p) => sourceOf(p, colored[i] ? (p.material as THREE.MeshStandardMaterial).color : null)) }))
@@ -449,7 +443,6 @@ export class Drawn {
       const mesh = fixed(new THREE.Mesh(poured.geos[i], this.skin(b.material, room, colored[i], b.mixes)))
       mesh.receiveShadow = b.receives
       this.of(room).add(mesh)
-      if (b.detail) this.details.push({ mesh, parts: b.parts })
       if (!colored[i]) return
       b.parts.forEach((p, k) => {
         const m = p.material as THREE.MeshStandardMaterial
@@ -574,10 +567,9 @@ export class Drawn {
     }
   }
 
-  /** Parts were shown or hidden in the scene (small ones, by how near they are). */
+  /** Parts were shown or hidden in the scene. */
   refresh() {
     for (const list of this.standIns.values()) for (const { mesh, part, spare } of list) mesh.visible = !spare && shown(part.mesh)
-    for (const { mesh, parts } of this.details) mesh.visible = parts.some((p) => shown(p.mesh))
     for (const s of this.shadowOnly) {
       s.mesh.visible = shown(s.of)
       s.mesh.castShadow = s.of.castShadow

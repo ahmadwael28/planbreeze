@@ -14,6 +14,7 @@
 import { produce } from 'immer'
 import { mergeRoomLights, ROOM_LIGHTS } from './lighting'
 import { SCHEMA_VERSION, wallMountPose } from './project'
+import { spotLike } from './spots'
 import { fixSizes } from './sizes'
 import { nameSwitchesAfterRooms } from './switches'
 import type { PlanSymbol, Project } from './types'
@@ -105,10 +106,24 @@ function roomLights(p: Project): Project {
 }
 
 /**
+ * Spotlights used to be put in at 16 cm, and were built 10 cm across in 3D whatever that said. They're now as big as they
+ * say, so one that's still as it was put in goes on looking the same: 10 cm, for an 8 cm hole. One that was given a size
+ * keeps it.
+ */
+function spotsAsSeen(p: Project): Project {
+  const old = (s: PlanSymbol) => s.type === 'spot' && !s.style && !s.spot && s.width === 16 && s.depth === 16
+  if (!p.floors.some((f) => f.symbols.some(old))) return p
+  const { width, depth } = spotLike({ hole: 8 })
+  return produce(p, (d) => {
+    for (const f of d.floors) for (const s of f.symbols) if (old(s)) Object.assign(s, { width, depth })
+  })
+}
+
+/**
  * The steps, in order: STEPS[n] brings a plan saved at n up to n + 1. Version 1 is the first with a number: what was
  * done to every plan as it opened until then (each part a no-op on a plan that doesn't need it).
  */
-export const STEPS: Step[] = [(p) => wallOutlets(vanityBasins(floatingBenches(switchNames(roomLights(p))))), oneTv]
+export const STEPS: Step[] = [(p) => wallOutlets(vanityBasins(floatingBenches(switchNames(roomLights(p))))), oneTv, spotsAsSeen]
 
 /** Saved by a newer version of the app than this one (opened by a page that hasn't reloaded since an update). */
 export const isNewer = (p: Project) => (p.schemaVersion ?? 0) > SCHEMA_VERSION

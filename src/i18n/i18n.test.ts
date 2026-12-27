@@ -22,7 +22,7 @@ const LISTS: Record<string, RegExp[]> = {
   'App.tsx': [/^ {2}[a-z]+: '([^']+)',$/gm, /^ {4}'([^']+)',$/gm],
   'components/VisibilityMenu.tsx': [/label: '([^']+)'/g, /'(Lights & switches|Gypsum boxes)'/g],
   'components/DrawingTips.tsx': [/^ {4}(?:title|body|good|bad): '([^']+)',$/gm],
-  'model/symbols.tsx': [/name: '([^']+)'/g, /frameLabel: '([^']+)'/g, /kind: '([A-Z][a-z]+)'/g, /^ {2}'([A-Z][^']+)',$/gm],
+  'model/symbols.tsx': [/name: '([^']+)'/g, /spotInLibrary\('[\w-]+', '([^']+)'/g, /frameLabel: '([^']+)'/g, /kind: '([A-Z][a-z]+)'/g, /^ {2}'([A-Z][^']+)',$/gm],
   'components/AccountControls.tsx': [/label: '([^']+)'/g],
   'components/ShareDialog.tsx': [/(?:viewer|editor): '([^']+)'/g],
   'components/PrintDialog.tsx': [/\['\w+', '([^']+)'\]/g],
@@ -51,6 +51,8 @@ const LISTS: Record<string, RegExp[]> = {
   'model/fitted.ts': [/name: '([^']+)'/g],
   'components/PanelProps.tsx': [/^ {2}\w+: \['([^']+)', '([^']+)'\],$/gm],
   'components/FittedProps.tsx': [/^ {2}\w+: \['([^']+)', '([^']+)'\],$/gm, /(?:door|drawer|open|vent): '([^']+)'/g],
+  'model/spots.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
+  'components/SpotProps.tsx': [/(?:round|square|framed|standard|slim|none|24|38|60|90): '([^']+)'/g],
   'components/MirrorShapes.tsx': [/^ {2}\['\w+', '([^']+)'\],$/gm],
   'components/RenderDialog.tsx': [/id: '(?:draft|good|best|off|soft|strong)', name: '([^']+)'/g],
 }
