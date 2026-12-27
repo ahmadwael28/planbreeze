@@ -33,27 +33,62 @@ let backend: CloudBackend | null = null
 let sharing: SharingBackend | null = null
 const me = () => useCloud.getState().user?.id
 
-/** What this device last synced for each project: cloud version and the local updatedAt it matched. */
-type Synced = Record<string, { version: number; updatedAt: number }>
-let synced: Synced = {}
-const syncedKey = (uid: string) => `fp.cloud.${uid}`
+/** Where a plan was last in step with the account: the account's version, and when the copy it matched was changed. */
+interface Mark {
+  version: number
+  updatedAt: number
+}
+type Marks = Record<string, Mark | undefined>
+const marksKey = (uid: string) => `fp.cloud.${uid}`
 const JUST_SIGNED_IN = 'fp.justSignedIn'
 const SAVE_DELAY = 1500
 
-function loadSynced(uid: string) {
+/** Marks this browser had no room to keep: they hold while the page is open. */
+let unkept: Marks = {}
+
+/**
+ * Every plan's mark, as this browser has them. All its tabs write them, so they're read afresh each time, never held on
+ * to: a tab that wrote back what it once read would undo what another has saved since.
+ */
+function marks(): Marks {
+  const uid = me()
+  let kept: Marks = {}
   try {
-    synced = JSON.parse(localStorage.getItem(syncedKey(uid)) || '{}') as Synced
+    kept = (uid && (JSON.parse(localStorage.getItem(marksKey(uid)) || '{}') as Marks)) || {}
   } catch {
-    synced = {}
+    // Damaged, or storage blocked.
   }
+  return { ...kept, ...unkept }
 }
-function persistSynced() {
-  const uid = useCloud.getState().user?.id
+
+/**
+ * The open plan's mark, which is this tab's own: what *its* copy was made from. (Another tab with the plan open too may
+ * have saved a newer one, whose changes aren't in this copy: by that one's mark, they'd be saved over unseen.) `had`:
+ * when each state this copy has been through was changed.
+ */
+let mine: { id: string; mark?: Mark; had: Set<number> } = { id: '', had: new Set() }
+
+/** A plan opened, or a newer copy of the open one taken: it's what this tab works on from now. */
+function follow(p: Project, mark = marks()[p.id]) {
+  mine = { id: p.id, mark, had: new Set([p.updatedAt]) }
+}
+
+/** Whether the account's copy is this tab's as it is, or as it was before its last changes: nothing in it that isn't here. */
+const passed = (id: string, remote: CloudRow) => mine.id === id && mine.had.has(remote.data.updatedAt)
+
+const markOf = (id: string) => (id === mine.id ? mine.mark : marks()[id])
+
+/** Note where a plan is in step with the account (or that it isn't there any more), leaving the others' marks alone. */
+function setMark(id: string, mark?: Mark) {
+  if (id === mine.id) mine.mark = mark
+  const uid = me()
   if (!uid) return
   try {
-    localStorage.setItem(syncedKey(uid), JSON.stringify(synced))
+    localStorage.setItem(marksKey(uid), JSON.stringify({ ...marks(), [id]: mark }))
+    unkept = {}
   } catch {
-    // storage full: sync still works for this session
+    // Storage full: sync still works for this session.
+    unkept[id] = mark
   }
 }
 
@@ -92,7 +127,7 @@ function schedule(delay = SAVE_DELAY) {
   // Nothing new since the last cloud save (e.g. a plan was just loaded from the cloud).
   const p = useEditor.getState().project
   if (p.access && p.access.role !== 'editor') return
-  const meta = synced[p.id]
+  const meta = markOf(p.id)
   if (meta && p.updatedAt <= meta.updatedAt) {
     if (saveState === 'saving') set({ saveState: 'saved' })
     return
@@ -112,7 +147,7 @@ export async function saveNow(): Promise<void> {
   const p = useEditor.getState().project
   if (p.access && p.access.role !== 'editor') return
   if (isGone(p.id)) return
-  const meta = synced[p.id]
+  const meta = markOf(p.id)
   if (meta && p.updatedAt <= meta.updatedAt) {
     set({ saveState: 'saved', error: null })
     return
@@ -145,8 +180,7 @@ export async function saveNow(): Promise<void> {
         version = await backend.insert(p)
       }
     }
-    synced[p.id] = { version, updatedAt: p.updatedAt }
-    persistSynced()
+    setMark(p.id, { version, updatedAt: p.updatedAt })
     set({ saveState: 'saved', lastSaved: Date.now(), error: null })
   } catch (e) {
     fail(e)
@@ -159,9 +193,18 @@ export async function saveNow(): Promise<void> {
   }
 }
 
+/**
+ * The account has another copy than the one this was made from: which to keep is asked. Unless it's this very copy as it
+ * was a moment ago (saved, but the answer never came; or saved by another tab): then it's only saved over.
+ */
 async function showConflict(p: Project) {
   const remote = await backend!.get(p.id, p.access?.owner)
-  if (!remote) return
+  if (!remote || useEditor.getState().project.id !== p.id) return
+  if (passed(p.id, remote)) {
+    setMark(p.id, { version: remote.version, updatedAt: remote.data.updatedAt })
+    again = true
+    return
+  }
   if (p.access) remote.data = { ...remote.data, access: p.access }
   set({ saveState: 'conflict', conflict: { projectId: p.id, remote } })
 }
@@ -171,16 +214,28 @@ export async function resolveConflict(keep: 'mine' | 'theirs') {
   const c = useCloud.getState().conflict
   if (!c) return
   if (keep === 'mine') {
-    synced[c.projectId] = { version: c.remote.version, updatedAt: 0 }
+    // (Not noted until it's saved.)
+    if (mine.id === c.projectId) mine.mark = { version: c.remote.version, updatedAt: 0 }
     set({ conflict: null })
     await saveNow()
   } else {
-    synced[c.projectId] = { version: c.remote.version, updatedAt: c.remote.data.updatedAt }
-    persistSynced()
     set({ conflict: null, saveState: 'saved', lastSaved: Date.now() })
-    void saveProject(c.remote.data)
-    useEditor.getState().loadProject(c.remote.data)
+    takeFromAccount(c.remote)
   }
+}
+
+/** Another copy of the open plan in place of this one, what's being looked at staying as it is. */
+function take(p: Project, mark: Mark) {
+  follow(p, mark)
+  useEditor.getState().loadProject(p, true)
+}
+
+/** The account's copy of the open plan in place of this one, in this browser too. */
+function takeFromAccount(remote: { version: number; data: Project }) {
+  const mark = { version: remote.version, updatedAt: remote.data.updatedAt }
+  setMark(remote.data.id, mark)
+  void saveProject(remote.data)
+  take(remote.data, mark)
 }
 
 /**
@@ -189,27 +244,31 @@ export async function resolveConflict(keep: 'mine' | 'theirs') {
  */
 export async function reconcile(): Promise<void> {
   if (!backend || !useCloud.getState().user) return
-  const p = useEditor.getState().project
-  if (p.access) return reconcileShared(p)
-  const meta = synced[p.id]
+  const open = () => useEditor.getState().project
+  if (open().access) return reconcileShared(open())
+  const { id } = open()
+  // A copy here older than the one this device last synced (put back from a backup) is no longer in step with it.
+  const isStale = () => open().updatedAt < (markOf(id)?.updatedAt ?? -Infinity)
   try {
-    const remoteVersion = await backend.version(p.id)
-    if (remoteVersion === null) return schedule(0)
-    // A copy here older than the one this device last synced (put back from a backup) is no longer in step with it.
-    const stale = !!meta && p.updatedAt < meta.updatedAt
-    if (meta && meta.version === remoteVersion && !stale) return schedule(0)
-    const remote = await backend.get(p.id)
+    const remoteVersion = await backend.version(id)
+    if (open().id !== id) return
+    if (remoteVersion === null || (markOf(id)?.version === remoteVersion && !isStale())) return schedule(0)
+    const remote = await backend.get(id)
+    // Unless it was only opened just before another tab saved a newer one, which is what this browser has now.
+    const overtaken = isStale() && (await loadProject(id))?.updatedAt === markOf(id)?.updatedAt
+    // (As it is now: it may have been changed, or another opened, while that was on its way.)
+    const p = open()
+    if (p.id !== id) return
     if (!remote) return schedule(0)
-    const unsynced = !meta || stale || p.updatedAt > meta.updatedAt
-    if (!meta && remote.data.updatedAt === p.updatedAt) {
-      synced[p.id] = { version: remote.version, updatedAt: p.updatedAt }
-      persistSynced()
+    const meta = markOf(id)
+    const stale = isStale()
+    if (remote.data.updatedAt === p.updatedAt || (!stale && passed(id, remote))) {
+      // The same copy as here, or as it was here before the last changes, whatever was noted of it.
+      setMark(id, { version: remote.version, updatedAt: remote.data.updatedAt })
       set({ saveState: 'saved', lastSaved: remote.updatedAt })
-    } else if (!unsynced) {
-      synced[p.id] = { version: remote.version, updatedAt: remote.data.updatedAt }
-      persistSynced()
-      void saveProject(remote.data)
-      useEditor.getState().loadProject(remote.data)
+      schedule(0)
+    } else if (meta && (stale ? overtaken : p.updatedAt <= meta.updatedAt)) {
+      takeFromAccount(remote)
       set({ saveState: 'saved', lastSaved: remote.updatedAt })
       toast(t('Loaded the latest version of this plan from your account.'))
     } else {
@@ -220,13 +279,41 @@ export async function reconcile(): Promise<void> {
   }
 }
 
+/**
+ * Another tab saved a newer copy of the plan that's open here too: taken in place of this one, if this has no changes of
+ * its own, so they're never worked on apart. In a tab that's hidden, once it's looked at.
+ */
+async function catchUp() {
+  const p = useEditor.getState().project
+  const theirs = marks()[p.id]
+  const behind = () =>
+    !!theirs &&
+    !!mine.mark &&
+    mine.id === p.id &&
+    theirs.version > mine.mark.version &&
+    p.updatedAt <= mine.mark.updatedAt &&
+    useEditor.getState().project === p &&
+    !useCloud.getState().conflict
+  if (document.visibilityState !== 'visible' || !behind()) return
+  const here = await loadProject(p.id).catch(() => null)
+  if (!theirs || !behind()) return
+  if (here?.updatedAt === theirs.updatedAt) {
+    take(here, theirs)
+    toast(t('This plan was changed in another tab, so this one has those changes now.'), { id: 'caught-up' })
+  }
+  // (One newer still, not in the account yet: that tab says so once it is.)
+  else if (!here || here.updatedAt < theirs.updatedAt) await reconcile()
+}
+
 function startAutosave() {
   useEditor.subscribe((s, prev) => {
     if (s.project === prev.project) return
     if (s.project.id !== prev.project.id) {
       if (useCloud.getState().conflict?.projectId === prev.project.id) set({ conflict: null })
+      follow(s.project)
       void reconcile()
     } else {
+      mine.had.add(s.project.updatedAt)
       schedule()
     }
   })
@@ -236,12 +323,18 @@ function startAutosave() {
   window.addEventListener('offline', () => {
     if (useCloud.getState().user) set({ saveState: 'offline' })
   })
-  // Push pending changes when the tab is hidden (switching apps, closing the laptop).
+  // Push pending changes when the tab is hidden (switching apps, closing the laptop); shown again, take another tab's.
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden' && timer) {
+    if (document.visibilityState !== 'hidden') void catchUp()
+    else if (timer) {
       clearTimeout(timer)
       void saveNow()
     }
+  })
+  // (Heard by the other tabs only, not the one that wrote it.)
+  window.addEventListener('storage', (e) => {
+    const uid = me()
+    if (uid && e.key === marksKey(uid)) void catchUp()
   })
 }
 
@@ -254,11 +347,11 @@ async function onSession(session: Session | null) {
   if (user?.id === prev?.id) {
     set({ ready: true })
   } else if (!user) {
-    synced = {}
+    unkept = {}
     set({ user: null, ready: true, saveState: 'local', conflict: null, error: null, lastSaved: null, passwordOpen: false })
   } else {
-    loadSynced(user.id)
     set({ user, ready: true, saveState: 'saving', signInOpen: false, signInNote: null })
+    follow(useEditor.getState().project)
     await reconcile()
     if (sessionStorage.getItem(JUST_SIGNED_IN)) {
       sessionStorage.removeItem(JUST_SIGNED_IN)
@@ -428,7 +521,8 @@ export async function signOut(clearDevice = false) {
   await saveNow().catch(() => {})
   if (clearDevice && uid) {
     // This device's copies changed since they were last saved to the account.
-    const behind = (await listProjects()).filter((m) => !m.shared && synced[m.id] && m.updatedAt > synced[m.id].updatedAt)
+    const all = marks()
+    const behind = (await listProjects()).filter((m) => !m.shared && m.updatedAt > (all[m.id]?.updatedAt ?? Infinity))
     if (behind.length || useCloud.getState().conflict) {
       toast.error(
         t("Some changes here aren't in your account yet, so nothing was removed and you're still signed in. Check your connection, then try again."),
@@ -450,7 +544,7 @@ export async function signOut(clearDevice = false) {
   if (clearDevice) {
     await clearPlans()
     for (const k of ['fp.anthropicKey', PENDING_SHARE, 'planbreeze.design']) localStorage.removeItem(k)
-    if (uid) localStorage.removeItem(syncedKey(uid))
+    if (uid) localStorage.removeItem(marksKey(uid))
     await saveProject(sampleProject())
   }
   // Nothing of theirs left in memory either (the session, the AI key in the import wizard, design choices).
@@ -475,10 +569,11 @@ export async function openCloudProject(id: string) {
   if (!backend) return
   const remote = await backend.get(id)
   if (!remote) throw new Error(t('That plan is no longer in your account.'))
-  synced[id] = { version: remote.version, updatedAt: remote.data.updatedAt }
-  persistSynced()
+  const mark = { version: remote.version, updatedAt: remote.data.updatedAt }
+  setMark(id, mark)
   void saveProject(remote.data)
   useEditor.getState().loadProject(remote.data)
+  follow(remote.data, mark)
 }
 
 export async function deleteCloudProject(id: string) {
@@ -486,20 +581,19 @@ export async function deleteCloudProject(id: string) {
   for (let i = 0; inFlight && i < 40; i++) await new Promise((r) => setTimeout(r, 250))
   if (useEditor.getState().project.id === id) clearTimeout(timer)
   await backend.remove(id)
-  delete synced[id]
-  persistSynced()
+  setMark(id)
 }
 
 /**
  * Rename a plan that isn't open: in the account, and this device's copy if there is one. A copy here with changes the
  * account doesn't have is renamed here only (it goes up with them when the plan's next opened). One that isn't in step
- * with the account (never synced here, as one put back from a backup, or older than what was synced, after an undo)
+ * with the account (never synced here, or older than what was synced, as one put back from a backup)
  * may hold other changes: each copy is renamed, keeping its own, and opening the plan asks which to keep.
  */
 export async function renameCloudProject(id: string, name: string) {
   if (!backend) return
   const here = (await listProjects()).find((m) => m.id === id)
-  const s = synced[id]
+  const s = markOf(id)
   if (here && s && here.updatedAt > s.updatedAt) {
     const p = await loadProject(id)
     if (p) {
@@ -517,8 +611,7 @@ export async function renameCloudProject(id: string, name: string) {
     if (p) await storeProject({ ...p, name })
     return
   }
-  synced[id] = { version, updatedAt: data.updatedAt }
-  persistSynced()
+  setMark(id, { version, updatedAt: data.updatedAt })
   if (here) await storeProject(data)
 }
 
@@ -538,7 +631,7 @@ export async function uploadLocal(ids: string[], quiet = false) {
     if (!p || p.access) continue
     try {
       const version = await backend.insert(p)
-      synced[id] = { version, updatedAt: p.updatedAt }
+      setMark(id, { version, updatedAt: p.updatedAt })
       n++
     } catch (e) {
       if (!(e instanceof AlreadyExistsError)) {
@@ -547,12 +640,11 @@ export async function uploadLocal(ids: string[], quiet = false) {
       }
     }
   }
-  persistSynced()
   if (!quiet) toast.success(n === 1 ? t('Uploaded 1 plan to your account.') : t('Uploaded {n} plans to your account.', { n }))
   return n
 }
 
-export const isSynced = (id: string) => !!synced[id]
+export const isSynced = (id: string) => !!markOf(id)
 
 // ---------------------------------------------------------------------------
 
@@ -671,7 +763,7 @@ export async function ensureInCloud() {
   clearTimeout(timer)
   await saveNow()
   const id = useEditor.getState().project.id
-  if (!synced[id]) throw new Error(useCloud.getState().error ?? t("This plan isn't saved to your account yet. Check your connection and try again."))
+  if (!markOf(id)) throw new Error(useCloud.getState().error ?? t("This plan isn't saved to your account yet. Check your connection and try again."))
 }
 
 /** Change what this user may do with the open plan (no undo step, and nothing to save). */
@@ -710,7 +802,7 @@ async function reconcileShared(p: Project): Promise<void> {
     }
     if (!found || version === null) return lostAccess(p)
     const access: ProjectAccess = { ...a, role: found.role, ownerEmail: found.ownerEmail ?? a.ownerEmail }
-    const meta = synced[p.id]
+    const meta = markOf(p.id)
     const unsynced = !!meta && p.updatedAt > meta.updatedAt && access.role === 'editor'
     if (meta && meta.version === version) {
       if (access.role !== a.role || access.ownerEmail !== a.ownerEmail) setAccess(access)
@@ -719,16 +811,21 @@ async function reconcileShared(p: Project): Promise<void> {
       return
     }
     const remote = byLink ?? (await backend.get(p.id, a.owner))
+    // Changed here, or another plan opened, while that was on its way.
+    const now = useEditor.getState().project
+    if (now !== p) return now.id === p.id ? reconcile() : undefined
     if (!remote) return lostAccess(p)
     const data: Project = { ...remote.data, access }
+    if (unsynced && passed(p.id, remote)) {
+      setMark(p.id, { version: remote.version, updatedAt: remote.data.updatedAt })
+      setAccess(access)
+      return schedule(0)
+    }
     if (unsynced) {
       set({ saveState: 'conflict', conflict: { projectId: p.id, remote: { ...remote, data } } })
       return
     }
-    synced[p.id] = { version: remote.version, updatedAt: data.updatedAt }
-    persistSynced()
-    void saveProject(data)
-    useEditor.getState().loadProject(data)
+    takeFromAccount({ version: remote.version, data })
     set({ saveState: 'saved', lastSaved: remote.updatedAt, error: null })
   } catch (e) {
     fail(e)
@@ -761,10 +858,7 @@ export async function openSharedProject(owner: string, id: string, key?: string)
   }
   const access: ProjectAccess = { owner, ownerEmail: found.ownerEmail, role: found.role, ...(key ? { key } : {}) }
   const data: Project = { ...remote.data, access }
-  if (user) {
-    synced[id] = { version: remote.version, updatedAt: data.updatedAt }
-    persistSynced()
-  }
+  if (user) setMark(id, { version: remote.version, updatedAt: data.updatedAt })
   void saveProject(data)
   useEditor.getState().loadProject(data)
 }
@@ -821,8 +915,7 @@ export async function listSharedWithMe(): Promise<SharedPlan[]> {
 export async function leaveSharedProject(owner: string, id: string) {
   if (sharing && useCloud.getState().user) await sharing.leave(owner, id)
   await deleteProject(id)
-  delete synced[id]
-  persistSynced()
+  setMark(id)
 }
 
 /** Make the open plan this user's own: a copy of it, opened (e.g. to change a plan shared to view). */
@@ -836,13 +929,12 @@ export function makeOwnCopy() {
   toast.success(t("Made a copy: “{name}”. It's yours to change.", { name: copy.name }))
 }
 
-/** Development only: run the sync engine against an in-memory cloud with a fake user. */
-export function connectMemoryCloudForTesting() {
-  const mem = memoryBackend()
+/** Development and tests only: run the sync engine against an in-memory cloud (`mem`: another tab's) with a fake user. */
+export function connectMemoryCloudForTesting(mem = memoryBackend()) {
   backend = mem
   sharing = memorySharing(mem, () => useCloud.getState().user ?? undefined)
-  synced = {}
   set({ configured: true, ready: true, user: { id: 'test-user', name: 'Test user', email: 'owner@example.com' }, saveState: 'saving' })
+  follow(useEditor.getState().project)
   void reconcile()
   return mem
 }

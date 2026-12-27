@@ -702,6 +702,53 @@ describe('backups and the account', () => {
   })
 })
 
+describe('two tabs at once', () => {
+  /** The storage as another tab has it: loaded by itself, with a sessionStorage of its own. */
+  async function tab() {
+    vi.resetModules()
+    const own = new MemoryStorage()
+    vi.stubGlobal('sessionStorage', own)
+    return { s: await fresh(), use: () => void vi.stubGlobal('sessionStorage', own) }
+  }
+
+  it('one that only has a plan open doesn’t put its older copy back over what the other saved', async () => {
+    const p = plan('P')
+    const a = await tab()
+    await a.s.saveProject(p)
+    const b = await tab()
+    const opened = (await b.s.loadProject(p.id))!
+    const newer = later(p, { name: 'P 2' })
+    await a.s.saveProject(newer)
+    // Saved again as it was opened (as the app does); then as the page is left.
+    expect(await b.s.saveProject(opened)).toBe(true)
+    expect(await b.s.saveOnLeave(opened)).toBe(true)
+    expect(await b.s.loadProject(p.id)).toEqual(newer)
+    // Changed here, it's saved as always; and an older copy put back on purpose is too.
+    const changed = later(p, { name: 'P 3' })
+    await b.s.saveProject(changed)
+    expect(await a.s.loadProject(p.id)).toEqual(changed)
+    await a.s.storeProject(p)
+    expect(await a.s.loadProject(p.id)).toEqual(p)
+  })
+
+  it('a reload opens the plan that tab had open; a new tab, the last one opened in any', async () => {
+    const [p, q] = [plan('P'), plan('Q')]
+    const a = await tab()
+    await a.s.saveProject(p)
+    const b = await tab()
+    await b.s.saveProject(q)
+    a.use()
+    expect((await a.s.loadLastProject())?.name).toBe('P')
+    b.use()
+    expect((await b.s.loadLastProject())?.name).toBe('Q')
+    expect((await (await tab()).s.loadLastProject())?.name).toBe('Q')
+    // Its plan deleted in the other tab: the last one that's still there.
+    await b.s.trashProject(p.id)
+    a.use()
+    expect((await a.s.loadLastProject())?.name).toBe('Q')
+  })
+})
+
 describe('making room', () => {
   const trashOf = (...ids: string[]): TrashedMeta[] => ids.map((id, i) => ({ id, name: id, updatedAt: 0, deletedAt: i + 1 }))
 

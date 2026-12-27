@@ -17,6 +17,7 @@ import { localBackend, PROJECT_KEY, readList, TRASH_KEY, TRASHED_KEY, INDEX_KEY 
 /** How long a deleted plan is kept, to be put back. */
 export const TRASH_DAYS = 30
 const DAY = 24 * 3600 * 1000
+/** The plan opened last: in this browser, and (in sessionStorage) in this tab, which a reload opens again. */
 const LAST_KEY = 'fp.lastProject'
 /** Set once plans are in IndexedDB: if it can't be opened later, they're there, out of reach for now. */
 const MOVED_KEY = 'fp.storage'
@@ -56,8 +57,11 @@ export interface Backend {
   kind: 'idb' | 'local'
   list(): Promise<ProjectMeta[]>
   load(id: string): Promise<Project | null>
-  /** A plan and its entry in the list, making room in the trash if need be (never `keep`). False if refused. */
-  put(p: Project, keep?: string): Promise<boolean>
+  /**
+   * A plan and its entry in the list, making room in the trash if need be (never `keep`). False if refused. `behind`: if
+   * nothing's changed in it since this tab last stored or opened it, a newer copy (another tab's) is left in its place.
+   */
+  put(p: Project, keep?: string, behind?: boolean): Promise<boolean>
   remove(id: string): Promise<void>
   listTrash(): Promise<TrashedMeta[]>
   /** Out of the list, into the trash (`data`: the copy to keep, if not this browser's). False if it couldn't be kept. */
@@ -326,8 +330,9 @@ export function storeProject(p: Project, keep?: string): Promise<boolean> {
 export function saveProject(p: Project): Promise<boolean> {
   return queue(async (b) => {
     if (gone.has(p.id)) return true
-    const ok = await b.put(p)
+    const ok = await b.put(p, undefined, true)
     ls.set(LAST_KEY, JSON.stringify(p.id))
+    thisTab.set(p.id)
     if (ok) forgetNote(p.id, p.updatedAt)
     return ok
   })
@@ -367,6 +372,7 @@ export function opened(id: string) {
   gone.delete(id)
 }
 
+/** The plan opened last in this browser, by any of its tabs. */
 export function lastProjectId(): string | null {
   const raw = ls.get(LAST_KEY)
   try {
@@ -374,6 +380,38 @@ export function lastProjectId(): string | null {
   } catch {
     return raw
   }
+}
+
+/** The plan opened last in this tab (kept through a reload; none in a new tab). */
+const thisTab = {
+  get(): string | null {
+    try {
+      return sessionStorage.getItem(LAST_KEY)
+    } catch {
+      return null
+    }
+  },
+  set(id: string | null) {
+    try {
+      if (id) sessionStorage.setItem(LAST_KEY, id)
+      else sessionStorage.removeItem(LAST_KEY)
+    } catch {
+      // Storage blocked: a reload opens the browser's last one.
+    }
+  },
+}
+
+/**
+ * The plan to start with: the one this tab had open (tabs each with their own keep them through a reload), or else the
+ * browser's last, or else the newest. Null if there are none.
+ */
+export async function loadLastProject(): Promise<Project | null> {
+  for (const id of new Set([thisTab.get(), lastProjectId()])) {
+    const p = id && (await loadProject(id))
+    if (p) return p
+  }
+  const newest = (await listProjects())[0]
+  return newest ? loadProject(newest.id) : null
 }
 
 // ---------------------------------------------------------------------------
@@ -399,6 +437,7 @@ export function trashProject(id: string, data?: Project | null, cloud = false): 
     gone.add(id)
     forgetNote(id)
     if (lastProjectId() === id) ls.remove(LAST_KEY)
+    if (thisTab.get() === id) thisTab.set(null)
     return true
   })
 }
@@ -431,6 +470,7 @@ export function clearPlans() {
     for (const m of await b.list()) gone.add(m.id)
     await b.clear()
     ls.remove(LAST_KEY)
+    thisTab.set(null)
     for (const k of ls.keys()) if (k.startsWith(UNSAVED)) ls.remove(k)
     notes.clear()
   })

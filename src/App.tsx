@@ -39,7 +39,7 @@ import {
   selectAll,
   useEditor,
 } from '@/store/editor'
-import { askToKeepPlans, lastProjectId, listProjects, loadProject, openStorage, plansLeftBehind, plansOutOfReach, purgeOldTrash, saveOnLeave, saveProject, versionsKeptApart } from '@/store/storage'
+import { askToKeepPlans, loadLastProject, openStorage, plansLeftBehind, plansOutOfReach, purgeOldTrash, saveOnLeave, saveProject, versionsKeptApart } from '@/store/storage'
 import type { Project } from '@/model/types'
 import { newProject } from '@/model/project'
 import { download, safeName } from '@/store/backup'
@@ -328,8 +328,7 @@ async function loadInitialProject() {
   }
   let saved: Project | null = null
   try {
-    const id = lastProjectId() ?? (await listProjects())[0]?.id
-    saved = id ? await loadProject(id) : null
+    saved = await loadLastProject()
   } catch (e) {
     console.error("Couldn't open the last plan", e)
     toast.error(t("Your last plan couldn't be opened. Find it in Projects, or reload the page to try again."))

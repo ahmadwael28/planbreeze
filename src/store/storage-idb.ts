@@ -365,10 +365,16 @@ export async function idbBackend(keep: () => Set<string> = () => new Set()): Pro
         const rec = (await req(store(tx, PLANS).get(id))) as PlanRecord | undefined
         return rec ? withImages(tx, rec.data) : null
       }),
-    put: async (p, keep) => {
-      const refs = await roomy((tx) => putPlan(tx, p), keep)
+    put: async (p, keep, behind) => {
+      const refs = await roomy(async (tx) => {
+        if (behind && stored.get(p.id)?.at === p.updatedAt) {
+          const here = await req(store(tx, LIST).get(p.id) as IDBRequest<Listed | undefined>)
+          if (here && here.updatedAt > p.updatedAt) return 'newer'
+        }
+        return putPlan(tx, p)
+      }, keep)
       if (!refs) return false
-      remember(p, refs)
+      if (refs !== 'newer') remember(p, refs)
       return true
     },
     remove: (id) =>

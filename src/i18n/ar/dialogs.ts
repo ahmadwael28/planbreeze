@@ -36,6 +36,7 @@ export default {
   '{n} floors': '{n} طوابق',
   'This device': 'هذا الجهاز',
   'This plan was changed on another device': 'تم تعديل هذا المخطط على جهاز آخر',
+  'This plan was changed in another tab, so this one has those changes now.': 'تم تعديل هذا المخطط في علامة تبويب أخرى، فأصبحت تلك التعديلات هنا أيضًا.',
   'Use the version from my account': 'استخدام النسخة الموجودة في حسابي',
   'Your account': 'حسابك',
   '{floors} · {rooms} rooms · {items} items · edited {when}': '{floors} · {rooms} غرف · {items} عناصر · آخر تعديل {when}',

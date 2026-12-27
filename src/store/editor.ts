@@ -123,7 +123,8 @@ interface EditorState {
   /** Incremented to ask the canvas to zoom-to-fit. */
   fitRequest: number
 
-  loadProject: (p: Project) => void
+  /** Open a plan. `stay`: it's a newer copy of the one that's open, so what's being looked at stays as it is. */
+  loadProject: (p: Project, stay?: boolean) => void
   /** Apply a change as a new undo step. */
   commit: (recipe: (draft: Project) => void) => void
   /** Save the current state as an undo step; follow with `mutate` calls (e.g. while dragging). */
@@ -157,8 +158,15 @@ function apply(p: Project, recipe: (draft: Project) => void) {
 /** A plan shared with this user to view only: nothing changes it. */
 export const isViewOnly = (p: Project) => p.access?.role === 'viewer'
 
-/** Who may do what with a plan stays as it is now when stepping back or forward through its history. */
-const withAccess = (p: Project, current: Project) => (p.access === current.access ? p : { ...p, access: current.access })
+/**
+ * A plan stepped back (or forward) to through its history. That's a change like any other, made now: by the time it was
+ * first made it would seem older than what's saved, and wouldn't be saved over it. Who may do what with it stays as it is.
+ */
+const steppedTo = (p: Project, current: Project): Project => ({
+  ...p,
+  ...(p.access !== current.access && { access: current.access }),
+  updatedAt: Date.now(),
+})
 
 function validSelection(p: Project, floorId: string, sel: Selection | null): Selection | null {
   if (!sel) return null
@@ -199,7 +207,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   settings: loadSettings(),
   fitRequest: 0,
 
-  loadProject: (p) => {
+  loadProject: (p, stay) => {
     const wasNewer = newerOpen
     opened(p.id)
     // A plan from a newer version: said while it's open.
@@ -211,15 +219,13 @@ export const useEditor = create<EditorState>((set, get) => ({
         action: { label: t('Reload'), onClick: () => location.reload() },
       })
     } else if (wasNewer) toast.dismiss('newer-plan')
-    set((s) => ({
-      project: upgrade(p),
-      past: [],
-      future: [],
-      floorId: p.floors[0].id,
-      selection: null,
-      tool: 'select',
-      fitRequest: s.fitRequest + 1,
-    }))
+    set((s) => {
+      const project = upgrade(p)
+      if (stay && p.id === s.project.id && project.floors.some((f) => f.id === s.floorId)) {
+        return { project, past: [], future: [], selection: validSelection(project, s.floorId, s.selection) }
+      }
+      return { project, past: [], future: [], floorId: p.floors[0].id, selection: null, tool: 'select', fitRequest: s.fitRequest + 1 }
+    })
   },
 
   commit: (recipe) => {
@@ -247,7 +253,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   undo: () => {
     const { past, future, project, floorId, selection } = get()
     if (!past.length || isViewOnly(project)) return
-    const prev = withAccess(past[past.length - 1], project)
+    const prev = steppedTo(past[past.length - 1], project)
     const fid = prev.floors.some((f) => f.id === floorId) ? floorId : prev.floors[0].id
     set({
       project: prev,
@@ -261,7 +267,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   redo: () => {
     const { past, future, project, floorId, selection } = get()
     if (!future.length || isViewOnly(project)) return
-    const next = withAccess(future[0], project)
+    const next = steppedTo(future[0], project)
     const fid = next.floors.some((f) => f.id === floorId) ? floorId : next.floors[0].id
     set({
       project: next,
@@ -1007,7 +1013,7 @@ export function healDrag() {
   if (before && !isViewOnly(st.project)) useEditor.setState((s) => ({ project: standOff(before, s.project) }))
   const crossed = before && crossedRoom(before, st.project)
   if (crossed) {
-    useEditor.setState({ project: before, past: st.past.slice(0, -1) })
+    useEditor.setState({ project: steppedTo(before, st.project), past: st.past.slice(0, -1) })
     refuseCrossing(crossed)
   }
 }
