@@ -54,8 +54,8 @@ export function mapsOf(feel: Feel): Maps {
 export function copyOf<T extends THREE.Texture>(from: T): T {
   const { version } = from.source
   const t = from.clone()
-  // (Copying marks the picture as changed, and it'd be sent to the chip again.)
-  t.source.version = version
+  // (Copying marks the picture as changed, and it'd be sent to the chip again. three.js keeps this count to itself.)
+  ;(t.source as { version: number }).version = version
   return t
 }
 

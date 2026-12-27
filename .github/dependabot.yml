@@ -7,6 +7,10 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # From 0.0.29 it only draws with WebGPU, and isn't stable yet: the realistic render needs its WebGL tracer (src/three/render.ts).
+      - dependency-name: three-gpu-pathtracer
+        versions: ['>=0.0.29']
     groups:
       minor-and-patch:
         update-types: [minor, patch]

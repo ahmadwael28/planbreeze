@@ -14,6 +14,7 @@
  * Applied once, before anything's compiled. Scenes without light probes (the realistic render) look as they did.
  */
 import * as THREE from 'three'
+import { probesCode } from './bounce'
 import { GLOW_MOST, SHEEN_OWN } from './drawn'
 import { lampCode } from './lamps'
 
@@ -22,26 +23,64 @@ let done = false
 /** Added to a probe grid's resolution to say the reflections are the room's own, taken in it (see RoomLight). */
 export const HERE = 1 / 4096
 
-export function patchShaders() {
-  if (done) return
+/** The probes start this far in from a room's walls (m): the box its reflections are laid out in is as much bigger. */
+export const INSET = 0.17
+
+/**
+ * Patches three.js's shaders. It says which of its lines weren't found as they were (none, or a new version of it has
+ * changed them and this has to follow): nothing else would, the scene only looks wrong. See shaderPatches.test.
+ */
+export function patchShaders(): string[] {
+  if (done) return []
   done = true
+  const lost: string[] = []
   const chunk = THREE.ShaderChunk as unknown as Record<string, string>
   const swap = (name: string, from: string, to: string) => {
-    if (!chunk[name].includes(from)) {
-      console.warn(`three.js's ${name} has changed: the 3D view's reflections are its own.`)
-      return
-    }
-    chunk[name] = chunk[name].replace(from, to)
+    if (!chunk[name].includes(from)) return void lost.push(`${name}: ${from}`)
+    chunk[name] = chunk[name].replaceAll(from, to)
   }
 
-  // The probes' uniforms come before the reflections that use them, and only once.
-  chunk.lightprobes_pars_fragment = `#ifndef PROBES_AT_HAND\n#define PROBES_AT_HAND\n${chunk.lightprobes_pars_fragment}\n#endif`
-  chunk.envmap_physical_pars_fragment = `#include <lightprobes_pars_fragment>\n${chunk.envmap_physical_pars_fragment}`
-  // What a room's things reflect is that room, wherever it's seen from (see RoomLight); not the one picture three.js has for all.
-  chunk.envmap_physical_pars_fragment = `#ifdef USE_LIGHT_PROBES_GRID\nuniform sampler2D roomEnv;\n#define ROOM_ENV roomEnv\n#else\n#define ROOM_ENV envMap\n#endif\n${chunk.envmap_physical_pars_fragment.replaceAll('textureCubeUV( envMap,', 'textureCubeUV( ROOM_ENV,')}`
+  const probes = probesCode()
+  if (!/^vec3 getLightProbeGridIrradiance\( highp sampler3D \w+, vec3 \w+, vec3 \w+, vec3 \w+, vec3 worldPos, vec3 worldNormal \) \{[^]*\n\}$/.test(probes)) lost.push('lightprobes_pars_fragment')
+  // What a room's things reflect is that room, wherever it's seen from (see RoomLight); not the one picture three.js has for
+  // all. (How much of its light is left goes with it: see RoomLight.invalidate.)
+  swap('envmap_physical_pars_fragment', 'textureLod( envMap,', 'textureLod( ROOM_ENV,')
+  swap('envmap_physical_pars_fragment', 'envMapColor.rgb * envMapIntensity', 'envMapColor.rgb * ( envMapIntensity * ENV_LEFT )')
+  // Its probes are its own too, given with its materials: three.js would light a thing by every grid in the scene.
+  chunk.envmap_physical_pars_fragment = `#ifdef ROOM_PROBES
+uniform highp sampler3D probesSH;
+uniform vec3 probesMin;
+uniform vec3 probesMax;
+uniform vec3 probesResolution;
+uniform samplerCube roomEnv;
+uniform float roomEnvLeft;
+#define ROOM_ENV roomEnv
+#define ENV_LEFT roomEnvLeft
+#ifdef BESIDE
+uniform highp sampler3D besideSH;
+uniform vec3 besideMin;
+uniform vec3 besideMax;
+uniform vec3 besideResolution;
+uniform samplerCube besideEnv;
+uniform float besideEnvLeft;
+#endif
+${probes}
+#else
+#define ROOM_ENV envMap
+#define ENV_LEFT 1.0
+#endif
+${chunk.envmap_physical_pars_fragment}`
+  // (The sky's light is in that picture already.)
+  swap(
+    'lights_pars_begin',
+    'vec3 getIndirectLightRadiance( const in vec3 lookupVec, const in vec3 lookupNormal, const in float roughness ) {',
+    `vec3 getIndirectLightRadiance( const in vec3 lookupVec, const in vec3 lookupNormal, const in float roughness ) {
+	#ifdef ROOM_PROBES
+		return vec3( 0.0 );
+	#endif`,
+  )
   const lit = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );'
-  if (!chunk.lights_fragment_begin.includes(lit)) console.warn('three.js’s lights have changed: the sun’s worked out where it doesn’t reach all the same.')
-  chunk.lights_fragment_begin = chunk.lights_fragment_begin.replaceAll(lit, `if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) { ${lit} }`)
+  swap('lights_fragment_begin', lit, `if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) { ${lit} }`)
   // A room's own lamps, all of them (see lamps).
   // What gives off light itself says so at its corners (see drawn). What has no such corners reads as none.
   chunk.color_pars_vertex += '\n#ifdef ROOM_LAMPS\nattribute vec4 glow;\nuniform float lampGlass;\nvarying vec3 vGlow;\n#endif\n'
@@ -109,28 +148,19 @@ export function patchShaders() {
 		#else
 			irradiance += lampFill;
 		#endif
+	#endif
+	#ifdef ROOM_PROBES
+		vec3 probesAt = ( ( vec4( geometryPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
+		vec3 probesWay = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+		// By an open side, the next room's light too: read as its own is, but from that room's.
+		#if defined( BESIDE ) && defined( STANDARD )
+			if ( beside < 1.0 ) irradiance += getLightProbeGridIrradiance( probesSH, probesMin, probesMax, probesResolution, probesAt, probesWay ) * ( 1.0 - beside );
+			if ( beside > 0.0 ) irradiance += getLightProbeGridIrradiance( besideSH, besideMin, besideMax, besideResolution, probesAt, probesWay ) * beside;
+		#else
+			irradiance += getLightProbeGridIrradiance( probesSH, probesMin, probesMax, probesResolution, probesAt, probesWay );
+		#endif
 	#endif`,
   )
-  // The next room's light, by an open side: read as its own is, but from that room's.
-  const probesAt = 'irradiance += getLightProbeGridIrradiance( probeWorldPos, probeWorldNormal );'
-  swap(
-    'lights_fragment_begin',
-    probesAt,
-    `#if defined( BESIDE ) && defined( STANDARD )
-		if ( beside < 1.0 ) irradiance += getLightProbeGridIrradiance( probeWorldPos, probeWorldNormal ) * ( 1.0 - beside );
-		if ( beside > 0.0 ) irradiance += besideIrradiance( probeWorldPos, probeWorldNormal ) * beside;
-	#else
-		${probesAt}
-	#endif`,
-  )
-  const theirs = (code: string) => code.replace(/\bprobes(SH|Min|Max|Resolution)\b/g, 'beside$1').replaceAll('ROOM_ENV', 'besideEnv')
-  const own = chunk.lightprobes_pars_fragment
-  const from = own.indexOf('vec3 getLightProbeGridIrradiance(')
-  // (With textureGrad, it's skipped where it isn't wanted: see lampPast.)
-  const next = theirs(own.slice(from, own.lastIndexOf('}') + 1))
-    .replace('getLightProbeGridIrradiance', 'besideIrradiance')
-    .replace(/texture\( besideSH, (.*) \);/g, 'textureGrad( besideSH, $1, vec3( 0.0 ), vec3( 0.0 ) );')
-  chunk.lightprobes_pars_fragment = `${own.slice(0, from)}#ifdef BESIDE\nuniform highp sampler3D besideSH;\nuniform vec3 besideMin;\nuniform vec3 besideMax;\nuniform vec3 besideResolution;\n${next}\n#endif\n${own.slice(from)}`
   swap(
     'lights_physical_fragment',
     'material.sheenColor = sheenColor;',
@@ -143,11 +173,13 @@ export function patchShaders() {
     'envmap_physical_pars_fragment',
     'reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );',
     `reflectVec = transformDirectionByInverseViewMatrix( reflectVec, viewMatrix );
-			#ifdef USE_LIGHT_PROBES_GRID
+			#ifdef ROOM_PROBES
 				if ( fract( probesResolution.x ) > 0.0001 ) {
 					vec3 at = ( ( vec4( - vViewPosition, 1.0 ) - viewMatrix[ 3 ] ) * viewMatrix ).xyz;
-					vec3 lo = probesMin - 0.17;
-					vec3 hi = probesMax + 0.17;
+					// The room: its first probes, half a cell in, are INSET from its walls.
+					vec3 wall = 0.5 * ( probesMax - probesMin ) / floor( probesResolution ) - ${INSET};
+					vec3 lo = probesMin + wall;
+					vec3 hi = probesMax - wall;
 					vec3 dir = reflectVec + vec3( 1e-5 );
 					vec3 far = max( ( hi - at ) / dir, ( lo - at ) / dir );
 					float reach = max( 0.0, min( min( far.x, far.y ), far.z ) );
@@ -157,29 +189,29 @@ export function patchShaders() {
 			#endif`,
   )
   // (Now that they're as they should be: the same two, of the next room.)
+  const theirs = (code: string) => code.replace(/\bprobes(Min|Max|Resolution)\b/g, 'beside$1').replaceAll('ROOM_ENV', 'besideEnv').replaceAll('ENV_LEFT', 'besideEnvLeft')
   const env = chunk.envmap_physical_pars_fragment
   const body = (name: string) => {
     const at = env.indexOf(`vec3 ${name}(`)
     return env.slice(at, env.indexOf('\n\t}', at) + 3)
   }
   chunk.envmap_physical_pars_fragment = `${env}
-#if defined( BESIDE ) && defined( USE_ENVMAP ) && defined( USE_LIGHT_PROBES_GRID )
-uniform sampler2D besideEnv;
+#if defined( BESIDE ) && defined( USE_ENVMAP ) && defined( ROOM_PROBES )
 ${theirs(body('getIBLIrradiance')).replace('getIBLIrradiance', 'besideIBLIrradiance')}
 ${theirs(body('getIBLRadiance')).replace('getIBLRadiance', 'besideIBLRadiance')}
 #endif
 `
   swap(
     'lights_fragment_maps',
-    'iblIrradiance += getIBLIrradiance( geometryNormal );',
-    `#ifndef USE_LIGHT_PROBES_GRID
-				iblIrradiance += getIBLIrradiance( geometryNormal );
+    'irradiance += getIBLIrradiance( geometryNormal );',
+    `#ifndef ROOM_PROBES
+				irradiance += getIBLIrradiance( geometryNormal );
 			#endif`,
   )
   swap(
     'lights_fragment_maps',
     'radiance += iblRadiance;',
-    `#ifdef USE_LIGHT_PROBES_GRID
+    `#ifdef ROOM_PROBES
 		// As bright as the light that gets here, against what gets to the middle of the room the picture's of.
 		float lightHere = dot( irradiance, vec3( 0.2126, 0.7152, 0.0722 ) );
 		float lightThere = dot( getIBLIrradiance( geometryNormal ), vec3( 0.2126, 0.7152, 0.0722 ) );
@@ -197,4 +229,6 @@ ${theirs(body('getIBLRadiance')).replace('getIBLRadiance', 'besideIBLRadiance')}
 	#endif
 	radiance += iblRadiance;`,
   )
+  if (lost.length) console.warn(`three.js's shaders have changed: the 3D view's light is wrong till shaderPatches.ts follows.\n${lost.join('\n')}`)
+  return lost
 }

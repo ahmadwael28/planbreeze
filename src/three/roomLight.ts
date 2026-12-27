@@ -22,7 +22,7 @@ import type { Lighter } from './drawn'
 import type { Lamps } from './lamps'
 import { comesBeside } from './oneSpace'
 import type { Beside } from './oneSpace'
-import { HERE } from './shaderPatches'
+import { HERE, INSET } from './shaderPatches'
 
 /** A room as the probes see it: its outline (plan cm), and from its floor up to its (lowest) ceiling, in cm. */
 export interface LitRoom {
@@ -33,16 +33,14 @@ export interface LitRoom {
 }
 
 const CM = 0.01
-/** The probes start this far in from the walls (m): matches the box reflections are laid out in (shaderPatches). */
-const INSET = 0.17
 /** Rounds of bounces after the light changes: the room the camera's in, and the others. */
 const ROUNDS = { here: 3, elsewhere: 2 }
 /** The first light a room ever has takes more: there's nothing yet to go by. */
 const FIRST = 2
 /** How far from a room's walls something may be and still be in it (doors and windows, inside the wall; cm). */
 const NEAR_WALL = 40
-/** This many rooms have reflections of their own, the nearest to the camera (6 MB each at their full size, or 0.4). */
-const KEPT = { big: 12, small: 40 }
+/** This many rooms have reflections of their own, the nearest to the camera (4 MB each, however small the picture they're made from). */
+const KEPT = { big: 12, small: 8 }
 
 /** A room's probes, and those (and the reflections) of the room it's open to, for along the line between them. */
 type RoomProbes = Probes & {
@@ -51,6 +49,13 @@ type RoomProbes = Probes & {
   besideMax: Probes['probesMax']
   besideResolution: Probes['probesResolution']
   besideEnv: { value: THREE.Texture | null }
+  besideEnvLeft: { value: number }
+}
+
+/** What a room's things reflect, as its materials read it: the picture, and how much of the light in it is left. */
+interface Lent {
+  env: { value: THREE.Texture | null }
+  left: { value: number }
 }
 
 interface Grid {
@@ -76,7 +81,9 @@ interface Grid {
 
 /** What things in a room reflect: a picture of it from its middle. */
 interface Reflections {
-  target: THREE.WebGLRenderTarget
+  target: THREE.WebGLCubeRenderTarget
+  /** How much of the light in it there still is, since it was taken (see `invalidate`). */
+  left: number
   /** Of the light as it was then (see `version`). */
   version: number
   /** Taken of the real scene, not its simplified copy. */
@@ -114,30 +121,18 @@ export class RoomLight {
   private cube: THREE.WebGLCubeRenderTarget | null = null
   private cubeCamera: THREE.CubeCamera | null = null
   private pmrem: THREE.PMREMGenerator
-  /**
-   * What the room the camera's in reflects, for what has no picture of its own room (yet): always this one, that room's
-   * laid into it (another would make every material be gone over).
-   */
-  private env: THREE.WebGLRenderTarget | null = null
+  /** A plain sky, to reflect till there's a picture; and the scene's own all along (another would make every material be gone over). */
+  private env: THREE.WebGLCubeRenderTarget | null = null
   private envs = new Map<string, Reflections>()
   /** Each room's reflections, as its materials read them. */
-  private lent = new Map<string, { value: THREE.Texture | null }>()
+  private lent = new Map<string, Lent>()
+  /** The room the camera's in, what it reflects: for what has no picture of its own room (yet), too. */
   private envShown: { id: string; version: number; fine: boolean } | null = null
   /** The side of the fine picture to take next (0 … 5), and what it's of. */
   private side = 0
   private sideOf = ''
   /** Counts the changes of light. */
   private version = 0
-  private lay = new FullScreenQuad(
-    new THREE.ShaderMaterial({
-      uniforms: { t: { value: null } },
-      vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: 'varying vec2 vUv; uniform sampler2D t; void main() { gl_FragColor = texture2D(t, vUv); }',
-      depthTest: false,
-      depthWrite: false,
-      blending: THREE.NoBlending,
-    }),
-  )
   /** Multiplies what's there by its blend color. */
   private dimmer = new FullScreenQuad(
     new THREE.ShaderMaterial({
@@ -217,7 +212,7 @@ export class RoomLight {
     let p = this.probes.get(id)
     if (!p) {
       const v = (x: number) => ({ value: new THREE.Vector3(x, x, x) })
-      this.probes.set(id, (p = { probesSH: { value: null }, probesMin: v(0), probesMax: v(1), probesResolution: v(2), besideSH: { value: null }, besideMin: v(0), besideMax: v(1), besideResolution: v(2), besideEnv: { value: null } }))
+      this.probes.set(id, (p = { probesSH: { value: null }, probesMin: v(0), probesMax: v(1), probesResolution: v(2), besideSH: { value: null }, besideMin: v(0), besideMax: v(1), besideResolution: v(2), besideEnv: { value: null }, besideEnvLeft: { value: 1 } }))
     }
     return p
   }
@@ -235,8 +230,9 @@ export class RoomLight {
   light: Lighter = Object.assign((m: THREE.MeshStandardMaterial, room: string | null, like: THREE.Material = m, mixes = false) => {
     const own = Object.hasOwn(like, 'onBeforeCompile') ? like.onBeforeCompile : null
     const key = like.customProgramCacheKey()
-    const light = { ...this.lamps.of(room), ...(this.probing ? { ...this.of(room ?? OUTSIDE), roomEnv: this.lentTo(room ?? OUTSIDE) } : {}) }
-    m.defines = { ...m.defines, ROOM_LAMPS: '', ...(this.probing ? { USE_LIGHT_PROBES_GRID: '' } : {}), ...(mixes ? { BESIDE: '' } : {}) }
+    const lent = this.lentTo(room ?? OUTSIDE)
+    const light = { ...this.lamps.of(room), ...(this.probing ? { ...this.of(room ?? OUTSIDE), roomEnv: lent.env, roomEnvLeft: lent.left } : {}) }
+    m.defines = { ...m.defines, ROOM_LAMPS: '', ...(this.probing ? { ROOM_PROBES: '' } : {}), ...(mixes ? { BESIDE: '' } : {}) }
     m.onBeforeCompile = (shader, renderer) => {
       own?.call(m, shader, renderer)
       Object.assign(shader.uniforms, light)
@@ -285,7 +281,9 @@ export class RoomLight {
 
   private add(old: Map<string, Grid>, id: string, size: THREE.Vector3, centre: THREE.Vector3, res: [number, number, number], room: LitRoom | null) {
     const was = old.get(id)
-    const same = !!was && was.centre.distanceTo(centre) < 0.01 && Math.abs(was.grid.width - size.x) < 0.01 && Math.abs(was.grid.depth - size.z) < 0.01 && was.grid.resolution.x === res[0] && was.grid.resolution.z === res[2]
+    // From its first probe to its last is `size`. (Each is in the middle of a cell, so the grid's that much bigger.)
+    const [w, h, d] = [size.x, size.y, size.z].map((x, i) => (x * res[i]) / (res[i] - 1))
+    const same = !!was && was.centre.distanceTo(centre) < 0.01 && Math.abs(was.grid.width - w) < 0.01 && Math.abs(was.grid.depth - d) < 0.01 && was.grid.resolution.x === res[0] && was.grid.resolution.z === res[2]
     let grid: LightProbeGridWebGL
     let last: LightProbeGridWebGL | null = null
     if (was) old.delete(id)
@@ -297,10 +295,10 @@ export class RoomLight {
       if (was) last = was.baked ? was.grid : was.last
       if (was && last !== was.grid) was.grid.dispose()
       if (was?.last && last !== was.last) was.last.dispose()
-      grid = new LightProbeGridWebGL(size.x, size.y, size.z, ...res)
+      grid = new LightProbeGridWebGL(w, h, d, ...res)
       grid.position.copy(centre)
       grid.updateBoundingBox()
-      // In half precision: phones read between probes only then.
+      // There from the start, for what's taken to show at once.
       const target = new THREE.WebGL3DRenderTarget(res[0], res[1], 7 * (res[2] + 2), {
         type: THREE.HalfFloatType,
         minFilter: THREE.LinearFilter,
@@ -354,17 +352,23 @@ export class RoomLight {
   /** What a room's materials reflect: always the same one, whatever it holds. */
   private lentTo(id: string) {
     let l = this.lent.get(id)
-    if (!l) this.lent.set(id, (l = { value: this.env?.texture ?? null }))
+    if (!l) this.lent.set(id, (l = { env: { value: this.env?.texture ?? null }, left: { value: 1 } }))
     return l
   }
 
   /** Hand every room's materials its reflections, and say whose can be laid out in the room they're of (see shaderPatches). */
   private lend() {
+    const here = this.envShown && this.envs.get(this.envShown.id)
     for (const [id, l] of this.lent) {
-      const own = this.envs.get(id) ?? (this.grids.some((g) => g.id === id) ? null : this.envs.get(OUTSIDE))
-      l.value = own?.target.texture ?? this.env?.texture ?? null
+      const own = this.envs.get(id) ?? (this.grids.some((g) => g.id === id) ? null : this.envs.get(OUTSIDE)) ?? here
+      l.env.value = own?.target.texture ?? this.env?.texture ?? null
+      l.left.value = own?.left ?? 1
     }
-    for (const [id, { to }] of this.beside) this.of(id).besideEnv.value = this.lentTo(to).value
+    for (const [id, { to }] of this.beside) {
+      const [p, l] = [this.of(id), this.lentTo(to)]
+      p.besideEnv.value = l.env.value
+      p.besideEnvLeft.value = l.left.value
+    }
     for (const g of this.grids) this.of(g.id).probesResolution.value.x = shownOf(g).resolution.x + (g.boxy && this.envs.has(g.id) ? HERE : 0)
   }
 
@@ -421,9 +425,8 @@ export class RoomLight {
       // One being taken carries on with the light as it is now; the rounds after it even it out.
       g.left = Math.max(g.left, (g.id === this.focus ? ROUNDS.here : ROUNDS.elsewhere) + (g.baked ? 0 : FIRST))
     }
-    for (const [id, e] of this.envs) if (did(id)) this.darken(e.target, 1, left(id === OUTSIDE ? null : id))
-    const shown = this.envShown && did(this.envShown.id) && this.envs.get(this.envShown.id)
-    if (shown) this.show(this.envShown!.id, shown)
+    for (const [id, e] of this.envs) if (did(id)) e.left *= Math.min(1, left(id === OUTSIDE ? null : id))
+    this.lend()
   }
 
   /** What's put on top of a room's probes, for light that's been turned on (see Lamps), goes as they're taken again. */
@@ -435,12 +438,12 @@ export class RoomLight {
   private dim(g: Grid, k: number) {
     for (const grid of [g.grid, g.last]) {
       const target = (grid as { _renderTarget?: THREE.WebGL3DRenderTarget | null } | null)?._renderTarget
-      if (target && !(grid === g.grid && !g.baked && !g.at)) this.darken(target, target.depth, k)
+      if (target && !(grid === g.grid && !g.baked && !g.at)) this.darken(target, k)
     }
   }
 
   /** Take what's in a target (all its layers) down to `k` of what it was. */
-  private darken(target: THREE.WebGLRenderTarget, layers: number, k: number) {
+  private darken(target: THREE.WebGL3DRenderTarget, k: number) {
     if (k > 0.97) return
     const m = this.dimmer.material as THREE.ShaderMaterial
     m.blendColor.setScalar(k)
@@ -450,7 +453,7 @@ export class RoomLight {
     r.autoClear = false
     target.viewport.set(0, 0, target.width, target.height)
     target.scissor.copy(target.viewport)
-    for (let layer = 0; layer < layers; layer++) {
+    for (let layer = 0; layer < target.depth; layer++) {
       r.setRenderTarget(target, layer)
       this.dimmer.render(r)
     }
@@ -575,13 +578,9 @@ export class RoomLight {
     }
     camera.updateMatrixWorld()
     const r = this.renderer
-    const texture = this.fine!.texture
-    // (Its smaller sizes are made as its last side is drawn.)
-    texture.generateMipmaps = this.side === 5
     r.setRenderTarget(this.fine, this.side)
     r.render(this.scene, camera.children[this.side] as THREE.PerspectiveCamera)
     r.setRenderTarget(null)
-    texture.generateMipmaps = true
     if (++this.side < 6) return g === here
     this.sideOf = ''
     this.take(g, true)
@@ -592,7 +591,7 @@ export class RoomLight {
   private fine: THREE.WebGLCubeRenderTarget | null = null
 
   private eye(g: Grid) {
-    const cube = () => new THREE.WebGLCubeRenderTarget(this.envSize, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+    const cube = () => new THREE.WebGLCubeRenderTarget(this.envSize, { type: THREE.HalfFloatType })
     this.cube ??= cube()
     this.fine ??= cube()
     this.cubeCamera ??= new THREE.CubeCamera(0.05, 200, this.cube)
@@ -606,10 +605,11 @@ export class RoomLight {
   /** The picture just taken is what this room reflects. */
   private take(g: Grid, fine: boolean) {
     const target = this.pmrem.fromCubemap((fine ? this.fine : this.cube)!.texture, this.envs.get(g.id)?.target ?? null)
-    const e = { target, version: g.since, fine, whole: !g.left }
+    const e = { target, left: 1, version: g.since, fine, whole: !g.left }
     this.envs.set(g.id, e)
     if (g === this.here) this.show(g.id, e)
     const kept = new Set(this.mirrored().map((x) => x.g.id))
+    if (this.envShown) kept.add(this.envShown.id)
     for (const [id, old] of this.envs) {
       if (kept.has(id)) continue
       old.target.dispose()
@@ -618,22 +618,11 @@ export class RoomLight {
     this.lend()
   }
 
-  /** Lay a room's reflections where all that has none of its own finds them. */
+  /** The camera's in this room now: what has no picture of its own room reflects this one's. */
   private show(id: string, e: Reflections) {
-    if (!this.env) {
-      this.env = e.target.clone()
-      this.scene.environment = this.env.texture
-      this.lend()
-    }
-    ;(this.lay.material as THREE.ShaderMaterial).uniforms.t.value = e.target.texture
-    const r = this.renderer
-    const auto = r.autoClear
-    r.autoClear = false
-    r.setRenderTarget(this.env)
-    this.lay.render(r)
-    r.setRenderTarget(null)
-    r.autoClear = auto
+    this.begin()
     this.envShown = { id, version: e.version, fine: e.fine }
+    this.lend()
   }
 
   /** Something to reflect from the start (a plain sky), so shaders made ready before there's a picture are the right ones. */
@@ -650,10 +639,10 @@ export class RoomLight {
     this.sample = this.sky(size)
     return this.sample.texture
   }
-  private sample: THREE.WebGLRenderTarget | null = null
+  private sample: THREE.WebGLCubeRenderTarget | null = null
 
   private sky(size: number) {
-    const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+    const cube = new THREE.WebGLCubeRenderTarget(size, { type: THREE.HalfFloatType })
     new THREE.CubeCamera(0.05, 200, cube).update(this.renderer, new THREE.Scene())
     const target = this.pmrem.fromCubemap(cube.texture)
     cube.dispose()
@@ -683,10 +672,8 @@ export class RoomLight {
     this.grids = []
     this.dropReflections()
     this.sample?.dispose()
-    this.lay.dispose()
     this.dimmer.dispose()
     ;(this.dimmer.material as THREE.Material).dispose()
-    ;(this.lay.material as THREE.Material).dispose()
     this.pmrem.dispose()
   }
 }

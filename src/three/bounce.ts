@@ -16,7 +16,7 @@ import { lampCode } from './lamps'
 import type { RoomLamps } from './lamps'
 import { middleOf } from './middles'
 
-/** A room's light probes, as shaders read them (three.js's own names). */
+/** A room's light probes, as shaders read them: from `probesMin` to `probesMax` there's a cell for each, the probe in its middle. */
 export interface Probes {
   probesSH: { value: THREE.Data3DTexture | THREE.Texture | null }
   probesMin: { value: THREE.Vector3 }
@@ -88,18 +88,21 @@ void main() {
     light += sunColor * s * (there ? textureGrad(sunShadow, vec3(p.xy, p.z - 0.0004), vec2(0.0), vec2(0.0)) : 1.0);
   }
   light += mix(below, above, 0.5 * n.y + 0.5);
-  light += getLightProbeGridIrradiance(vAt, n);
+  light += getLightProbeGridIrradiance(probesSH, probesMin, probesMax, probesResolution, vAt, n);
   outColor = vec4(vColor.rgb * light * 0.31831 * vColor.a + vGlow.rgb, vColor.a);
   // (Straight to the screen, as the plainest quality draws.)
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`
 
-/** three.js's own way of reading a grid of probes, whatever's been changed in it (see shaderPatches). */
-function probesCode() {
+/**
+ * three.js's own way of reading a grid of probes (its LightProbeGridWebGL lays them out), by itself: getLightProbeGridIrradiance,
+ * which is told the grid to read.
+ */
+export function probesCode() {
   const chunk = THREE.ShaderChunk.lightprobes_pars_fragment
-  const from = chunk.indexOf('vec3 getLightProbeGridIrradiance')
-  return chunk.slice(from, chunk.lastIndexOf('}') + 1)
+  const from = chunk.indexOf('vec3 getLightProbeGridIrradiance(')
+  return chunk.slice(from, chunk.indexOf('\n}', from) + 2)
 }
 
 /** What stays put, and what moves (doors, curtains). */

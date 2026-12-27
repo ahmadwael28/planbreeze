@@ -10,7 +10,8 @@ import { t } from '@/i18n'
 import * as THREE from 'three'
 import { GradientEquirectTexture, PhysicalCamera, WebGLPathTracer } from 'three-gpu-pathtracer'
 import { MeshBVH } from 'three-mesh-bvh'
-import type { SerializedBVH } from 'three-mesh-bvh'
+import type { BVHOptions } from 'three-mesh-bvh'
+import type { BvhAnswer, BvhJob } from './bvh.worker'
 import { GrainFilter, albedoMaterials, drawGuides } from './renderFilter'
 import type { Guides, Lens } from './renderFilter'
 import { TUNING, rememberSpeed, tracedSize } from './renderQuality'
@@ -216,6 +217,23 @@ const FIREFLY = 5
 /** How bright a picture's made (its metered brightness, see GrainFilter.brightness), before it's made brighter or darker. */
 const KEY = 0.2
 
+/** What's changed in the path tracer's program (see startRender): its lines, each there once, and what they become. */
+export const PATCHES: [string, string][] = [
+  ['state.transmissiveTraversals = transmissiveBounces;', '$& float glowSeen = 1.0; vec3 firstHit = vec3( 0.0 ); bool bounced = false;'],
+  [
+    'state.firstRay = i == 0 && state.transmissiveTraversals == transmissiveBounces;',
+    '$& if ( ! state.firstRay && ! bounced ) { firstHit = gl_FragColor.rgb; bounced = true; }',
+  ],
+  [
+    'gl_FragColor.rgb += ( surf.emission * state.throughputColor );',
+    'if ( glowSeen > 0.5 ) $& if ( surf.roughness > 0.25 || ( surf.metalness < 0.5 && surf.transmission < 0.5 ) ) glowSeen = 0.0;',
+  ],
+  [
+    'gl_FragColor.a *= opacity;',
+    `if ( bounced ) { vec3 rest = gl_FragColor.rgb - firstHit; float l = luminance( rest ); if ( l > ${FIREFLY.toFixed(1)} ) gl_FragColor.rgb = firstHit + rest * ( ${FIREFLY.toFixed(1)} / l ); } $&`,
+  ],
+]
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /**
@@ -250,22 +268,21 @@ function later(ms: number, fn: () => void): () => void {
 
 /**
  * The path tracer's BVH (what's where, for finding what each ray hits) built in a worker (see bvh.worker), so the page
- * keeps going while a big plan's made ready: three-mesh-bvh's own worker, sent the scene's triangles and sending back
- * its BVH, as its GenerateMeshBVHWorker does (whose worker a bundler can't find in the library itself).
+ * keeps going while a big plan's made ready: sent the scene's triangles, it sends them back with their BVH.
  */
 function bvhWorker() {
   const worker = new Worker(new URL('./bvh.worker.ts', import.meta.url), { type: 'module' })
   return {
-    generate(geometry: THREE.BufferGeometry, options: Record<string, unknown> & { onProgress?: (p: number) => void } = {}) {
+    generate(geometry: THREE.BufferGeometry, { onProgress, maxLeafTris = 1, ...options }: BVHOptions & { onProgress?: (p: number) => void; maxLeafTris?: number } = {}) {
       return new Promise<MeshBVH>((resolve, reject) => {
         worker.onerror = (e) => reject(new Error(e.message || 'The BVH worker failed'))
-        worker.onmessage = ({ data }: MessageEvent<{ error: unknown; serialized: SerializedBVH | null; position: Float32Array; progress: number }>) => {
-          if (data.error) return reject(data.error instanceof Error ? data.error : new Error(String(data.error)))
-          if (!data.serialized) return options.onProgress?.(data.progress)
-          const bvh = MeshBVH.deserialize(data.serialized, geometry, { setIndex: false })
+        worker.onmessage = ({ data }: MessageEvent<BvhAnswer>) => {
+          if ('error' in data) return reject(new Error(data.error))
+          if ('progress' in data) return onProgress?.(data.progress)
+          const bvh = MeshBVH.deserialize(data.bvh, geometry, { setIndex: false })
           // The triangles went to the worker (and came back): its copies are the geometry's now.
           Object.assign(geometry.attributes.position, { array: data.position })
-          const index = data.serialized.index
+          const { index } = data.bvh
           if (index) {
             if (geometry.index) Object.assign(geometry.index, { array: index })
             else geometry.setIndex(new THREE.BufferAttribute(index, 1, false))
@@ -273,12 +290,15 @@ function bvhWorker() {
           geometry.boundingBox = bvh.getBoundingBox(new THREE.Box3())
           resolve(bvh)
         }
-        const index = geometry.index ? geometry.index.array : null
-        const position = geometry.attributes.position.array
-        worker.postMessage(
-          { index, position, options: { ...options, onProgress: null, includedProgressCallback: !!options.onProgress, groups: [...geometry.groups] } },
-          [position.buffer, ...(index ? [index.buffer] : [])] as Transferable[],
-        )
+        const job: BvhJob = {
+          position: geometry.attributes.position.array as Float32Array,
+          normalized: geometry.attributes.position.normalized,
+          index: (geometry.index?.array as Uint32Array | undefined) ?? null,
+          groups: geometry.groups.map((g) => ({ ...g })),
+          // The path tracer asks for one triangle at the end of each branch (quickest to trace), by the name that used to have.
+          options: { targetLeafSize: maxLeafTris, ...options },
+        }
+        worker.postMessage(job, [job.position.buffer, ...(job.index ? [job.index.buffer] : [])] as Transferable[])
       })
     },
     dispose: () => worker.terminate(),
@@ -359,23 +379,8 @@ export async function startRender(opts: RenderOptions): Promise<RenderJob> {
   // its first bounce is kept to FIREFLY: one that finds something small and bright by a fluke can bring back a
   // thousand times what the rest do, a speck no number of samples hides.
   const program = (tracer as unknown as { _pathTracer?: { material?: THREE.ShaderMaterial } })._pathTracer?.material
-  const patches: [string, string][] = [
-    ['state.transmissiveTraversals = transmissiveBounces;', '$& float glowSeen = 1.0; vec3 firstHit = vec3( 0.0 ); bool bounced = false;'],
-    [
-      'state.firstRay = i == 0 && state.transmissiveTraversals == transmissiveBounces;',
-      '$& if ( ! state.firstRay && ! bounced ) { firstHit = gl_FragColor.rgb; bounced = true; }',
-    ],
-    [
-      'gl_FragColor.rgb += ( surf.emission * state.throughputColor );',
-      'if ( glowSeen > 0.5 ) $& if ( surf.roughness > 0.25 || ( surf.metalness < 0.5 && surf.transmission < 0.5 ) ) glowSeen = 0.0;',
-    ],
-    [
-      'gl_FragColor.a *= opacity;',
-      `if ( bounced ) { vec3 rest = gl_FragColor.rgb - firstHit; float l = luminance( rest ); if ( l > ${FIREFLY.toFixed(1)} ) gl_FragColor.rgb = firstHit + rest * ( ${FIREFLY.toFixed(1)} / l ); } $&`,
-    ],
-  ]
-  if (program && patches.every(([m]) => program.fragmentShader.split(m).length === 2)) {
-    for (const [m, r] of patches) program.fragmentShader = program.fragmentShader.replace(m, r)
+  if (program && PATCHES.every(([m]) => program.fragmentShader.split(m).length === 2)) {
+    for (const [m, r] of PATCHES) program.fragmentShader = program.fragmentShader.replace(m, r)
     program.needsUpdate = true
   }
   // A tile at a time, each small enough to take the GPU a moment (see gpuDone), so the page keeps being drawn too.
