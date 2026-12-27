@@ -153,6 +153,8 @@ export class Mirrors {
     cam.near = this.camera.near
     cam.far = this.camera.far
     cam.projectionMatrix.copy(this.camera.projectionMatrix)
+    // (Seen in the mirror, left and right change places: so does a picture whose middle isn't straight ahead.)
+    cam.projectionMatrix.elements[8] *= -1
     cam.updateMatrixWorld()
     const m = s.material.uniforms.m.value as THREE.Matrix4
     m.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(cam.projectionMatrix).multiply(cam.matrixWorldInverse)

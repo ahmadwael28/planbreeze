@@ -1,5 +1,5 @@
 import { t } from '@/i18n'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent as RPointerEvent } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
@@ -69,6 +69,9 @@ interface Ctx {
    */
   inset: number
   insetNow: number
+  /** The same for its left side (px: the lighting panel over it), the view being moved to the right. */
+  aside: number
+  asideNow: number
   renderer: THREE.WebGLRenderer
   scene: THREE.Scene
   world: THREE.Group
@@ -449,16 +452,26 @@ function applyLens(ctx: Ctx) {
   ctx.dirty = true
 }
 
+/** The most of the view's width to count as covered by the lighting panel: beyond it (a narrow window), it's let be. */
+const MOST_ASIDE = 0.5
+
 /**
  * Where the bottom of the view is covered (a sheet over it), the picture moves up by half that (its lens shifted, the
- * camera staying where it is), so what it's centred on, and turned about, shows in the middle of the rest of it.
+ * camera staying where it is), so what it's centred on, and turned about, shows in the middle of the rest of it. The
+ * same to the right, of the lighting panel over its left: walking straight ahead goes to the middle of what's seen, not
+ * to one side of it, which feels like drifting that way.
  */
 function applyInset(ctx: Ctx) {
   const { clientWidth: w, clientHeight: h } = ctx.renderer.domElement
-  if (ctx.insetNow > 0.5 && w && h) ctx.camera.setViewOffset(w, h, 0, ctx.insetNow / 2, w, h)
+  const right = Math.min(ctx.asideNow, w * MOST_ASIDE) / 2
+  const up = ctx.insetNow / 2
+  if ((right > 0.25 || up > 0.25) && w && h) ctx.camera.setViewOffset(w, h, -right, up, w, h)
   else ctx.camera.clearViewOffset()
   ctx.dirty = true
 }
+
+/** Ease `now` to `to` (px), in this many seconds. */
+const eased = (now: number, to: number, dt: number) => (Math.abs(to - now) < 0.5 ? to : now + (to - now) * Math.min(1, dt * 9))
 
 const _p = new THREE.Vector3()
 const _ray = new THREE.Raycaster()
@@ -521,20 +534,17 @@ function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, cl
   )
 }
 
-/**
- * How much of the picture to count on, across, for something in the middle of it to be seen beside the lighting panel
- * (which is over the picture, at one side): all of it with the panel put away.
- */
-function besidePanel(canvas: HTMLElement): number {
-  const panel = document.querySelector('[data-lights-open]')?.getBoundingClientRect()
-  const view = canvas.getBoundingClientRect()
-  if (!panel || !view.width) return 1
-  const covered = Math.max(0, Math.min(panel.right, view.right) - Math.max(panel.left, view.left)) / view.width
-  return Math.max(0.5, Math.min(1, (1 - 2 * covered) / FILL))
+/** How much of the picture is seen beside the lighting panel, across: all of it (1) with the panel put away. */
+function besidePanel(ctx: Ctx): number {
+  const w = ctx.renderer.domElement.clientWidth
+  return w ? 1 - Math.min(ctx.aside / w, MOST_ASIDE) : 1
 }
 
-/** Switches, light colors and time of day. */
-const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onInside: () => void; onCover: (px: number) => void }) {
+/**
+ * Switches, light colors and time of day. It says how much of the view it covers (px): of the bottom, as a sheet
+ * (`onCover`), or of the left side (`onAside`).
+ */
+const LightingPanel = memo(function LightingPanel({ onInside, onCover, onAside }: { onInside: () => void; onCover: (px: number) => void; onAside: (px: number) => void }) {
   const floor = useFloor()
   const states = useEditor((s) => s.lightStates)
   const setAllLights = useEditor((s) => s.setAllLights)
@@ -547,6 +557,11 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
   useEffect(() => {
     if (!open) onCover(0)
   }, [open, onCover])
+  const beside = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = open && !phone ? beside.current : null
+    onAside(el ? el.offsetLeft + el.offsetWidth : 0)
+  }, [open, phone, onAside])
 
   // Which rooms' switches are unfolded (as they were left, while the plan's open).
   const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
@@ -633,7 +648,7 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
     <div
       className="absolute top-3 left-3 z-10 flex max-h-[calc(100%-6rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-xl border bg-background/95 shadow-lg backdrop-blur"
       data-tour="lights3d"
-      data-lights-open
+      ref={beside}
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="flex items-center gap-2 text-sm font-semibold">
@@ -691,6 +706,8 @@ const LightingPanel = memo(function LightingPanel({ onInside, onCover }: { onIns
 export default function Viewer3D() {
   const hostRef = useRef<HTMLDivElement>(null)
   const ctxRef = useRef<Ctx | null>(null)
+  /** How much of its left side the lighting panel covers (px). */
+  const aside = useRef(0)
   const project = useEditor((s) => s.project)
   const floorId = useEditor((s) => s.floorId)
   const selection = useEditor((s) => s.selection)
@@ -777,6 +794,9 @@ export default function Viewer3D() {
       movedAt: 0,
       inset: 0,
       insetNow: 0,
+      // (The panel's there from the start.)
+      aside: aside.current,
+      asideNow: aside.current,
       walking: false,
       onWalking: () => {},
     }
@@ -905,9 +925,10 @@ export default function Viewer3D() {
       if (moving && ctx.dirty) stage.moved(Math.min(dt * 1000, 200))
       if (stage.ease(moving)) ctx.dirty = true
       // A sheet coming up over the bottom of the view, or going: the view eases up above it, or back.
-      if (ctx.insetNow !== ctx.inset) {
-        const d = ctx.inset - ctx.insetNow
-        ctx.insetNow = Math.abs(d) < 0.5 ? ctx.inset : ctx.insetNow + d * Math.min(1, dt * 9)
+      // Or the panel beside it.
+      if (ctx.insetNow !== ctx.inset || ctx.asideNow !== ctx.aside) {
+        ctx.insetNow = eased(ctx.insetNow, ctx.inset, dt)
+        ctx.asideNow = eased(ctx.asideNow, ctx.aside, dt)
         applyInset(ctx)
       }
       if (ctx.dirty || stage.busy) {
@@ -965,7 +986,9 @@ export default function Viewer3D() {
       const size = box.getSize(new THREE.Vector3())
       const radius = Math.max(size.x, size.z, size.y) * 0.75 + 1
       const fov = (ctx.camera.fov * Math.PI) / 180
-      const distance = radius / Math.sin(fov / 2)
+      // All of it, in a narrow view too (or one the lighting panel leaves little of).
+      const across = Math.atan(Math.tan(fov / 2) * ctx.camera.aspect * besidePanel(ctx))
+      const distance = Math.max(radius / Math.sin(fov / 2), (mode === 'top' ? size.x : Math.hypot(size.x, size.z)) / 2 / Math.sin(across))
       target.set(center.x, mode === 'top' ? 0 : size.y * 0.25, center.z)
       if (mode === 'top') pos.set(center.x, distance, center.z + 0.01)
       else pos.set(center.x + distance * 0.45, distance * 0.62, center.z + distance * 0.65)
@@ -1166,7 +1189,7 @@ export default function Viewer3D() {
       const base = floorBase(st.project, floor.id)
       const at = (p: { x: number; y: number; h: number }) => new THREE.Vector3(p.x, base + p.h, p.y).multiplyScalar(WORLD_SCALE)
       const v = Math.tan(THREE.MathUtils.degToRad(verticalFov(ctx.lens, ctx.camera.aspect)) / 2)
-      const seen = itemView(sym, floor, { h: v * ctx.camera.aspect * besidePanel(ctx.renderer.domElement), v }, st.doorsClosed)
+      const seen = itemView(sym, floor, { h: v * ctx.camera.aspect * Math.min(1, besidePanel(ctx) / FILL), v }, st.doorsClosed)
       let [eye, look] = seen ? [at(seen.eye), at(seen.look)] : []
       if (!eye || !look) {
         // A light all round a room's ceiling: from the room's own viewpoint, up at it.
@@ -1312,6 +1335,12 @@ export default function Viewer3D() {
     ctx.inset = px > 0 ? Math.min(r.height * 0.75, Math.max(0, px - (window.innerHeight - r.bottom))) : 0
   }, [])
 
+  // What covers its left side (the lighting panel, open): it centres itself beside that.
+  const besideIt = useCallback((px: number) => {
+    aside.current = px
+    if (ctxRef.current) ctxRef.current.aside = px
+  }, [])
+
   const goInside = useCallback(() => {
     exitTour()
     walkInside()
@@ -1452,7 +1481,7 @@ export default function Viewer3D() {
         </div>
       )}
       {tour && <ViewpointMarkers points={viewpoints} onGo={goTo} register={registerMarker} />}
-      <LightingPanel onCover={cover} onInside={goInside} />
+      <LightingPanel onCover={cover} onAside={besideIt} onInside={goInside} />
       <div className="absolute top-3 right-3 flex items-center gap-1.5 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur" data-tour="camera3d">
         {floorCount > 1 && (
           <Select value={filter} onValueChange={(v) => setSettings({ floors3d: v as FloorFilter })}>
