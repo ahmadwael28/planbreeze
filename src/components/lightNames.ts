@@ -1,6 +1,7 @@
 /** What lights are called, in the panels and lists they're in. */
 import { t } from '@/i18n'
 import { styleOf, SYMBOL_MAP, vanityLight, vanityUnderlit } from '@/model/symbols'
+import { dressingOf } from '@/model/fitted'
 import { hasToiletCabinet } from '@/model/toilet'
 import type { PlanSymbol } from '@/model/types'
 
@@ -21,6 +22,16 @@ export function builtInLight(sym: PlanSymbol): string | undefined {
       return styleOf(sym) === 'hollywood' ? t('Bulbs lit') : t('Mirror light')
     case 'bath-vanity':
       return sym.led && vanityLight(sym) === 'none' && vanityUnderlit(sym) ? t('Light under the unit') : t('Mirror light')
+    case 'dressing-corner': {
+      const { mirror } = dressingOf(sym)
+      return !mirror ? undefined : mirror.light === 'bulbs' ? t('Bulbs lit') : t('Mirror light')
+    }
+    case 'tv-desk':
+      return t('Lines of light')
+    case 'nightstand':
+      return styleOf(sym) === 'pedestal' ? undefined : t('Light under it')
+    case 'wall-panel':
+      return t('Lines of light')
     case 'display-cabinet':
     case 'sideboard':
     case 'coffee-corner':

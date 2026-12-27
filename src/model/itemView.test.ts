@@ -110,6 +110,17 @@ describe('looking at an item', () => {
     expect(pointInPolygon(itemView(tree, plan(r, tree), lens)!.eye, r.points)).toBe(false)
   })
 
+  it('takes in all of a panelling, up its wall, and a TV unit with its back', () => {
+    const r = room(500, 500)
+    const panel = item('wall-panel', 250, 5, { width: 300, depth: 10, height: 240 })
+    const seen = itemView(panel, plan(r, panel), lens)!
+    // Looked at half way up it, from far enough for 300 cm across to fit.
+    expect(seen.look.h).toBe(120)
+    expect(seen.eye.y).toBeGreaterThan(200)
+    const unit = item('tv-desk', 250, 35, { width: 294, depth: 70, height: 75 })
+    expect(itemView(unit, plan(r, unit), lens)!.look.h).toBe(62.5)
+  })
+
   it('is quick in a big room full of things', () => {
     const r = room(1200, 900)
     const all = Array.from({ length: 80 }, (_, i) => item(i % 3 ? 'armchair' : 'wardrobe', 60 + (i % 12) * 95, 60 + Math.floor(i / 12) * 120))

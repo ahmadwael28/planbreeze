@@ -2,6 +2,7 @@
  * People in the plan, to judge sizes by: how tall and broad they are, and whether they stand, sit or lie down. Seats
  * and beds take them at the right height, facing the right way (the plan's sizes are in cm).
  */
+import { dressingBuilt, mediaBuilt } from './fitted'
 import { itemFrame } from './placement'
 import { frameOf, islandStools, OUTFITS, SKIN_TONES, SOFA, seatsAlong } from './symbols'
 import type { PlanSymbol, Point } from './types'
@@ -37,6 +38,8 @@ const HOLDS: Record<string, { name: string; sit?: number | 'top'; lie?: number |
   'bed-single': { name: 'bed', sit: 'top', lie: 'top' },
   toilet: { name: 'toilet', sit: 44 },
   'dressing-table': { name: 'dressing table stool', sit: 46 },
+  'dressing-corner': { name: 'dressing table stool', sit: 46 },
+  'tv-desk': { name: 'desk chair', sit: 49 },
   'kitchen-island': { name: 'island stool', sit: 66 },
 }
 
@@ -73,6 +76,14 @@ function settle(item: PlanSymbol, pose: 'sit' | 'lie', l: Point, face: Point, H:
       // On its stool, facing the mirror, knees under the table.
       if (item.stool === false) return null
       return { at: { x: 0, y: d / 2 + 6 + 14 - D / 2 }, dir: { x: 0, y: -1 } }
+    case 'dressing-corner': {
+      const { stool } = dressingBuilt(item)
+      return stool ? { at: { x: stool.x + 14 - D / 2, y: stool.z }, dir: { x: -1, y: 0 } } : null
+    }
+    case 'tv-desk': {
+      const { desk } = mediaBuilt(item)
+      return desk?.chair ? { at: { x: desk.x, y: d / 2 + 17 + 14 - D / 2 }, dir: { x: 0, y: -1 } } : null
+    }
     case 'kitchen-island':
       // On the nearest stool along its seating side, facing the island.
       if (item.stool === false) return null

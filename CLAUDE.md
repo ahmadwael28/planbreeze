@@ -32,6 +32,15 @@ Everything's properties are shown as an `Inspector` with `Panel`s (`src/componen
 - **What's usually the same all over** (skirting, thresholds) has a button in its panel that puts it everywhere, shown only while somewhere differs (`TrimProps.tsx`).
 - **Reuse panel ids across items** (`size`, `look`, `light`, `place`, `options`), so an open or closed panel stays that way from one item to the next.
 
+## Joinery: one model each, read by all
+
+Panelling (`model/panelling.ts`), what stands by the bed (`model/bedside.ts`), and the corner dressing table and TV unit with a desk (`model/fitted.ts`) are each worked out once, in the model: the 3D view, the plan, the size limits and the takeoff all build from `panelBuilt` and `fittedBuilt`. A new option goes in there, and never into only one of them.
+- **What it's made of and how its fronts look** comes from `model/joinery.ts` (`FACES`, `STUFF_KINDS`, `HANDLES`, `BASES`, on top of the app's own woods, paints, stones, metals and slats), and is picked with `JoineryProps.tsx`. Don't add another list of any of them.
+- **What's as usual is left out of the item**, so plans from before are as they were. The usual is in the model (`DRESSING_USUAL`, `MEDIA_USUAL`…), read through `dressingOf`, `mediaOf` and so on, which also keep each choice within what fits.
+- **A ready-made look** (`PANEL_LOOKS`, `DRESSING_LOOKS`, `MEDIA_LOOKS`…) sets how it looks all at once and never its sizes (but for how thick panelling is and how high it goes). `lookOf` says which one an item has. Its picture is drawn from the model (`PanelPicture`, `FittedPicture`), so it follows by itself.
+- **What's against panelling stands off the wall by it, what hangs there is on its face**: `standClear` moves furniture as panelling's put up or taken down, and `seated` gives the plan's drawing and the 3D view a floor with it there, what's saved unchanged. An item that hangs on walls needs nothing more; one that never goes there is in `NOT_ON`.
+- **Bed wall and TV wall in the library are presets**: placed, they're a `wall-panel`.
+
 ## Lengths and room shapes
 
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.

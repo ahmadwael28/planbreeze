@@ -5,9 +5,10 @@
  */
 import { finishOf } from './finishes'
 import { metalOf } from './metals'
-import { symbolPose } from './project'
+import { roomAcross, symbolPose } from './project'
 import { SYMBOL_MAP, WORKTOPS } from './symbols'
 import { wallFaces } from './doors'
+import { inwardNormal, signedArea } from './geometry'
 import type { Floor, PlanSymbol, Room, Threshold, ThresholdKind } from './types'
 import { usualFloor } from './usualFloor'
 
@@ -60,12 +61,29 @@ export function thresholdMaterial(th: Threshold): string | undefined {
   return th.kind === 'floor' ? undefined : metalOf(th.metal).name
 }
 
-/** The two halves of a doorway's floor: which room's floor goes on into each (where there's no room, the other's), and the room it's in. */
-export function doorwaySides(sym: PlanSymbol, floor: Floor): { face: 1 | -1; room?: Room; floorOf: Room }[] {
+/**
+ * The two halves of a doorway's floor: which room's floor goes on into each (where there's no room, the other's), the room
+ * it's in, and how far it reaches from the middle of the wall: right up to that room's own floor, however far apart the
+ * two rooms are drawn.
+ */
+export function doorwaySides(sym: PlanSymbol, floor: Floor): { face: 1 | -1; room?: Room; floorOf: Room; reach: number }[] {
   const faces = wallFaces(sym, floor)
   const any = faces.find((f) => f.room)?.room
-  return any ? faces.map(({ face, room }) => ({ face, room, floorOf: room ?? any })) : []
+  if (!any) return []
+  const pose = symbolPose(sym, floor.rooms)
+  const half = (pose.wallThickness ?? sym.depth) / 2
+  return faces.map(({ face, room }) => ({ face, room, floorOf: room ?? any, reach: face === 1 ? half : beyond(sym, floor, pose, half) }))
 }
 
-/** How deep a doorway is (as thick as its wall is, cm). */
-export const doorwayDepth = (sym: PlanSymbol, floor: Floor) => symbolPose(sym, floor.rooms).wallThickness ?? sym.depth
+/** From the middle of a doorway's wall to the floor of the room on the other side (or the wall's face, with none there). */
+function beyond(sym: PlanSymbol, floor: Floor, pose: { x: number; y: number }, half: number) {
+  const home = floor.rooms.find((r) => r.id === sym.wall?.roomId)
+  if (!home || !sym.wall) return half
+  const pts = home.points
+  const inward = inwardNormal(pts[sym.wall.edge], pts[(sym.wall.edge + 1) % pts.length], signedArea(pts))
+  const across = roomAcross(home, { x: pose.x + inward.x * half, y: pose.y + inward.y * half }, inward, floor.rooms)
+  return across ? across.gap - half : half
+}
+
+/** How deep a doorway's floor is: from one room's to the other's (cm). */
+export const doorwayDepth = (sym: PlanSymbol, floor: Floor) => Math.max(0, doorwaySides(sym, floor).reduce((d, s) => d + s.reach, 0))

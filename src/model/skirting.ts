@@ -7,6 +7,7 @@ import { FINISHES, finishOf, startsAtFloor, wallSurfaceAt } from './finishes'
 import { add, dist, dot, mul, signedArea, sub } from './geometry'
 import { metalOf } from './metals'
 import type { Metal } from './metals'
+import { panelBuilt, panelPoint, panels } from './panelling'
 import { houseRuns, isOutdoor } from './project'
 import { WORKTOPS } from './symbols'
 import type { Worktop } from './symbols'
@@ -84,7 +85,21 @@ export interface SkirtRun {
   round: [boolean, boolean]
 }
 
-/** Where a room's skirting runs: along its walls but where they're tiled (or slatted) down to the floor, broken at doorways. On a balcony, along the building's. */
+/** The stretches of a wall that panelling comes down to the floor in front of. */
+const coveredBy = (floor: Floor) => {
+  const list = panels(floor).flatMap((p) => {
+    const b = panelBuilt(p, floor)
+    const at = panelPoint(p, floor)
+    return b.parts.flatMap((r) => r.pieces.filter((q) => q.y0 < 1).map((q) => ({ room: b.room?.id, a: at(q.x0, 0), b: at(q.x1, 0) })))
+  })
+  return (room: Room, a: Point, dir: Point, inward: Point) =>
+    list
+      .filter((c) => c.room === room.id && Math.abs(dot(sub(c.a, a), inward)) < 3 && Math.abs(dot(sub(c.b, a), inward)) < 3)
+      .map((c) => [dot(sub(c.a, a), dir), dot(sub(c.b, a), dir)].sort((p, q) => p - q))
+      .map(([s1, s2]) => ({ s1, s2 }))
+}
+
+/** Where a room's skirting runs: along its walls but where they're tiled (or slatted) down to the floor, broken at doorways and panelling. On a balcony, along the building's. */
 export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wallOpenings(floor)): SkirtRun[] {
   const pts = room.points
   if (pts.length < 3) return []
@@ -98,6 +113,7 @@ export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wal
     ? houseRuns(room, floor.rooms).map((r) => ({ edge: r.edge, a: r.a, dir: r.dir, inward: r.inward, s1: 0, s2: dist(r.a, r.b), t: r.t }))
     : roomFaces(room, floor.rooms).filter((f) => !startsAtFloor(wallSurfaceAt(room, f.edge)))
   const out: SkirtRun[] = []
+  const covered = coveredBy(floor)
   for (const f of faces) {
     if (f.s2 - f.s1 < 5) continue
     const piece = (s1: number, s2: number) => {
@@ -107,8 +123,10 @@ export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wal
       out.push({ a, b, inward: f.inward, edge: f.edge, from: f.a, dir: f.dir, s1, s2, round: [turns(a), turns(b)] })
     }
     let cur = f.s1
-    for (const c of cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2)) {
-      if (c.bottom > 1) continue // windows don't reach the floor
+    // What it's broken at: doorways (windows don't reach the floor), and panelling down to the floor.
+    const gaps = [...cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2).filter((c) => c.bottom <= 1), ...covered(room, f.a, f.dir, f.inward)].sort((p, q) => p.s1 - q.s1)
+    for (const c of gaps) {
+      if (c.s1 >= f.s2) break
       piece(cur, c.s1)
       cur = Math.max(cur, c.s2)
     }

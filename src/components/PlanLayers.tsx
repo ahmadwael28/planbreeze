@@ -21,6 +21,10 @@ import { cellRect, hasMix, parseKey, tileGrid, tileIndex, tileStyle } from '@/mo
 import { ceilingLight, ceilingRoom, ceilingZones, coveRuns, lightHex, nearestOnStrip, onCeilingJoin, pocketWidth, SHADOW_GAP, WIRE_COLORS } from '@/model/lighting'
 import { dimensionPoints, isOpen, isOutdoor, railingRuns, roomOuter, symbolPose } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
+import { FITTED, fittedBuilt } from '@/model/fitted'
+import type { Fitted } from '@/model/fitted'
+import { PANEL, panelBuilt, seated } from '@/model/panelling'
+import type { PanelBuilt } from '@/model/panelling'
 import { bottomUp } from '@/model/stacking'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { shortSwitchLabel, switchRoom } from '@/model/switches'
@@ -70,6 +74,8 @@ const SymbolGraphic = memo(function SymbolGraphic({
   faded,
   columns,
   edges,
+  panel,
+  fitted,
 }: {
   sym: PlanSymbol
   rooms: Room[]
@@ -83,6 +89,10 @@ const SymbolGraphic = memo(function SymbolGraphic({
    * goes through to what's under it.
    */
   edges?: boolean
+  /** For wall panelling: its pieces, as they're built. */
+  panel?: PanelBuilt
+  /** For furniture built to fit: what's built, round the columns there. */
+  fitted?: Fitted
 }) {
   const def = SYMBOL_MAP.get(sym.type)
   const pose = symbolPose(sym, rooms)
@@ -116,7 +126,7 @@ const SymbolGraphic = memo(function SymbolGraphic({
             return def.render(sym.width, depth, theme, seenSym, { glass: showerRuns(sym, seenSym.screens!, columns ?? []), columns: columnBoxes(sym, columns ?? []) })
           })()
         ) : (
-          def.render(sym.width, depth, theme, sym)
+          def.render(sym.width, depth, theme, sym, (panel || fitted) && { panel, fitted })
         )
       ) : (
         <rect x={-sym.width / 2} y={-depth / 2} width={sym.width} height={depth} fill="#f87171" />
@@ -746,7 +756,7 @@ export function DimensionGraphic({
 }
 
 export function PlanLayers({
-  floor,
+  floor: planned,
   units,
   theme,
   scale,
@@ -765,12 +775,14 @@ export function PlanLayers({
   if (ghost) {
     return (
       <g pointerEvents="none" opacity={0.35}>
-        {floor.rooms.map((r) => (
+        {planned.rooms.map((r) => (
           <path key={r.id} d={wallPath(r)} fill={theme.ghost} fillRule="evenodd" />
         ))}
       </g>
     )
   }
+  // (What hangs on a wall with panelling on it, on its face.)
+  const floor = seated(planned)
   const lighting = layer === 'lighting'
   const fadedSet = new Set(faded)
   const fade = (s: PlanSymbol) => fadedSet.has(SYMBOL_MAP.get(s.type)?.category ?? '')
@@ -840,7 +852,7 @@ export function PlanLayers({
       </g>
       <g opacity={lighting ? 0.22 : 1} pointerEvents={lighting ? 'none' : undefined}>
         {furniture.map((s) => (
-          <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} columns={s.type === 'shower' ? columns : undefined} />
+          <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} columns={s.type === 'shower' ? columns : undefined} panel={s.type === PANEL ? panelBuilt(s, floor) : undefined} fitted={FITTED.has(s.type) ? fittedBuilt(s, floor) : undefined} />
         ))}
       </g>
       {/* In the ceiling plan, beams under the gypsum boxes and wall items, all of each one pickable (the furniture's faded). */}

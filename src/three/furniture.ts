@@ -37,6 +37,10 @@ import { figure } from './person'
 import type { Stuff } from './person'
 import { bent, cover, cushion, drapery, leaf, pillow, piping, taper, tube } from './shapes'
 import type { CushionLook } from './shapes'
+import { bedside, headboard, stuffMat } from './joinery'
+import { bedsideOf, headPieces, hasLamp, BED_HEAD } from '@/model/bedside'
+import { stuffOf } from '@/model/joinery'
+import { HEADS } from '@/model/panelling'
 import { middleOf as middleOfLeaf, onSide, sorted } from './sides'
 import type { Sides } from './sides'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -123,7 +127,7 @@ export const COLORS = {
   books: ['#84463a', '#3d4d61', '#5c6b5c', '#b3966a', '#d9d1c1', '#42474d', '#e4dfd4', '#6f7f7c'],
 }
 
-export type Finish = 'matte' | 'plaster' | 'fabric' | 'knit' | 'wood' | 'satin' | 'gloss' | 'metal' | 'brushed' | 'chrome' | 'leaf' | 'ceramic' | 'cloth' | 'screen' | 'plastic'
+export type Finish = 'matte' | 'plaster' | 'fabric' | 'knit' | 'wood' | 'veneer' | 'satin' | 'gloss' | 'metal' | 'brushed' | 'chrome' | 'leaf' | 'ceramic' | 'cloth' | 'screen' | 'plastic'
 
 interface FinishLook {
   roughness: number
@@ -133,6 +137,8 @@ interface FinishLook {
   feel?: Feel
   /** Cloth's soft bright edge, how strong. */
   sheen?: number
+  /** How much of its feel's relief it has (all of it where left out). */
+  relief?: number
   /** A clear coat over it (lacquer, glaze), how strong. */
   coat?: number
 }
@@ -143,6 +149,8 @@ const FINISHES: Record<Finish, FinishLook> = {
   fabric: { roughness: 0.95, metalness: 0, feel: 'weave', sheen: 0.35 },
   knit: { roughness: 1, metalness: 0, feel: 'knit', sheen: 0.45 },
   wood: { roughness: 0.52, metalness: 0, feel: 'wood' },
+  // Sanded and lacquered: its grain seen, hardly felt.
+  veneer: { roughness: 0.6, metalness: 0, feel: 'wood', relief: 0.35 },
   satin: { roughness: 0.42, metalness: 0, feel: 'lacquer' },
   gloss: { roughness: 0.12, metalness: 0 },
   metal: { roughness: 0.34, metalness: 1 },
@@ -194,6 +202,7 @@ export class Materials {
       m.roughness = f.roughness
       m.metalness = f.metalness
       if (f.feel) dress(m, f.feel)
+      if (f.relief) m.normalScale.multiplyScalar(f.relief)
       // Metal's own color is what it reflects: as dark as it's drawn elsewhere, it'd look black.
       if (f.metalness === 1) m.color.lerp(new THREE.Color('#ffffff'), 0.18)
       if (f.double) m.side = THREE.DoubleSide
@@ -271,9 +280,9 @@ export class Materials {
 // ---------------------------------------------------------------------------
 // Primitives. Each returns a mesh whose bottom sits at `y`, centered on (x, z).
 
-type Mat = THREE.Material
+export type Mat = THREE.Material
 
-function mesh(geo: THREE.BufferGeometry, mat: Mat) {
+export function mesh(geo: THREE.BufferGeometry, mat: Mat) {
   const m = new THREE.Mesh(geo, mat)
   m.castShadow = true
   m.receiveShadow = true
@@ -344,7 +353,7 @@ function easedBox(w: number, h: number, d: number, r: number) {
 }
 
 /** Box with softened edges (cushions, cabinets, ceramics). */
-function rbox(w: number, h: number, d: number, r: number, x: number, y: number, z: number, mat: Mat) {
+export function rbox(w: number, h: number, d: number, r: number, x: number, y: number, z: number, mat: Mat) {
   const radius = Math.max(0.05, Math.min(r, w / 2 - 0.05, h / 2 - 0.05, d / 2 - 0.05))
   const m = mesh(new RoundedBoxGeometry(w, h, d, radius > 1.2 ? 4 : 2, radius), mat)
   m.position.set(x, y + h / 2, z)
@@ -359,14 +368,14 @@ export function cylinder(r: number, h: number, x: number, y: number, z: number, 
 }
 
 /** A shape made round its own middle (see shapes), put with that at (x, y, z). */
-function part(geo: THREE.BufferGeometry, x: number, y: number, z: number, mat: Mat) {
+export function part(geo: THREE.BufferGeometry, x: number, y: number, z: number, mat: Mat) {
   const m = mesh(geo, mat)
   m.position.set(x, y, z)
   return m
 }
 
 /** A stuffed seat w × d, h thick, on `y`, corded along its edges. */
-function seatPad(g: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number, mat: Mat, look: CushionLook = {}) {
+export function seatPad(g: THREE.Group, w: number, h: number, d: number, x: number, y: number, z: number, mat: Mat, look: CushionLook = {}) {
   const round = look.round ?? 3.6
   g.add(part(cushion(w, h, d, { crown: 1.8, round, ...look }), x, y + h / 2, z, mat))
   for (const s of [-1, 1]) g.add(part(piping(w - round * 0.55, d - round * 0.55, round * 0.8), x, y + h / 2 + s * (h / 2 - round * 0.28), z, mat))
@@ -384,12 +393,12 @@ function throwPillow(size: number, x: number, y: number, z: number, mat: Mat, tu
 }
 
 /** Tapered round leg. */
-function leg(x: number, z: number, h: number, mat: Mat, rTop = 2, rBottom = 1.4) {
+export function leg(x: number, z: number, h: number, mat: Mat, rTop = 2, rBottom = 1.4) {
   return cylinder(rTop, h, x, 0, z, mat, 1, rBottom, 20)
 }
 
 /** Solid of revolution from a (radius, height) profile. */
-function lathe(profile: [number, number][], x: number, y: number, z: number, mat: Mat, segments = 48) {
+export function lathe(profile: [number, number][], x: number, y: number, z: number, mat: Mat, segments = 48) {
   const m = mesh(new THREE.LatheGeometry(profile.map(([r, h]) => new THREE.Vector2(r, h)), segments), mat)
   m.position.set(x, y, z)
   return m
@@ -644,7 +653,7 @@ function fixedPanel() {
 // People
 
 /** A rounded limb from a to b. */
-function limb(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: Mat, rEnd = r) {
+export function limb(a: THREE.Vector3, b: THREE.Vector3, r: number, mat: Mat, rEnd = r) {
   const dir = b.clone().sub(a)
   const len = dir.length()
   const m =
@@ -704,7 +713,7 @@ export function personModel(sym: PlanSymbol, mats: Materials, hl: boolean, on?: 
 // ---------------------------------------------------------------------------
 // Models
 
-interface Kit {
+export interface Kit {
   q: (color: string, finish?: Finish) => Mat
   glass: () => Mat
   /** Something that gives a little light of its own (a display), this strong. */
@@ -789,7 +798,7 @@ function coffeeTable(k: Kit, w: number, d: number, h: number) {
 }
 
 /** Books lying in a pile, the biggest first: each its size (cm) and color (of COLORS.books). */
-function books(k: Kit, g: THREE.Group, x: number, y: number, z: number, pile: [number, number, number, number][], turn = 0) {
+export function books(k: Kit, g: THREE.Group, x: number, y: number, z: number, pile: [number, number, number, number][], turn = 0) {
   const paper = k.q('#efe9dc', 'plaster')
   let at = y
   pile.forEach(([w, t, d, c], i) => {
@@ -1005,7 +1014,7 @@ function sofaTable(k: Kit, w: number, d: number, h: number) {
 }
 
 /** A table lamp `h` high, off: a turned ceramic foot, a stem and a linen shade, open at both ends. */
-function tableLamp(k: Kit, g: THREE.Group, x: number, y: number, z: number, h: number) {
+export function tableLamp(k: Kit, g: THREE.Group, x: number, y: number, z: number, h: number) {
   const s = h / 48
   g.add(lathe([[0, 0], [6.4 * s, 0], [6.6 * s, 0.8 * s], [3 * s, 2 * s], [5.8 * s, 7 * s], [7.4 * s, 13 * s], [5.6 * s, 19 * s], [2 * s, 24 * s], [1.5 * s, 25 * s], [0.1, 25 * s]], x, y, z, k.q('#b9b1a3', 'ceramic')))
   g.add(cylinder(0.6 * s, 10 * s, x, y + 25 * s, z, k.q('#b08d57', 'metal')))
@@ -1113,19 +1122,35 @@ function cornerSofa(k: Kit, w: number, d: number, h: number) {
   return g
 }
 
-/** A bed: an upholstered headboard and wooden frame, a mattress, a duvet hanging over its sides, pillows and a throw. */
-function bed(k: Kit, w: number, d: number, h: number, pillows: number) {
+/**
+ * A bed: an upholstered headboard and wooden frame, a mattress, a duvet hanging over its sides, pillows and a throw. Its
+ * frame on legs, a platform or upholstered; its headboard as chosen, or none (it's then right up against what's behind it).
+ */
+function bed(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, pillows: number) {
   const g = new THREE.Group()
-  const legH = 9
+  const style = styleOf(sym)
+  const chosen = sym.bed?.head
+  // How much further back it all is with no headboard behind it.
+  const up = chosen === false ? 7.5 : 0
+  const legH = style === 'rails' ? 9 : 6
   const frameTop = Math.max(legH + 14, h - 20)
-  const wood = k.q(COLORS.woodDark, 'wood')
-  // Side and end rails, and slats' worth of base between them.
-  for (const s of [-1, 1]) g.add(box(3, frameTop - legH, d - 9, s * (w / 2 - 1.5), legH, 4.5, wood))
-  g.add(box(w, frameTop - legH, 3, 0, legH, d / 2 - 1.5, wood))
-  g.add(box(w - 6, 4, d - 12, 0, frameTop - 8, 1, wood))
-  for (const [sx, sz] of CORNERS) g.add(part(taper(3.4, 3.4, 5.5, 5.5, legH), sx * (w / 2 - 6), 0, sz * (d / 2 - 7), wood))
+  const wood = sym.bed?.frame ? stuffMat(k, stuffOf(sym.bed.frame)) : style === 'platform' ? k.q('#b08a5c', 'veneer') : style === 'upholstered' ? k.q(COLORS.headboard, 'fabric') : k.q(COLORS.woodDark, 'wood')
+  if (style === 'rails') {
+    // Side and end rails, and slats' worth of base between them.
+    for (const s of [-1, 1]) g.add(box(3, frameTop - legH, d - 9 + up, s * (w / 2 - 1.5), legH, 4.5 - up / 2, wood))
+    g.add(box(w, frameTop - legH, 3, 0, legH, d / 2 - 1.5, wood))
+    g.add(box(w - 6, 4, d - 12 + up, 0, frameTop - 8, 1 - up / 2, wood))
+    for (const [sx, sz] of CORNERS) g.add(part(taper(3.4, 3.4, 5.5, 5.5, legH), sx * (w / 2 - 6), 0, sz * (d / 2 - 7), wood))
+  } else {
+    // A base all round, over a dark plinth set back under it, so it seems to float.
+    // (In from the duvet's edges, whose corners are round.)
+    const [bw, bd] = [w - 6, d - 3.5]
+    g.add(box(w - 28, legH, d - 24, 0, 0, -4, k.q('#1d1c1b', 'satin')))
+    if (style === 'platform') g.add(box(bw, frameTop - legH, bd, 0, legH, -1.75, wood))
+    else g.add(part(cushion(bw, frameTop - legH, bd, { round: 2.5, crown: 0.2, crease: 0.08, seed: 21 }), 0, (legH + frameTop) / 2, -1.75, wood))
+  }
   const linen = k.q(COLORS.white, 'cloth')
-  g.add(part(cushion(w - 5, h - frameTop + 5, d - 13, { round: 5, crown: 0.6, crease: 0.15 }), 0, frameTop - 5 + (h - frameTop + 5) / 2, 3, linen)) // mattress
+  g.add(part(cushion(w - 5, h - frameTop + 5, d - 13 + up, { round: 5, crown: 0.6, crease: 0.15 }), 0, frameTop - 5 + (h - frameTop + 5) / 2, 3 - up / 2, linen)) // mattress
   // The duvet, from under the pillows to over the end, its head folded back.
   const duvetD = Math.max(d * 0.5, d - 62)
   const hang = Math.min(26, h - legH - 8)
@@ -1138,15 +1163,22 @@ function bed(k: Kit, w: number, d: number, h: number, pillows: number) {
   const pw = (w - 12) / pillows
   for (let i = 0; i < pillows; i++) {
     const x = -w / 2 + 6 + pw * (i + 0.5)
-    const back = part(pillow(Math.min(pw - 2, 74), 18, 48, 3 + i), x, h + 18, -d / 2 + 21, linen)
+    const back = part(pillow(Math.min(pw - 2, 74), 18, 48, 3 + i), x, h + 18, -d / 2 + 21 - up, linen)
     back.rotation.x = 0.98
     g.add(back)
-    const front = part(pillow(Math.min(pw - 5, 68), 17, 44, 6 + i), x, h + 10.5, -d / 2 + 41, k.q(COLORS.sheet, 'cloth'))
+    const front = part(pillow(Math.min(pw - 5, 68), 17, 44, 6 + i), x, h + 10.5, -d / 2 + 41 - up, k.q(COLORS.sheet, 'cloth'))
     front.rotation.x = 0.5
     g.add(front)
   }
-  // The headboard: upholstered in upright panels.
+  if (chosen === false) return g
   const hw = w + 6
+  if (chosen && chosen !== true) {
+    const look = HEADS[chosen.look]
+    const stuff = stuffOf(chosen.stuff ?? (chosen.look === 'wood' ? (sym.bed?.frame ?? 'wood:#c09466') : 'fabric:#8b7f6f'))
+    headboard(k, g, { x0: -hw / 2, x1: hw / 2, y0: 0, y1: chosen.height ?? BED_HEAD.height, back: 0, out: look.out + (chosen.look === 'wood' ? 1 : 0), look: chosen.look, stuff, n: headPieces(chosen.look, hw) }, -d / 2)
+    return g
+  }
+  // The headboard: upholstered in upright panels.
   const n = Math.max(3, Math.round(hw / 24))
   const cloth = k.q(COLORS.headboard, 'fabric')
   g.add(box(hw, 108, 4, 0, 0, -d / 2 + 2, cloth))
@@ -1160,7 +1192,7 @@ const WOODS = new Set([COLORS.wood, COLORS.woodDark, COLORS.woodLight, COLORS.do
 const frontFinish = (color: string): Finish => (WOODS.has(color.toLowerCase()) ? 'wood' : 'satin')
 
 /** A round bar handle `len` long on two posts, its middle at (x, y), standing out from z: across, or upright. */
-function barHandle(k: Kit, g: THREE.Group, len: number, x: number, y: number, z: number, upright = false, metal: Mat = k.q('#c4c2bd', 'brushed'), r = 0.55) {
+export function barHandle(k: Kit, g: THREE.Group, len: number, x: number, y: number, z: number, upright = false, metal: Mat = k.q('#c4c2bd', 'brushed'), r = 0.55) {
   const out = 2.7
   const bar = mesh(new THREE.CapsuleGeometry(r, len - 2 * r, 5, 14), metal)
   if (!upright) bar.rotation.z = Math.PI / 2
@@ -1176,7 +1208,7 @@ function barHandle(k: Kit, g: THREE.Group, len: number, x: number, y: number, z:
 }
 
 /** A turned knob at (x, y), standing out from z. */
-function knob(k: Kit, g: THREE.Group, x: number, y: number, z: number, metal: Mat = k.q('#b08d57', 'metal')) {
+export function knob(k: Kit, g: THREE.Group, x: number, y: number, z: number, metal: Mat = k.q('#b08d57', 'metal')) {
   const m = lathe([[0.1, 0], [0.9, 0], [0.7, 0.3], [0.55, 1.1], [1.15, 1.7], [1.45, 2.2], [1.25, 2.7], [0.1, 2.9]], 0, 0, 0, metal, 24)
   m.rotation.x = Math.PI / 2
   m.position.set(x, y, z)
@@ -1205,13 +1237,16 @@ function front(
   else barHandle(k, g, Math.min(h * 0.4, 36), pullAt === 'side' ? x + side * (w / 2 - 4.5) : x, y + h / 2, hz, true)
 }
 
-function nightstand(k: Kit, w: number, d: number, h: number) {
+function nightstand(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  if (styleOf(sym) !== 'legs') return bedside(k, sym)
   const g = new THREE.Group()
   const legH = 12
-  const wood = k.q(COLORS.wood, 'wood')
+  const j = sym.joinery
+  const wood = j?.body ? stuffMat(k, bedsideOf(sym).body) : k.q(COLORS.wood, 'wood')
+  const topMat = j?.top ? stuffMat(k, bedsideOf(sym).topOf) : wood
   const t = 1.8
   // A case round two drawers set into it.
-  g.add(box(w, t, d, 0, h - t, 0, wood), box(w, t, d - 1, 0, legH, -0.5, wood), box(w - 2 * t, h - legH - 2 * t, t, 0, legH + t, -d / 2 + t / 2, wood))
+  g.add(box(w, t, d, 0, h - t, 0, topMat), box(w, t, d - 1, 0, legH, -0.5, wood), box(w - 2 * t, h - legH - 2 * t, t, 0, legH + t, -d / 2 + t / 2, wood))
   for (const s of [-1, 1]) g.add(box(t, h - legH - 2 * t, d - 1, s * (w / 2 - t / 2), legH + t, -0.5, wood))
   g.add(box(w - 2 * t, h - legH - 2 * t, 1, 0, legH + t, -2, k.q('#2a201a', 'matte')))
   for (const [sx, sz] of CORNERS) {
@@ -1221,8 +1256,8 @@ function nightstand(k: Kit, w: number, d: number, h: number) {
     g.add(l)
   }
   const dh = (h - legH - 2 * t) / 2
-  for (let i = 0; i < 2; i++) front(k, g, w - 2 * t - 0.6, dh - 0.5, 0, legH + t + 0.25 + i * dh, d / 2 - 1.6, COLORS.woodLight, 'knob')
-  tableLamp(k, g, w * 0.12, h, -d * 0.12, 42)
+  for (let i = 0; i < 2; i++) front(k, g, w - 2 * t - 0.6, dh - 0.5, 0, legH + t + 0.25 + i * dh, d / 2 - 1.6, j?.body ? bedsideOf(sym).body.hex : COLORS.woodLight, 'knob')
+  if (hasLamp(sym)) tableLamp(k, g, w * 0.12, h, -d * 0.12, 42)
   books(k, g, -w * 0.24, h, d * 0.16, [[15, 2.4, 10.5, 1], [13.5, 1.8, 10, 3]], 0.3)
   return g
 }
@@ -1654,7 +1689,7 @@ const haloMaps = new Map<string, THREE.Texture>()
  * The halo of light round a backlit mirror on the wall: w × h grown by `spread` all round, white where it's brightest
  * (just round the mirror), fading out from it.
  */
-function haloMap(shape: MirrorShape, w: number, h: number, spread: number) {
+export function haloMap(shape: MirrorShape, w: number, h: number, spread: number) {
   const key = `${shape}:${Math.round(w)}:${Math.round(h)}:${spread}`
   const known = haloMaps.get(key)
   if (known) return known
@@ -1826,6 +1861,12 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
       spots: [],
     }
   }
+  if (sym.type === 'nightstand') {
+    // Under it, up behind its front, lighting the floor.
+    const b = bedsideOf(sym)
+    const y = styleOf(sym) === 'legs' ? 11.4 : b.y0 - 0.4
+    return y > 1 ? { strips: [{ x: 0, y, z: styleOf(sym) === 'legs' ? 0 : -d / 2 + 6, len: w - 10, axis: 'x', candela: 1.6, reach: 130 }], spots: [] } : null
+  }
   if (sym.type === 'display-cabinet') {
     // Profiles up the front corners of the vitrine and along under its top.
     const y0 = Math.min(85, h * 0.42) + 2.5
@@ -1941,7 +1982,7 @@ function standingBook(k: Kit, w: number, h: number, d: number, color: string) {
 }
 
 /** A screen (TV or monitor) w × h from y, facing +z with its glass at z: a hair of a frame round dark glass, off. */
-function screen(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number) {
+export function screen(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number) {
   g.add(box(w, h, 1, x, y, z - 0.62, k.q('#161617', 'metal')))
   g.add(part(cushion(w * 0.86, h * 0.66, 3.4, { thin: 'z', round: 1.4, crown: 0, crease: 0 }), x, y + h * 0.42, z - 2.4, k.q('#1b1b1d', 'plastic')))
   g.add(box(w - 0.7, h - 1.2, 0.25, x, y + 0.85, z - 0.12, k.q('#060709', 'screen')))
@@ -2664,7 +2705,7 @@ function loft(rings: { y: number; pts: { x: number; z: number }[] }[], mat: Mat,
 }
 
 /** A flat piece the shape of an outline (seen from above), maybe with holes, `t` thick from y, its edges rounded by r. */
-function slab(pts: { x: number; z: number }[], holes: { x: number; z: number }[][], t: number, r: number, y: number, z: number, mat: Mat) {
+export function slab(pts: { x: number; z: number }[], holes: { x: number; z: number }[][], t: number, r: number, y: number, z: number, mat: Mat) {
   const shape = new THREE.Shape(pts.map((p) => new THREE.Vector2(p.x, -p.z)))
   for (const h of holes) shape.holes.push(new THREE.Path(h.map((p) => new THREE.Vector2(p.x, -p.z))))
   const geo = new THREE.ExtrudeGeometry(shape, { depth: t - 2 * r, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelSegments: 3, curveSegments: 6 })
@@ -2817,7 +2858,7 @@ function plan(w: number, d: number, r = 0) {
 }
 
 /** A shape seen from above (see `plan`) stood up t tall, from y at (x, z). */
-function prism(shape: THREE.Shape, t: number, x: number, y: number, z: number, mat: Mat) {
+export function prism(shape: THREE.Shape, t: number, x: number, y: number, z: number, mat: Mat) {
   const geo = new THREE.ExtrudeGeometry(shape, { depth: t, bevelEnabled: false, curveSegments: 24 })
   geo.rotateX(-Math.PI / 2) // extruded up; the shape's y becomes -z
   const m = mesh(geo, mat)
@@ -2896,7 +2937,7 @@ export function mirrorOutline(shape: MirrorShape, w: number, h: number, grow = 0
 }
 
 /** A mirror outline's ring: from `outer` in to `inner` (grown by, as in mirrorOutline). */
-function mirrorRing(shape: MirrorShape, w: number, h: number, outer: number, inner: number) {
+export function mirrorRing(shape: MirrorShape, w: number, h: number, outer: number, inner: number) {
   const ring = mirrorOutline(shape, w, h, outer)
   ring.holes.push(new THREE.Path(mirrorOutline(shape, w, h, inner).getPoints(64)))
   return ring
@@ -4543,6 +4584,17 @@ export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: M
 
 // ---------------------------------------------------------------------------
 
+/** What an item's model is made of, in its colors. */
+export const kitOf = (sym: Pick<PlanSymbol, 'top'>, mats: Materials, hl: boolean): Kit => ({
+  q: (color, finish) => mats.get(color, hl, finish),
+  glass: () => mats.glass(),
+  emit: (color, level) => mats.emissive(color, level),
+  mirror: () => mats.mirror(hl),
+  tinted: () => mats.tinted(),
+  sheer: (color, opacity) => mats.sheer(color, opacity),
+  top: (id) => worktopMaterial(worktopOf({ top: id ?? sym.top }), hl),
+})
+
 /** The 3D model for a symbol (not light fixtures), in its local frame. Empty for symbols without one. */
 export function symbolModel(
   sym: PlanSymbol,
@@ -4557,15 +4609,7 @@ export function symbolModel(
   /** How far its back is from the wall behind it (into the wall if less than 0): for what hangs on the wall over it. */
   wallGap = 0,
 ): THREE.Group {
-  const k: Kit = {
-    q: (color, finish) => mats.get(color, hl, finish),
-    glass: () => mats.glass(),
-    emit: (color, level) => mats.emissive(color, level),
-    mirror: () => mats.mirror(hl),
-    tinted: () => mats.tinted(),
-    sheer: (color, opacity) => mats.sheer(color, opacity),
-    top: (id) => worktopMaterial(worktopOf({ top: id ?? sym.top }), hl),
-  }
+  const k = kitOf(sym, mats, hl)
   const w = sym.width
   const d = sym.depth
   const h = sym.height
@@ -4696,10 +4740,10 @@ export function symbolModel(
       g = plant(k, sym, w, h)
       break
     case 'bed-double':
-      g = bed(k, w, d, h, 2)
+      g = bed(k, sym, w, d, h, 2)
       break
     case 'bed-single':
-      g = bed(k, w, d, h, 1)
+      g = bed(k, sym, w, d, h, 1)
       break
     case 'bathtub':
       g = bathtub(k, w, d, h)
@@ -4857,7 +4901,7 @@ export function symbolModel(
       g = bookshelf(k, sym, w, d, h)
       break
     case 'nightstand':
-      g = nightstand(k, w, d, h)
+      g = nightstand(k, sym, w, d, h)
       break
     case 'stairs':
       g = stairs(k, w, d, h)

@@ -7,6 +7,7 @@ import { dot, inwardNormal, normalize, pointInPolygon, signedArea, snapTo, sub }
 import type { BBox } from './geometry'
 import { boxGaps } from './guides'
 import type { Side } from './guides'
+import { panelFaces } from './panelling'
 import type { Floor, PlanSymbol, Point, Room } from './types'
 
 /** Something lined up, shown while dragging: a side against a wall, or edges in line with another piece. */
@@ -28,6 +29,7 @@ export const BACK_TO_WALL = new Set([
   'sofa',
   'tv-unit',
   'tv-stand',
+  'tv-desk',
   'display-cabinet',
   'sideboard',
   'coffee-corner',
@@ -36,6 +38,7 @@ export const BACK_TO_WALL = new Set([
   'bed-single',
   'wardrobe',
   'dressing-table',
+  'dressing-corner',
   'nightstand',
   'desk',
   'desk-corner',
@@ -86,6 +89,23 @@ interface Wall {
 interface Hit {
   gap: number
   wall: Wall
+}
+
+/** A room's walls, and the faces of the panelling in front of them that a piece (`sym`) would stand against. */
+function wallsFor(room: Room, floor: Floor, sym: PlanSymbol): Wall[] {
+  const walls = wallsOf(room)
+  // (What hangs on a wall stays on it: it's seen on the panelling's face, wherever that is. See `seated`.)
+  if (sym.type === 'tv' && (sym.elevation ?? 100) > 1) return walls
+  for (const { a, b } of panelFaces(floor, room, sym.elevation ?? 0, sym.height)) {
+    const len = Math.hypot(b.x - a.x, b.y - a.y)
+    if (len < 1) continue
+    const t = normalize(sub(b, a))
+    // Into the room, whichever way round it runs: the way the wall it's on does.
+    const n = { x: -t.y, y: t.x }
+    const on = walls.find((w) => Math.abs(dot(w.n, n)) > 0.99 && Math.abs(dot(sub(a, w.a), w.n)) < 70 && dot(sub(a, w.a), w.n) > 0)
+    if (on) walls.push({ a, t, n: on.n, len })
+  }
+  return walls
 }
 
 function wallsOf(room: Room): Wall[] {
@@ -158,7 +178,7 @@ export function magnetize(sym: PlanSymbol, at: Point & { rotation: number }, flo
   let rot = at.rotation
   const room = LOOSE.has(sym.type) ? undefined : roomOf(floor, at)
   if (!room) return { ...c, rotation: o.mounted ? rot : (o.rotation0 ?? rot), marks: [] }
-  const walls = wallsOf(room)
+  const walls = wallsFor(room, floor, sym)
   const hw = sym.width / 2
   const hd = sym.depth / 2
 
@@ -282,7 +302,7 @@ export function magnetize(sym: PlanSymbol, at: Point & { rotation: number }, flo
 export function pushedTo(sym: PlanSymbol, floor: Floor, side: Side): Point | null {
   const room = roomOf(floor, sym)
   if (!room) return null
-  const hit = sideHits(sym, sym.rotation, sym.width / 2, sym.depth / 2, wallsOf(room))[side]
+  const hit = sideHits(sym, sym.rotation, sym.width / 2, sym.depth / 2, wallsFor(room, floor, sym))[side]
   if (!hit) return null
   const { u, v } = axes(sym.rotation)
   const d = side === 'right' ? u : side === 'left' ? { x: -u.x, y: -u.y } : side === 'front' ? v : { x: -v.x, y: -v.y }
@@ -293,7 +313,7 @@ export function pushedTo(sym: PlanSymbol, floor: Floor, side: Side): Point | nul
 export function sideGaps(sym: PlanSymbol, floor: Floor): Partial<Record<Side, number>> {
   const room = roomOf(floor, sym)
   if (!room) return {}
-  const hits = sideHits(sym, sym.rotation, sym.width / 2, sym.depth / 2, wallsOf(room))
+  const hits = sideHits(sym, sym.rotation, sym.width / 2, sym.depth / 2, wallsFor(room, floor, sym))
   return Object.fromEntries(Object.entries(hits).map(([k, h]) => [k, h.gap]))
 }
 
@@ -317,7 +337,11 @@ export function backToNearestWall(sym: PlanSymbol, floor: Floor): Magnetized | n
   const s = Math.min(Math.max(best.s, Math.min(hw, w.len / 2)), Math.max(w.len - hw, w.len / 2))
   const x = w.a.x + w.t.x * s + w.n.x * (sym.depth / 2)
   const y = w.a.y + w.t.y * s + w.n.y * (sym.depth / 2)
-  return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, rotation: facing(w.n), marks: [] }
+  const rotation = facing(w.n)
+  // Against the panelling there, where there is some: seen from a little way out from the wall.
+  const far = { ...sym, x: x + w.n.x * 70, y: y + w.n.y * 70, rotation }
+  const back = pushedTo(far, floor, 'back') ?? { x, y }
+  return { x: Math.round(back.x * 10) / 10, y: Math.round(back.y * 10) / 10, rotation, marks: [] }
 }
 
 /**

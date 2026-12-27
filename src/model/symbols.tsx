@@ -21,6 +21,9 @@ import {
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
 import { deskArm, deskSeat, upperArm } from './cabinets'
+import type { PanelBuilt } from './panelling'
+import { dressingBuilt, mediaBuilt } from './fitted'
+import type { Fitted } from './fitted'
 
 export type SymbolCategory =
   | 'Doors & Windows'
@@ -90,9 +93,10 @@ export interface SymbolDef {
   preset?: { of: string; set: Partial<PlanSymbol> }
   /**
    * Draw the symbol centered at the origin: x ∈ [-w/2, w/2], y ∈ [-d/2, d/2]. `around`, for a straight shower: its
-   * glass, round the columns on its lines, and those columns (for its head; see model/shower).
+   * glass, round the columns on its lines, and those columns (for its head; see model/shower). For wall panelling: its
+   * pieces, as they're built (see model/panelling).
    */
-  render: (w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { glass?: GlassRun[]; columns?: ColumnBox[] }) => ReactNode
+  render: (w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { glass?: GlassRun[]; columns?: ColumnBox[]; panel?: PanelBuilt; fitted?: Fitted }) => ReactNode
 }
 
 /** Cabinets with optional glass doors and LED lighting inside; display cabinets have glass doors unless told otherwise. */
@@ -105,6 +109,9 @@ export interface ItemStyle {
   kind: 'Modern' | 'Classic' | 'Industrial'
   /** How tall the item usually is in this style (cm): it's made that tall when the style is picked. */
   height?: number
+  /** And how wide and deep, where that's different too. */
+  width?: number
+  depth?: number
 }
 
 /** Pendant light styles; the first is the default. */
@@ -431,6 +438,42 @@ const TRACK_STYLES: ItemStyle[] = [
   { id: 'suspended', name: 'Suspended', kind: 'Modern' },
 ]
 
+/** Wall lights; the first is the one they've always been. */
+const WALL_LIGHT_STYLES: ItemStyle[] = [
+  { id: 'half', name: 'Half round', kind: 'Modern', width: 30, depth: 15, height: 25 },
+  { id: 'globe', name: 'Glass globe', kind: 'Modern', width: 12, depth: 14, height: 12 },
+  { id: 'updown', name: 'Up and down', kind: 'Modern', width: 9, depth: 11, height: 20 },
+  { id: 'reading', name: 'Reading arm', kind: 'Modern', width: 9, depth: 28, height: 16 },
+  { id: 'bar', name: 'Linear bar', kind: 'Modern', width: 45, depth: 8, height: 8 },
+  { id: 'shade', name: 'Fabric shade', kind: 'Classic', width: 18, depth: 20, height: 28 },
+]
+
+/** What a wall light's metal comes in: as it's always been first. */
+const WALL_LIGHT_METALS: FrameColor[] = [
+  { name: 'Black', hex: '#27272a' },
+  { name: 'Brass (gold)', hex: '#b08d57', metal: true },
+  { name: 'White', hex: '#f4f4f5' },
+  { name: 'Silver', hex: '#c4c7cc', metal: true },
+]
+
+/** Nightstands; the first is the one they've always been. */
+const NIGHTSTAND_STYLES: ItemStyle[] = [
+  { id: 'legs', name: 'On legs', kind: 'Classic' },
+  { id: 'floating', name: 'Floating, with drawers', kind: 'Modern' },
+  { id: 'rounded', name: 'Floating, a rounded corner', kind: 'Modern' },
+  { id: 'shelf', name: 'Floating shelf', kind: 'Modern' },
+  { id: 'pedestal', name: 'Round pedestal', kind: 'Modern' },
+  { id: 'cube', name: 'Cube', kind: 'Modern' },
+  { id: 'slatted', name: 'Slatted front', kind: 'Modern' },
+]
+
+/** Beds, by what's under them; the first is the one they've always been. */
+const BED_STYLES: ItemStyle[] = [
+  { id: 'rails', name: 'Wooden rails on legs', kind: 'Classic' },
+  { id: 'platform', name: 'Platform', kind: 'Modern' },
+  { id: 'upholstered', name: 'Upholstered base', kind: 'Modern' },
+]
+
 /** Items that come in styles, and theirs (the first is the default). */
 export const STYLES: Record<string, ItemStyle[]> = {
   track: TRACK_STYLES,
@@ -445,6 +488,10 @@ export const STYLES: Record<string, ItemStyle[]> = {
   'range-hood': HOOD_STYLES,
   'washing-machine': WASHER_STYLES,
   'shower-bench': BENCH_STYLES,
+  'wall-light': WALL_LIGHT_STYLES,
+  nightstand: NIGHTSTAND_STYLES,
+  'bed-double': BED_STYLES,
+  'bed-single': BED_STYLES,
 }
 
 /** A dressing table's mirror: how wide and high, round or not, and the bottom of it above the table top (cm). */
@@ -1058,6 +1105,75 @@ function kit(t: PlanTheme) {
   return { s, line, thin, box, swing, glazedSwing, aluPosts, opening, chair }
 }
 
+/** Wall panelling from above: each of its parts as far out as it stands, in its color, its slats or joints across it. */
+function panelPlan(w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { panel?: PanelBuilt }) {
+  const k = kit(t)
+  const b = around?.panel
+  if (!b)
+    return (
+      <>
+        {k.box(w, d)}
+        {Array.from({ length: 11 }, (_, i) => (
+          <line key={i} x1={-w / 2 + (w * (i + 1)) / 12} y1={-d / 2} x2={-w / 2 + (w * (i + 1)) / 12} y2={d / 2} {...k.thin} />
+        ))}
+        {sym === undefined && <rect x={-w / 2 + w * 0.17} y={d / 2} width={w * 0.66} height={Math.max(4, d * 0.6)} rx={2} {...k.s(t.fill2)} />}
+      </>
+    )
+  // The furthest out first, so what's behind it (over a ledge) shows as a strip along the wall.
+  const parts = [...b.parts].sort((p, q) => q.out - p.out)
+  return (
+    <>
+      {parts.map((p, i) => {
+        const pitch = p.face.slats ? Math.max(4, 2 * (p.face.slats.slat + p.face.slats.gap)) : p.face.size || 60
+        const lone = p.pieces.filter((q, n) => !p.pieces.some((o, m) => m < n && o.x0 < q.x1 - 0.5 && o.x1 > q.x0 + 0.5))
+        return lone.map((q, n) => (
+          <g key={`${i}.${n}`}>
+            <rect x={q.x0} y={-d / 2} width={q.x1 - q.x0} height={p.out} {...k.s(p.face.stuff.hex)} />
+            {!p.face.across && p.out > 1 && <line x1={q.x0} y1={-d / 2 + p.out - Math.min(2, p.out / 2)} x2={q.x1} y2={-d / 2 + p.out - Math.min(2, p.out / 2)} stroke={t.ink} strokeOpacity={0.4} strokeWidth={Math.min(4, p.out)} strokeDasharray={`0.5 ${pitch - 0.5}`} />}
+          </g>
+        ))
+      })}
+      {b.head && <rect x={b.head.x0} y={-d / 2 + b.head.back} width={b.head.x1 - b.head.x0} height={b.head.out - b.head.back} rx={Math.min(3, (b.head.out - b.head.back) / 2)} {...k.s(b.head.stuff.hex)} />}
+    </>
+  )
+}
+
+/** A corner dressing table or a TV unit with a desk from above: its top in its shape, what's under it, on it and by it. */
+const fittedPlan = (type: 'dressing-corner' | 'tv-desk') =>
+  function plan(w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { fitted?: Fitted }) {
+    const k = kit(t)
+    const s = sym ?? ({ type, width: w, depth: d, height: 76 } as PlanSymbol)
+    const b = around?.fitted ?? (type === 'dressing-corner' ? dressingBuilt(s) : mediaBuilt(s))
+    const path = (pts: { x: number; z: number }[]) => `M${pts.map((p) => `${Math.round(p.x * 10) / 10},${Math.round(p.z * 10) / 10}`).join(' L')} Z`
+    const back = -d / 2
+    const m = b.mirror
+    return (
+      <>
+        {b.stool && <circle cx={b.stool.x} cy={b.stool.z} r={20} {...k.s(t.fill2)} />}
+        {b.desk?.chair && k.chair(b.desk.x, d / 2 + 15, 180, 48, 46)}
+        {[...b.tops].sort((p, q) => p.y - q.y).map((o, i) => (
+          <path key={i} d={path(o.pts)} {...k.s()} />
+        ))}
+        {/* Its cabinets, under the top. */}
+        {b.cabinets
+          .filter((c) => c.id !== 'slim')
+          .map((c) => (
+            <g key={c.id}>
+              <rect x={c.at.x - c.w / 2} y={c.at.z} width={c.w} height={c.d} {...k.thin} fill="none" strokeDasharray="3 2.5" />
+              {c.bays.slice(1).map((y) => (
+                <line key={y.x0} x1={c.at.x - c.w / 2 + y.x0} y1={c.at.z + c.d - 8} x2={c.at.x - c.w / 2 + y.x0} y2={c.at.z + c.d} {...k.thin} />
+              ))}
+            </g>
+          ))}
+        {b.back?.map((q) => <rect key={q.x0} x={q.x0} y={back} width={q.x1 - q.x0} height={2.7} {...k.s(b.finish.boards.hex)} />)}
+        {m && <rect x={m.turn ? m.at.x : m.at.x - m.w / 2} y={m.turn ? m.at.z - m.w / 2 : m.at.z} width={m.turn ? 3 : m.w} height={m.turn ? m.w : 3} rx={1} {...k.s(t.tint('#bae6fd'))} />}
+        {b.desk?.monitor && <rect x={b.desk.x - 30} y={back + 16} width={60} height={3.5} rx={1} {...k.s(t.ink)} />}
+        {b.desk?.keyboard && <rect x={b.desk.x - 25} y={Math.min(d / 2 - 17, back + 41)} width={42} height={12} rx={1.5} {...k.thin} fill="none" />}
+        {b.desk?.lamp && <circle cx={w / 2 - 13} cy={back + 15} r={8} {...k.thin} fill="none" />}
+      </>
+    )
+  }
+
 export const SYMBOLS: SymbolDef[] = [
   // ---------- Doors & Windows ----------
   {
@@ -1535,6 +1651,19 @@ export const SYMBOLS: SymbolDef[] = [
     },
   },
   {
+    // One top from the television to the desk, its cabinets under the one end and its drawers at the other (see
+    // model/fitted). The television's an item of its own over it.
+    type: 'tv-desk',
+    name: 'TV unit with a desk',
+    keywords: 'television media wall workstation office curved computer pc playstation slatted built in',
+    category: 'Living',
+    alsoIn: ['Bedroom'],
+    width: 294,
+    depth: 70,
+    height: 75,
+    render: fittedPlan('tv-desk'),
+  },
+  {
     type: 'display-cabinet',
     name: 'Display cabinet',
     keywords: 'china cabinet vitrine curio showcase glass antiques',
@@ -1863,12 +1992,22 @@ export const SYMBOLS: SymbolDef[] = [
     width: 45,
     depth: 40,
     height: 55,
-    render: (w, d, t) => {
+    keywords: 'bedside table drawer floating shelf',
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      const style = sym && styleOf(sym)
+      const lamp = sym?.joinery?.lamp ?? (!style || style === 'legs')
+      const r = Math.min(20, w * 0.45, d * 0.6)
       return (
         <>
-          {k.box(w, d, 2)}
-          <circle cx={0} cy={0} r={Math.min(w, d) / 5} {...k.thin} />
+          {style === 'pedestal' ? (
+            <circle cx={0} cy={0} r={Math.min(w, d) / 2} {...k.s()} />
+          ) : style === 'rounded' ? (
+            <path d={`M${-w / 2},${-d / 2} H${w / 2} V${d / 2 - r} A${r},${r} 0 0 1 ${w / 2 - r},${d / 2} H${-w / 2} Z`} {...k.s()} />
+          ) : (
+            k.box(w, d, style === 'cube' ? 0 : 2)
+          )}
+          {lamp && <circle cx={0} cy={0} r={Math.min(w, d) / 5} {...k.thin} />}
         </>
       )
     },
@@ -1915,6 +2054,19 @@ export const SYMBOLS: SymbolDef[] = [
         </>
       )
     },
+  },
+
+  {
+    // A drawer unit along the wall behind it, turning into a dressing table down the one at its left (its right, flipped):
+    // see model/fitted.
+    type: 'dressing-corner',
+    name: 'Corner dressing table',
+    keywords: 'l shaped vanity makeup mirror drawers curved corner stool dresser',
+    category: 'Bedroom',
+    width: 164,
+    depth: 147,
+    height: 76,
+    render: fittedPlan('dressing-corner'),
   },
 
   // ---------- Kitchen ----------
@@ -3149,6 +3301,24 @@ export const SYMBOLS: SymbolDef[] = [
     },
   },
   {
+    // A small glass globe hung low, beside a bed.
+    type: 'bedside-pendant',
+    name: 'Bedside pendant',
+    keywords: 'hanging lamp nightstand globe low drop',
+    category: 'Lighting',
+    alsoIn: ['Bedroom'],
+    width: 14,
+    depth: 14,
+    height: 14,
+    elevation: 95,
+    fixture: 'pendant',
+    preset: { of: 'pendant', set: { style: 'globe' } },
+    render: (w, _d, t, sym) => {
+      const k = kit(t)
+      return <circle cx={0} cy={0} r={w / 2} {...k.s(glow(sym))} />
+    },
+  },
+  {
     type: 'wall-light',
     name: 'Wall light',
     category: 'Lighting',
@@ -3158,8 +3328,22 @@ export const SYMBOLS: SymbolDef[] = [
     elevation: 180,
     fixture: 'wall',
     wallMount: true,
+    keywords: 'sconce bedside reading globe lamp picture light up down shade',
+    frames: WALL_LIGHT_METALS,
+    frameLabel: 'Metal',
     render: (w, d, t, sym) => {
       const k = kit(t)
+      const style = sym && styleOf(sym)
+      if (style && style !== 'half') {
+        const r = Math.min(w, d) / 2
+        return (
+          <>
+            <line x1={0} y1={-d / 2} x2={0} y2={d / 2 - r} {...k.line} />
+            {style === 'bar' ? <rect x={-w / 2} y={d / 2 - 4} width={w} height={4} rx={1} {...k.s(glow(sym))} /> : <circle cx={0} cy={d / 2 - r} r={r} {...k.s(glow(sym))} />}
+            <line x1={-Math.min(w / 2, 5)} y1={-d / 2} x2={Math.min(w / 2, 5)} y2={-d / 2} {...k.s()} strokeWidth={2} />
+          </>
+        )
+      }
       return (
         <>
           <path d={`M${-w / 2},${-d / 2} A${w / 2},${d} 0 0 0 ${w / 2},${-d / 2} Z`} {...k.s(glow(sym))} />
@@ -3315,6 +3499,43 @@ export const SYMBOLS: SymbolDef[] = [
     height: LEDGE_HEIGHT,
     preset: { of: 'partition', set: { partial: true, shelf: true, glassTop: true } },
     render: partitionPlan,
+  },
+  {
+    // Wood slats, panels, upholstery or stone over part of a wall, or all of it (see model/panelling).
+    type: 'wall-panel',
+    name: 'Wall panelling',
+    keywords: 'cladding slats fluted panels wainscot moulding boiserie headboard accent wall feature wall wood marble',
+    category: 'Other',
+    alsoIn: ['Bedroom', 'Living'],
+    width: 200,
+    depth: 4,
+    height: 240,
+    wallMount: true,
+    render: panelPlan,
+  },
+  {
+    type: 'bed-wall',
+    name: 'Bed wall',
+    keywords: 'headboard panelling cladding slats ledge upholstered bedroom feature wall accent wood',
+    category: 'Bedroom',
+    width: 300,
+    depth: 10,
+    height: 240,
+    preset: { of: 'wall-panel', set: { toCeiling: true, led: true, light: { color: 'warm', brightness: 1 }, panel: { layout: 'ledge', ledge: 122, head: { look: 'channels' }, lights: ['ledge'] } } },
+    wallMount: true,
+    render: panelPlan,
+  },
+  {
+    type: 'tv-wall',
+    name: 'TV wall',
+    keywords: 'panelling cladding slats fluted television feature wall accent wood marble',
+    category: 'Living',
+    width: 260,
+    depth: 4,
+    height: 240,
+    preset: { of: 'wall-panel', set: { toCeiling: true, panel: { face: { look: 'fine' } } } },
+    wallMount: true,
+    render: panelPlan,
   },
   {
     // A column partly built into a wall, standing out of it into the room.

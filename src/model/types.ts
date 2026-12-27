@@ -68,6 +68,141 @@ export interface WallSurface extends Surface {
 }
 
 /** The shapes a mirror comes in. */
+/** What a piece of joinery's made of (see model/joinery): its kind and which, "wood:#c09466", "stone:galala", "metal:brass"… */
+export type Stuff = string
+
+/** How a front or a panel looks (see FACES): slats in one of their looks, flat panels, frames, upholstery, stone, paint. */
+export type FaceLook = 'fine' | 'acoustic' | 'battens' | 'fluted' | 'wide' | 'panels' | 'strips' | 'frames' | 'cane' | 'channels' | 'squares' | 'plain' | 'stone' | 'paint'
+
+/** A front or a panel: its look, and what it's made of, how wide its pieces are (cm), laid across, and the metal between them, as usual if left out. */
+export interface Face {
+  look: FaceLook
+  stuff?: Stuff
+  size?: number
+  across?: boolean
+  metal?: string
+}
+
+/**
+ * Lines of light on wall panelling: on its top or its ledge, washing up; under its top, washing down; upright ones in its
+ * face, between its panels or either side of its headboard; round its edges and behind its headboard, on what's behind.
+ */
+export type PanelLight = 'top' | 'ledge' | 'under' | 'joints' | 'sides' | 'edges' | 'head'
+
+/** A headboard on wall panelling: as usual (see HEAD) where left out. */
+export interface PanelHead {
+  look: 'channels' | 'squares' | 'plain' | 'wood'
+  width?: number
+  height?: number
+  /** How many channels, or squares across. */
+  n?: number
+  stuff?: Stuff
+}
+
+/** Wall panelling (see model/panelling): what's as usual is left out. */
+export interface Panelling {
+  /** One flat panel (usual); a thicker lower part with a ledge, a flat one over it; a middle with other sides; or only low. */
+  layout?: 'ledge' | 'middle' | 'low'
+  /** The look of it all; of its lower part, or its middle. */
+  face?: Face
+  /** Of its upper part, or its sides (like the rest, if left out). */
+  other?: Face
+  /** How far those stand out (cm), and how high the lower part is, or how wide the middle. */
+  otherOut?: number
+  ledge?: number
+  middle?: number
+  /** What its ledge, its top and its ends are made of. */
+  trim?: Stuff
+  head?: PanelHead
+  /** Where the middle of its headboard (or middle part) is, from the panelling's own (cm). */
+  at?: number
+  /** With its light on: which lines of it. */
+  lights?: PanelLight[]
+}
+
+/** What a piece of built-in furniture's made of and how its fronts look, as usual where left out. */
+export interface Joinery {
+  body?: Stuff
+  front?: Face
+  top?: Stuff
+  handle?: 'none' | 'knob' | 'bar'
+  /** Its handles' metal, and its frames' (a METALS id). */
+  metal?: string
+  base?: 'plinth' | 'legs' | 'floating'
+  drawers?: number
+  /** A nightstand's table lamp. */
+  lamp?: boolean
+}
+
+/** A corner dressing table's own choices, as usual where left out (see model/fitted). */
+export interface Dressing {
+  /** How deep its drawer side and its dressing side are. */
+  a?: number
+  b?: number
+  /** Its inside corner, and how far the curve (or the cut) goes. */
+  corner?: 'curve' | 'straight' | 'angle'
+  r?: number
+  ends?: 'square' | 'round'
+  unit?: 'drawers' | 'doors' | 'shelves'
+  drawers?: number
+  unitW?: number
+  /** A slim drawer under its dressing side. */
+  slim?: boolean
+  /** What holds its dressing side up: a side panel, slim legs, or the wall. */
+  hold?: 'panel' | 'legs' | 'wall'
+  mirror?:
+    | false
+    | {
+        on?: 'dressing' | 'drawers'
+        shape?: MirrorShape
+        w?: number
+        h?: number
+        /** How high its middle is. */
+        y?: number
+        /** What its frame's made of (a Stuff), or none. */
+        frame?: string
+        light?: 'none' | 'behind' | 'in' | 'bulbs'
+      }
+  stool?: 'round' | 'legs' | false
+}
+
+/** What a section of a TV unit is: drawers, a door, open, or a door of open slats (for what gets warm). */
+export type MediaBay = 'door' | 'drawer' | 'open' | 'vent'
+
+/** A TV unit with a desk: its own choices, as usual where left out (see model/fitted). */
+export interface MediaDesk {
+  /** How much of its length is desk, at its full depth. */
+  desk?: number
+  tvDepth?: number
+  /** The TV part's own height, lower than the desk (left out: all one level). */
+  tvHeight?: number
+  /** How the two depths meet, and over how much. */
+  join?: 'curve' | 'straight' | 'angle'
+  run?: number
+  /** How long its cabinets are, and what each section of them is. */
+  cab?: number
+  sections?: MediaBay[]
+  drawers?: number
+  drawersW?: number
+  pc?: boolean
+  pcW?: number
+  back?: 'none' | 'low'
+  backH?: number
+  chair?: boolean
+  monitor?: boolean
+  keyboard?: boolean
+  lamp?: boolean
+  lights?: ('back' | 'under' | 'bays')[]
+}
+
+/** A bed's own choices, as it's always been where left out. */
+export interface BedOptions {
+  /** Its own headboard: none, or how it looks. (Left out: as it's always been, or none against panelling that has one.) */
+  head?: boolean | { look: 'channels' | 'squares' | 'plain' | 'wood'; height?: number; stuff?: Stuff }
+  /** Its frame. */
+  frame?: Stuff
+}
+
 export type MirrorShape = 'rect' | 'rounded' | 'round' | 'oval' | 'arch' | 'pill'
 
 /** A photo the user added, to show a real tile, plank or wallpaper. */
@@ -507,9 +642,18 @@ export interface PlanSymbol {
    * Doors: wood slats round them on the wall, `width` beside them each side and over them up to the ceiling (or only
    * over them, `width` past them; only beside them; or over the whole wall, round what's in it); on the face of the wall
    * in the room they're in (`side` left out), the other room's, or both; their wood (a slats color); how they look (on a
-   * dark felt if left out; open battens, fluted, or wide: see SLAT_LOOKS).
+   * dark felt if left out; open battens, fluted, wide or fine: see SLAT_LOOKS).
    */
-  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' }
+  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' | 'fine' }
+  /** Built-in furniture: what it's made of and how its fronts look (see model/joinery). */
+  joinery?: Joinery
+  /** A corner dressing table's, and a TV unit with a desk's, own choices (see model/fitted). */
+  dressing?: Dressing
+  media?: MediaDesk
+  /** Beds: their headboard and frame (see model/bedside). */
+  bed?: BedOptions
+  /** Wall panelling: how it's laid out, how it looks, its headboard and its lines of light (see model/panelling). */
+  panel?: Panelling
   /** Doors, openings and windows down to the floor: the floor in them, as usual there if left out (see model/thresholds). */
   threshold?: Threshold
   /** Kitchen upper cabinets: glass doors or open shelves instead of solid doors. */

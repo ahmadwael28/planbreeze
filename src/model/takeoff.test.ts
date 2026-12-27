@@ -3,8 +3,8 @@
  * through the floor above; and every kind of item in the library accounted for.
  */
 import { describe, expect, it } from 'vitest'
-import { newFloor, newRoom, newSymbol, rectPoints, SLAB } from './project'
-import { roomSurfaces, skirting, skirtingTotals, stoneTotals, stripTotals, takeoff, unaccounted } from './takeoff'
+import { newFloor, newRoom, newSymbol, rectPoints, SLAB, symbolPose } from './project'
+import { panelTotals, roomSurfaces, skirting, skirtingTotals, stoneTotals, stripTotals, takeoff, unaccounted } from './takeoff'
 import type { Floor, PlanSymbol, Point, Room } from './types'
 
 /** cm² in m², to the nearest cm² as the takeoff's own rounding would show it. */
@@ -205,6 +205,30 @@ describe('takeoff', () => {
       const f = floorOf(rectPoints(0, 0, 300, 200))
       f.symbols.push(onWall('window', f.rooms[0], 0, 150))
       expect(surfaces(f).floor).toBe(6)
+    })
+
+    it('reaches both rooms, drawn farther apart than their walls are thick', () => {
+      const apart = (gap: number, more: Partial<PlanSymbol>) => {
+        const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(300 + gap, 0, 300, 200))
+        f.symbols.push({ ...onWall('door', f.rooms[0], 1, 100), width: 90, height: 210, ...more })
+        return f
+      }
+      // 15 apart, walls 10 thick: 90 × 7.5 cm each; a slab of 90 × 15. The door's in the middle of it.
+      const f = apart(15, { threshold: { kind: 'floor' } })
+      expect(f.rooms.map((r) => surfaces(f, r).floor)).toEqual([6.0675, 6.0675])
+      expect(symbolPose(f.symbols[0], f.rooms)).toMatchObject({ x: 307.5, y: 100, wallThickness: 15 })
+      expect(stoneTotals(takeoff(apart(15, { threshold: { kind: 'slab', top: 'carrara' } })))).toEqual([{ stone: 'carrara', area: 1350, length: 0 }])
+      // Its opening's cut out of both rooms' walls, however far apart: 90 × 210.
+      for (const gap of [10, 15, 30]) {
+        const g = apart(gap, {})
+        expect(g.rooms.map((r) => surfaces(g, r).walls)).toEqual([25 - 1.89, 25 - 1.89])
+      }
+      // An open doorway's reveals are as deep: (2 × 210 + 90) × 15, less its opening.
+      const open = apart(15, { type: 'opening' })
+      expect(surfaces(open).walls).toBe(m2(250000 - 90 * 210 + 510 * 15))
+      // Nearer than that, it stops where the other room's own floor starts.
+      const near = apart(8, { threshold: { kind: 'floor' } })
+      expect(near.rooms.map((r) => surfaces(near, r).floor)).toEqual([6.045, 6.027])
     })
   })
 
@@ -457,6 +481,53 @@ describe('takeoff', () => {
       // 76 wide: its opening 1976 (top 2824), its sides 2 × (76 + 26) × 12 = 2448, its bottom 1976.
       // 6860 + 4800 − 3500 + 2824 + 2448 + 1976 = 15408 cm².
       expect(tiledVanity({ basin: 'tiled', faucets: 2 })).toEqual({ walls: 26.5408, stone: [] })
+    })
+  })
+
+  describe('joinery', () => {
+    /** A 300 × 200 cm room, 250 high, with an item in it: its surfaces, what's of stone, and its panelling. */
+    function withItem(sym: PlanSymbol) {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      f.symbols.push(sym)
+      const parts = takeoff(f)
+      return {
+        ...surfaces(f),
+        stone: parts.filter((p) => p.place === 'stone').map((p) => [p.what, m2(p.area), Math.round(p.length ?? 0)]),
+        panels: panelTotals(parts).map((p) => [p.look ?? 'boards', p.stuff, m2(p.area), Math.round(p.length)]),
+      }
+    }
+
+    it('covers the wall behind it, and the floor it stands on', () => {
+      // 200 × 122 = 24400 cm² of wall, 200 × 4 = 800 of floor.
+      const sym = { ...newSymbol('wall-panel', 150, 2), width: 200, depth: 4, height: 122, panel: { face: { look: 'paint', stuff: 'paint:#ffffff' } } } as PlanSymbol
+      expect(withItem(sym)).toEqual({ floor: 5.92, walls: 22.56, ceiling: 6, stone: [], panels: [['paint', 'paint:#ffffff', 2.44, 0]] })
+    })
+
+    it('of marble is counted with the stone', () => {
+      const sym = { ...newSymbol('wall-panel', 150, 2), width: 200, depth: 4, height: 100, panel: { face: { look: 'stone', stuff: 'stone:galala' } } } as PlanSymbol
+      expect(withItem(sym)).toMatchObject({ walls: 23, stone: [['Wall panelling', 2, 0]], panels: [] })
+    })
+
+    it('has a nightstand’s stone top less its rounded corner', () => {
+      // 53 × 40 = 2120, less a square of 20 but for a quarter circle, 85.8.
+      const sym = { ...newSymbol('nightstand', 150, 20), width: 53, depth: 40, height: 56, style: 'rounded', joinery: { top: 'stone:galala' } } as PlanSymbol
+      expect(withItem(sym)).toMatchObject({ walls: 25, stone: [['Furniture tops', 0.2034, 53]] })
+    })
+
+    it('has a corner dressing table’s stone top, as it’s cut', () => {
+      // 164 × 45 + 102 × 45 + 396.8 in the curve; 76 + 59 + 67.5 along its front.
+      const sym = { ...newSymbol('dressing-corner', 82, 73.5), width: 164, depth: 147, joinery: { top: 'stone:galala' } } as PlanSymbol
+      const { stone } = withItem(sym)
+      expect(stone).toHaveLength(1)
+      expect(stone[0][1]).toBeCloseTo(1.2367, 3)
+      expect(stone[0][2]).toBe(203)
+      expect(withItem({ ...sym, joinery: undefined }).stone).toEqual([])
+    })
+
+    it('has both tops of a TV unit with a desk, one lower', () => {
+      const sym = { ...newSymbol('tv-desk', 150, 35), width: 294, depth: 70, height: 75, joinery: { top: 'stone:galala' }, media: { tvHeight: 45, tvDepth: 44 } } as PlanSymbol
+      // 111 × 70 = 7770 and 183 × 44 = 8052.
+      expect(withItem(sym).stone.map(([what, a]) => [what, a]).sort()).toEqual([['Furniture tops', 0.777], ['Furniture tops', 0.8052]])
     })
   })
 

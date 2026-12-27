@@ -4,6 +4,8 @@
  */
 import { washerCabinetHeight } from './cabinets'
 import { ceilingHeightAt, ceilingOver } from './lighting'
+import { fittedBuilt, FITTED } from './fitted'
+import { PANEL } from './panelling'
 import { personSupport } from './people'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
 import { toiletCabinet } from './toilet'
@@ -26,6 +28,8 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   if (def?.fixture) return { top: floor.height, bottom: def.elevation !== undefined ? bottom : floor.height - sym.height }
   // Seen from above, a shower is its tray (its glass only round its edges): what stands in it is over it.
   if (sym.type === 'shower' || sym.type === 'shower-quadrant') return { top: 5, bottom }
+  // Panelling is on the wall, behind all that hangs there or stands against it, however high it goes: drawn first.
+  if (sym.type === PANEL) return { top: 0.5, bottom: 0 }
   // Labels are read over everything.
   if (sym.type === 'label') return { top: 1e6, bottom: 1e6 }
   if (HUNG.has(sym.type)) return { top: floor.height, bottom: floor.height - sym.height }
@@ -61,6 +65,8 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   let top = bottom + washerCabinetHeight(sym, floor)
   // What stands above a vanity or dressing table: its mirror cabinet or mirror.
   if (sym.type === 'bath-vanity') top = Math.max(top, ...vanityMirrors(sym, vanityCeiling(sym, floor)).map((m) => m.y + m.h))
+  // Furniture built to fit: up to its top (its lower one), as what stands there is over it. Its back's by the wall.
+  if (FITTED.has(sym.type)) top = Math.min(...fittedBuilt(sym, floor).tops.map((t) => t.y))
   if (sym.type === 'dressing-table') {
     const m = vanityMirror(sym)
     top += m.bottom + m.h

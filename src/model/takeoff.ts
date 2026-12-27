@@ -11,6 +11,8 @@
  *   a beam in a room tiled up to it is tiled like the walls, and counted with them).
  * - Stone: worktops, a vanity's or a bench's stone top, niches' sills, the shelves on toilets' boxes and half walls;
  *   each in its stone (one of WORKTOPS, or the light stone shelves are), with the length of its front edge.
+ * - Panelling: a bed wall's, a TV wall's faces, each look in what it's made of, its headboard and the boards along its
+ *   ledge and its top; the wall behind it off the walls.
  *
  * What each kind of item does is its rule (see RULES); a kind that does nothing to them is listed in UNTOUCHED. Every
  * kind in the library is one or the other (checked as the app starts, in development): a new kind that's built, clad,
@@ -49,11 +51,15 @@ import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleO
 import { doorwayDepth, doorwaySides, hasThreshold, thresholdOf, thresholdStone } from './thresholds'
 import { vanityBasin } from './vanity'
 import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
-import type { Ceiling, CeilingStyle, Floor, PlanSymbol, Point, Room, Surface, WallSurface } from './types'
+import { bedsideOf } from './bedside'
+import { areaOf, fittedBuilt } from './fitted'
+import { panelBuilt, partRelief } from './panelling'
+import { stuff } from './joinery'
+import type { Ceiling, CeilingStyle, FaceLook, Floor, PlanSymbol, Point, Room, Stuff, Surface, WallSurface } from './types'
 import { aroundCuts, cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings } from './walls'
 import type { Opening } from './walls'
 
-export type TakeoffPlace = 'floor' | 'wall' | 'ceiling' | 'stone'
+export type TakeoffPlace = 'floor' | 'wall' | 'ceiling' | 'stone' | 'panel'
 
 /** A part of a room's finished surfaces. */
 export interface TakeoffPart {
@@ -73,6 +79,9 @@ export interface TakeoffPart {
   /** Stone (place 'stone'): which (a worktop's id, see WORKTOPS, or SHELF_STONE), and how long its front edge is (cm). */
   stone?: string
   length?: number
+  /** Panelling (place 'panel'): how it looks (none: its boards), and what it's made of. */
+  look?: FaceLook
+  stuff?: Stuff
 }
 
 /** The light stone the shelves on toilets' boxes and half walls are made of (see the 3D view's LEDGE_STONE). */
@@ -500,6 +509,34 @@ function hiddenLeaves(sym: PlanSymbol, ctx: Ctx) {
   }
 }
 
+/**
+ * Wall panelling (see panelBuilt): each part's face in its look and what it's made of (stone, as stone); its headboard;
+ * the boards along its ledge and its top, by their length. The wall's finish behind it isn't needed (but behind open
+ * battens fixed right to it, which it shows between), nor the floor's under it.
+ */
+const panelling: Rule = (sym, ctx) => {
+  const b = panelBuilt(sym, ctx.floor)
+  if (!b.room || b.edge === undefined) return
+  const room = b.room
+  const wall = wallOf(room, b.edge)
+  const put = (what: string, s: { kind: string; id: string }, a: number, more: Partial<TakeoffPart> = {}) => {
+    if (a < 0.5) return
+    if (s.kind === 'stone') stone(ctx, room, what, s.id, a, more.length ?? 0, sym.id)
+    else ctx.out.push({ room: room.id, place: 'panel', what, stuff: stuff(s.kind as 'wood', s.id), area: a, from: sym.id, ...more })
+  }
+  for (const p of b.parts) {
+    const open = p.face.look === 'battens' && p.out - partRelief(p) < 0.3
+    for (const q of p.pieces) {
+      const w = q.x1 - q.x0
+      put('Wall panelling', p.face.stuff, w * (q.y1 - q.y0), { look: p.face.look })
+      if (!open) clad(ctx, { room: room.id, what: 'Hidden behind what’s built', from: sym.id }, wall, w, q.y0, q.y1, -1)
+      if (q.y0 < 1) onFloor(ctx, room, w * p.out, sym.id)
+    }
+  }
+  if (b.head) put('Headboard', b.head.stuff, (b.head.x1 - b.head.x0) * (b.head.y1 - b.head.y0), { look: b.head.look === 'wood' ? 'panels' : b.head.look })
+  for (const l of b.boards) put('Ledges and top boards', b.trim, (l.x1 - l.x0) * l.out, { length: l.x1 - l.x0 })
+}
+
 /** A window's or an open doorway's reveals: its sides and head in the wall's thickness, finished like the wall. */
 const reveals: Rule = (sym, ctx, pose) => {
   const room = sym.wall && ctx.floor.rooms.find((r) => r.id === sym.wall!.roomId)
@@ -530,6 +567,13 @@ const niche: Rule = (sym, ctx, pose) => {
   const lining = w * h + 2 * r * h + w * r + (stoneSill(sym) ? 0 : w * r)
   ctx.out.push({ room: room.id, place: 'wall', what: 'Niche lining', surface: band.surface, area: lining, from: sym.id })
   if (stoneSill(sym)) stone(ctx, room, 'Niche sills', worktopOf(sym).id, (w + 1) * (r + 1.5), w + 1, sym.id)
+}
+
+/** A corner dressing table's top, a TV unit's with a desk: in stone, as big as they're cut. */
+const fittedTops: Rule = (sym, ctx, pose) => {
+  const room = roomAt(ctx.floor, pose)
+  const b = fittedBuilt(sym, ctx.floor)
+  if (room && b.finish.top.kind === 'stone') for (const t of b.tops) stone(ctx, room, 'Furniture tops', b.finish.top.id, areaOf(t.pts), t.front, sym.id)
 }
 
 /** Kitchen units, an island, a built-in washing machine's top: a worktop as big as it is (an L across a corner). */
@@ -691,20 +735,21 @@ const stairs: Rule = (sym, ctx) => {
 }
 
 /**
- * The floor in a doorway (every door, opening and window down to the floor has some, as deep as its wall): each side's
- * room's own floor going on into its half of it, or a slab across it all. (Metal strips over the joint: stripTotals.)
+ * The floor in a doorway (every door, opening and window down to the floor has some, from one room's floor to the other's):
+ * each side's room's own going on into its half of it, or a slab across it all. (Metal strips over the joint: stripTotals.)
  */
 function doorwayFloor(sym: PlanSymbol, ctx: Ctx) {
   const sides = doorwaySides(sym, ctx.floor)
   if (!hasThreshold(sym) || !sides.length) return
   const th = thresholdOf(sym, ctx.floor)
-  const deep = doorwayDepth(sym, ctx.floor)
   if (th.kind === 'slab') {
     // (Standing up over the floors, both its long edges show.)
-    stone(ctx, sides[0].room ?? sides[0].floorOf, 'Door thresholds', thresholdStone(th).id, sym.width * deep, th.raise ? 2 * sym.width : 0, sym.id)
+    stone(ctx, sides[0].room ?? sides[0].floorOf, 'Door thresholds', thresholdStone(th).id, sym.width * doorwayDepth(sym, ctx.floor), th.raise ? 2 * sym.width : 0, sym.id)
     return
   }
-  for (const { room, floorOf } of sides) ctx.out.push({ room: (room ?? floorOf).id, place: 'floor', what: 'In doorways', surface: floorOf.floor, area: (sym.width * deep) / 2, from: sym.id })
+  for (const { room, floorOf, reach } of sides) {
+    if (reach > 0) ctx.out.push({ room: (room ?? floorOf).id, place: 'floor', what: 'In doorways', surface: floorOf.floor, area: sym.width * reach, from: sym.id })
+  }
 }
 
 /**
@@ -780,6 +825,22 @@ const RULES: Record<string, Rule> = {
   opening: reveals,
   'shower-niche': niche,
   'wall-niche': niche,
+  // Nightstands: only a stone top's anything to buy by its area.
+  nightstand: (sym, ctx, pose) => {
+    const room = roomAt(ctx.floor, pose)
+    const b = bedsideOf(sym)
+    if (!room || b.topOf.kind !== 'stone') return
+    // (Less its rounded corner, or the corners of the square round a pedestal's.)
+    const a = b.style === 'pedestal' ? Math.PI * b.corner ** 2 : sym.width * sym.depth - (1 - Math.PI / 4) * b.corner ** 2
+    stone(ctx, room, 'Furniture tops', b.topOf.id, a, sym.width, sym.id)
+  },
+  // Built to fit: their stone tops, by the shape they're cut to (round a column, too).
+  'dressing-corner': fittedTops,
+  'tv-desk': fittedTops,
+  // Panelling on a wall, in place of its finish. (Its presets in the library: placed, they're it.)
+  'wall-panel': panelling,
+  'bed-wall': (...a) => panelling(...a),
+  'tv-wall': (...a) => panelling(...a),
   // Doors: their openings come off the walls (see roomParts); wood slats round one, in place of the wall's finish.
   ...Object.fromEntries([...SLATTED_DOORS].map((type): [string, Rule] => [type, doorSlatsRule])),
   // From the ceiling: gypsum boxes and beams; air conditioning set into it, in place of the ceiling there.
@@ -816,12 +877,12 @@ const UNTOUCHED = new Set([
   'curtain', 'blind',
   'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'tv-unit', 'display-cabinet', 'sideboard', 'coffee-corner',
   'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
-  'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'nightstand', 'desk', 'desk-corner',
+  'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
   'ac-split', 'ac-floor', 'ac-outdoor',
   'outlet', 'switch', 'light', 'spot', 'led-profile', 'cove-light', 'gap-light', 'pocket-light',
-  'pendant', 'linear-pendant', 'chandelier', 'wall-light',
+  'pendant', 'bedside-pendant', 'linear-pendant', 'chandelier', 'wall-light',
   'ceiling-flat', 'ceiling-tray', 'ceiling-cove', 'ceiling-floating', 'ceiling-stepped',
   'person', 'label',
 ])
@@ -869,6 +930,7 @@ export function roomSurfaces(parts: TakeoffPart[], room: string) {
     ceiling: sum((p) => p.place === 'ceiling'),
     board: sum((p) => !!p.board),
     stone: sum((p) => p.place === 'stone'),
+    panel: sum((p) => p.place === 'panel'),
   }
 }
 
@@ -877,14 +939,14 @@ export function roomBreakdown(parts: TakeoffPart[], room: string) {
   const out = new Map<string, TakeoffPart>()
   for (const p of parts) {
     if (p.room !== room) continue
-    const key = JSON.stringify([p.place, p.what, p.surface ?? null, p.stone ?? null])
+    const key = JSON.stringify([p.place, p.what, p.surface ?? null, p.stone ?? null, p.look ?? null, p.stuff ?? null])
     const e = out.get(key)
     if (e) {
       e.area += p.area
       if (p.length) e.length = (e.length ?? 0) + p.length
     } else out.set(key, { ...p, from: undefined })
   }
-  const order: TakeoffPlace[] = ['floor', 'wall', 'ceiling', 'stone']
+  const order: TakeoffPlace[] = ['floor', 'wall', 'panel', 'ceiling', 'stone']
   return [...out.values()].filter((p) => Math.abs(p.area) >= 50).sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place) || b.area - a.area)
 }
 
@@ -956,6 +1018,20 @@ export function stripTotals(floor: Floor): { kind: 'strip' | 'cover'; metal: Met
     out.set(`${kind}|${m.id}`, e)
   }
   return [...out.values()].sort((a, b) => b.length - a.length)
+}
+
+/** Panelling over the floor: how much there is of each look in each thing it's made of (cm²; its boards by their length too), largest first. */
+export function panelTotals(parts: TakeoffPart[]): { look?: FaceLook; stuff: Stuff; area: number; length: number }[] {
+  const out = new Map<string, { look?: FaceLook; stuff: Stuff; area: number; length: number }>()
+  for (const p of parts) {
+    if (p.place !== 'panel' || !p.stuff) continue
+    const key = `${p.look ?? ''}|${p.stuff}`
+    const e = out.get(key) ?? { look: p.look, stuff: p.stuff, area: 0, length: 0 }
+    e.area += p.area
+    e.length += p.length ?? 0
+    out.set(key, e)
+  }
+  return [...out.values()].sort((a, b) => b.area - a.area)
 }
 
 /** Area and front edge of each stone over the floor (cm², cm), largest first. */

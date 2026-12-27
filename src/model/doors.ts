@@ -20,9 +20,10 @@ export const SLAT_BACKING = 0.6
 
 /**
  * How a door's slats look: on a dark felt backing (acoustic panels, as they've always been); open battens, fixed to
- * the wall with it showing between them; fluted, half-round flutes side by side on a board; or wide slats on the felt.
+ * the wall with it showing between them; fluted, half-round flutes side by side on a board; or wide slats, or fine ones,
+ * on the felt.
  */
-export type SlatLook = 'acoustic' | 'battens' | 'fluted' | 'wide'
+export type SlatLook = 'acoustic' | 'battens' | 'fluted' | 'wide' | 'fine'
 
 /** Each look's slats (cm): how wide, the gap between them, how far they stand out; on a backing; rounded (flutes). */
 export interface SlatSize {
@@ -37,6 +38,7 @@ export const SLAT_LOOKS: Record<SlatLook, SlatSize> = {
   battens: { slat: 4, gap: 3, depth: 2.5, backing: false, round: false },
   fluted: { slat: 2.5, gap: 0, depth: 1.25, backing: true, round: true },
   wide: { slat: 6, gap: 2, depth: 2, backing: true, round: false },
+  fine: { slat: 1.6, gap: 1, depth: 1.4, backing: true, round: false },
 }
 export const slatLook = (s: NonNullable<PlanSymbol['slats']>): SlatSize => SLAT_LOOKS[s.look ?? 'acoustic']
 
@@ -470,7 +472,7 @@ export function slatsSummary(sym: PlanSymbol, floor: Floor, units: Units) {
   const length = formatLength(s.width, units)
   return [
     { over: t('Over it'), beside: t('Either side'), round: t('Round it'), wall: t('Whole wall') }[style],
-    s.look ? { battens: t('Open battens'), fluted: t('Fluted'), wide: t('Wide slats') }[s.look] : '',
+    s.look ? { battens: t('Open battens'), fluted: t('Fluted'), wide: t('Wide slats'), fine: t('Fine slats') }[s.look] : '',
     style === 'wall' ? '' : style !== 'over' ? t('{length} beside it', { length }) : s.width > 0.5 ? t('{length} past it', { length }) : '',
     s.side === 'both' ? t('Both sides') : s.side === 'other' ? names.other : names.home,
     wood ? t(wood) : t('Custom color'),

@@ -6,6 +6,11 @@ import { houseRuns, isCovered, isOpen, isOutdoor, railingRuns, roomOuter, SLAB, 
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/symbols'
 import { upperCabinets, vanityCeiling } from '@/model/stacking'
+import { bedAsBuilt } from '@/model/bedside'
+import { PANEL, panelBuilt, seated } from '@/model/panelling'
+import { panelLeds, panelMade, panelModel } from './joinery'
+import { FITTED, fittedBuilt } from '@/model/fitted'
+import { fittedLeds, fittedMade, fittedModel } from './fitted'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
@@ -181,6 +186,37 @@ function roomWalls(room: Room, openings: Opening[], height: number, base: number
 }
 
 /**
+ * Between rooms drawn farther apart than their two walls are thick, there's nothing between those: what closes that round
+ * the doors and windows going through a room's walls, either side of them, over them and under a window.
+ */
+function jambs(room: Room, floor: Floor, base: number): THREE.BufferGeometry[] {
+  const T = 6
+  const geos: THREE.BufferGeometry[] = []
+  for (const sym of floor.symbols) {
+    const def = SYMBOL_MAP.get(sym.type)
+    if (sym.wall?.roomId !== room.id || !def?.wall || NICHES.has(sym.type)) continue
+    const pose = symbolPose(sym, floor.rooms)
+    const deep = pose.wallThickness ?? 0
+    const across = deep > room.wallThickness + 0.5 && wallFaces(sym, floor)[1]?.room
+    if (!across) continue
+    // In the door's own frame, z out into its room: from the back of this room's wall to the back of the other's.
+    const [z0, z1] = [across.wallThickness - deep / 2, deep / 2 - room.wallThickness]
+    if (z1 - z0 < 0.5) continue
+    const r = (pose.rotation * Math.PI) / 180
+    const at = (x: number, z: number): Point => ({ x: pose.x + x * Math.cos(r) - z * Math.sin(r), y: pose.y + x * Math.sin(r) + z * Math.cos(r) })
+    const w = sym.width / 2
+    const bottom = sym.elevation ?? def.sill ?? 0
+    const top = Math.min(floor.height, bottom + sym.height)
+    const block = (x0: number, x1: number, y0: number, y1: number) => geos.push(prism([at(x0, z0), at(x1, z0), at(x1, z1), at(x0, z1)], y0, y1, base))
+    block(-w - T, -w, bottom, top)
+    block(w, w + T, bottom, top)
+    if (floor.height - top >= T) block(-w - T, w + T, top, top + T)
+    if (bottom >= T) block(-w - T, w + T, bottom - T, bottom)
+  }
+  return geos
+}
+
+/**
  * How far an item's back is from the wall behind it (less than 0: into the wall), if there's one within reach; else
  * nothing (0).
  */
@@ -324,7 +360,7 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
       }
       continue
     }
-    const geos = roomWalls(room, openings, floor.height, base)
+    const geos = [...roomWalls(room, openings, floor.height, base), ...jambs(room, floor, base)]
     const merged = geos.length ? mergeGeometries(geos) : null
     geos.forEach((g) => g.dispose())
     if (!merged) continue
@@ -524,7 +560,9 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
   )
 
   let base = 0
-  for (const [idx, floor] of project.floors.entries()) {
+  for (const [idx, asPlanned] of project.floors.entries()) {
+    // (What hangs on a wall with panelling on it, on the panelling.)
+    const floor = seated(asPlanned)
     const visible =
       opts.filter === 'all' ||
       (opts.filter === 'upToCurrent' && idx <= currentIdx) ||
@@ -706,9 +744,11 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       // An upper cabinet as it's built: up to the ceiling, or one up there alone (another over it comes after). A washer
       // cabinet up to the ceiling.
       const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : null
-      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym.toCeiling ? { ...sym, height: washerCabinetHeight(sym, floor) } : sym
+      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym.toCeiling ? { ...sym, height: washerCabinetHeight(sym, floor) } : bedAsBuilt(sym, floor)
       const seat = on ? { height: on.height, type: on.item.type } : undefined
-      const obj = sym.type === 'person' ? models.model(sym, [hl, seat], [], [], (s) => personModel(s, mats, hl, seat)) : model(made)
+      const panelled = sym.type === PANEL ? panelBuilt(sym, floor) : null
+      const fitted = FITTED.has(sym.type) ? fittedBuilt(sym, floor, ceilingHeightAt(floor, pose)) : null
+      const obj = fitted ? models.model(sym, [hl, fittedMade(fitted)], [], [], (s) => fittedModel(s, mats, hl, fitted)) : panelled ? models.model(sym, [hl, panelMade(panelled)], [], [], (s) => panelModel(s, mats, hl, panelled)) : sym.type === 'person' ? models.model(sym, [hl, seat], [], [], (s) => personModel(s, mats, hl, seat)) : model(made)
       const way = wayThrough(sym, floor, floorBase, obj)
       if (way) doorways.push(way)
       // The floor in a doorway, either side of where its door shuts (or of the middle of its wall): each room's own, going on
@@ -717,11 +757,11 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
         const th = thresholdOf(sym, floor)
         const sides = doorwaySides(sym, floor)
         const r = (pose.rotation * Math.PI) / 180
-        const half = (pose.wallThickness ?? sym.depth) / 2
-        const shutAt = Math.max(-half, Math.min(half, ((obj.userData.shutAt as number | undefined) ?? 0) * (sym.flipY ? -1 : 1)))
+        const [mine, theirs] = [sides[0]?.reach ?? 0, sides[1]?.reach ?? 0]
+        const shutAt = Math.max(-theirs, Math.min(mine, ((obj.userData.shutAt as number | undefined) ?? 0) * (sym.flipY ? -1 : 1)))
         const joins = sides[0]?.floorOf !== sides[1]?.floorOf
-        for (const { face, room, floorOf } of sides) {
-          const deep = half - shutAt * face
+        for (const { face, room, floorOf, reach } of sides) {
+          const deep = reach - shutAt * face
           const floorMat = floorMats.get(floorOf.id)
           if (deep < 0.5 || !floorMat) continue
           const along = new THREE.Vector3(Math.cos(r) * face, 0, Math.sin(r) * face)
@@ -1092,7 +1132,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       const ledsUnder =
         sym.type === 'alcove-niche' || sym.type === 'toilet' ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : undefined
       // (A niche in a wall is as deep as the wall.)
-      const leds = sym.led ? cabinetLeds(pose.wallThickness ? { ...sym, depth: pose.wallThickness } : sym, wallGap, ledsUnder) : null
+      const leds = fitted ? (sym.led ? fittedLeds(fitted) : null) : panelled ? (sym.led ? panelLeds(sym, panelled) : null) : sym.led ? cabinetLeds(pose.wallThickness ? { ...sym, depth: pose.wallThickness } : sym, wallGap, ledsUnder) : null
       if (leds) {
         // (What's set into a wall is in the room it faces.)
         const r = (pose.rotation * Math.PI) / 180

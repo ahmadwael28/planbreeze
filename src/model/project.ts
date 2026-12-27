@@ -15,7 +15,7 @@ import {
   signedArea,
   sub,
 } from './geometry'
-import { ledgeHeight, SYMBOL_MAP } from './symbols'
+import { ledgeHeight, NICHES, SYMBOL_MAP } from './symbols'
 import { t } from '@/i18n'
 import type { Dimension, Floor, OutdoorKind, PlanSymbol, Point, Pose, Project, Railing, Room, WallAttachment } from './types'
 
@@ -278,8 +278,36 @@ export function dimensionPoints(d: Dimension): [Point, Point] {
 }
 
 export interface ResolvedPose extends Pose {
-  /** Thickness of the wall the symbol sits in, if attached. */
+  /** Thickness of the wall the symbol sits in, if attached: a door's or window's, all there is between the rooms either side of it. */
   wallThickness?: number
+}
+
+/** Rooms no farther apart than this have one wall between them, however thick each one's own is (cm). */
+const WALL_BETWEEN = 45
+
+/**
+ * The room across the wall from `p`, on one of a room's edges (`inward`: into that room): the one whose own edge faces it
+ * there, and how far off that is. Rooms can be drawn farther apart than either one's walls are thick (or nearer).
+ */
+export function roomAcross(room: Room, p: Point, inward: Point, rooms: Room[]): { room: Room; edge: number; gap: number } | null {
+  let best: { room: Room; edge: number; gap: number } | null = null
+  for (const r of rooms) {
+    const n = r.points.length
+    if (r.id === room.id || n < 3) continue
+    let sa: number | undefined
+    for (let edge = 0; edge < n; edge++) {
+      const c = r.points[edge]
+      const gap = dot(sub(p, c), inward)
+      if (gap < -0.5 || gap > (best?.gap ?? WALL_BETWEEN)) continue
+      const d = r.points[(edge + 1) % n]
+      const L = dist(c, d)
+      if (L < 0.5 || Math.abs(dot(sub(d, c), inward)) > 0.02 * L) continue
+      const s = dot(sub(p, c), sub(d, c)) / L
+      if (s < 0 || s > L || isOpen(r, edge) || dot(inwardNormal(c, d, (sa ??= signedArea(r.points))), inward) > 0) continue
+      best = { room: r, edge, gap: Math.max(0, gap) }
+    }
+  }
+  return best
 }
 
 /** World position/rotation of a symbol, following its wall if attached. */
@@ -306,9 +334,13 @@ export function symbolPose(sym: PlanSymbol, rooms: Room[]): ResolvedPose {
   const sa = signedArea(pts)
   const inward = inwardNormal(a, b, sa)
   const onEdge = add(a, mul(dir, offset))
-  const center = sub(onEdge, mul(inward, room.wallThickness / 2))
+  // A door or a window goes right through to the room on the other side, however far off that's drawn. (Not out over a
+  // balcony: that's outside the wall.)
+  const across = NICHES.has(sym.type) ? null : roomAcross(room, onEdge, inward, rooms)
+  const t = across && !isOutdoor(across.room) ? Math.max(room.wallThickness, across.gap) : room.wallThickness
+  const center = sub(onEdge, mul(inward, t / 2))
   const rotation = (Math.atan2(dir.y, dir.x) * 180) / Math.PI + (sa < 0 ? 180 : 0)
-  return { x: center.x, y: center.y, rotation, wallThickness: room.wallThickness }
+  return { x: center.x, y: center.y, rotation, wallThickness: t }
 }
 
 /** Find the nearest wall to point `p` within `maxDist` (measured from the wall's center line). */

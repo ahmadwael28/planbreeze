@@ -410,6 +410,95 @@ const twoSided = <T extends THREE.Mesh>(m: T) => {
   return m
 }
 
+/**
+ * A wall light in one of its other styles (see WALL_LIGHT_STYLES): w wide, standing d out from the wall behind it (at
+ * -d/2), h high from `hang` up.
+ */
+function wallLight(ctx: Ctx, g: THREE.Group, sym: PlanSymbol, w: number, d: number, h: number, hang: number) {
+  const metal = frameMat(sym, dark)
+  const wall = -d / 2
+  const mid = hang + h / 2
+  const rose = (r: number, y: number) => {
+    const m = mesh(cylinderOf(r, r, 1.4, 28), metal, 0, y, wall + 0.7)
+    m.rotation.x = Math.PI / 2
+    g.add(m)
+  }
+  const to = (a: [number, number, number], b: [number, number, number], r = 0.5) => g.add(rod(new THREE.Vector3(...a), new THREE.Vector3(...b), r, metal))
+  switch (styleOf(sym)) {
+    case 'globe': {
+      // A frosted glass globe on a short bracket.
+      const r = Math.min(w, h, d - 1.5) / 2
+      const z = d / 2 - r
+      rose(Math.min(3, r * 0.6), mid - r * 0.45)
+      to([0, mid - r * 0.45, wall + 1], [0, mid - r * 0.45, z], 0.6)
+      g.add(mesh(cylinderOf(r * 0.42, r * 0.3, r * 0.5, 24), metal, 0, mid - r * 0.86, z))
+      g.add(lens(ctx, sphereOf(r, 32, 22)).translateY(mid).translateZ(z))
+      g.add(glow(ctx, r * 4, 0, mid, z))
+      pointLight(ctx, g, 0, mid, z, 3.2, r)
+      break
+    }
+    case 'updown': {
+      // A short tube, open at both ends: a beam up the wall and one down it.
+      const r = Math.min(w, d - 2) / 2
+      const z = d / 2 - r
+      g.add(mesh(cylinderOf(r, r, h, 32), metal, 0, mid, z))
+      g.add(mesh(roundedOf(3, h * 0.4, Math.max(1, z - r - wall + 1), 2, 0.4), metal, 0, mid, (wall + z - r) / 2))
+      for (const s of [-1, 1]) {
+        g.add(lens(ctx, cylinderOf(r * 0.78, r * 0.78, 0.4, 24)).translateY(mid + s * (h / 2 + 0.1)).translateZ(z))
+        const beam = spotLight(ctx, g, 0, mid + s * (h / 2 + 0.6), z, 5, 0.6, { penumbra: 0.8, size: r * CM, clear: 2 * CM })
+        if (s > 0) beam.anchor.rotation.x = Math.PI
+      }
+      break
+    }
+    case 'reading': {
+      // A small head on a jointed arm, turned down to a book.
+      const y = hang + h * 0.3
+      rose(Math.min(3.4, w * 0.4), y)
+      const elbow: [number, number, number] = [0, hang + h - 3, wall + d * 0.45]
+      const tip: [number, number, number] = [0, hang + h * 0.72, d / 2 - 5]
+      to([0, y, wall + 1], elbow, 0.45)
+      to(elbow, tip, 0.45)
+      g.add(mesh(sphereOf(0.9, 14, 10), metal, ...elbow))
+      const head = new THREE.Group()
+      head.position.set(...tip)
+      head.rotation.x = -0.45
+      head.add(mesh(cylinderOf(1.6, 3.2, 7, 28), metal, 0, -2.5, 0))
+      head.add(lens(ctx, cylinderOf(2.7, 2.7, 0.3, 24)).translateY(-6.1))
+      g.add(head)
+      const beam = spotLight(ctx, g, 0, tip[1] - 5.6, tip[2] + 2.7, 5, 0.62, { penumbra: 0.7, size: 2.5 * CM, clear: 3 * CM })
+      beam.anchor.rotation.x = -0.45
+      break
+    }
+    case 'bar': {
+      // A slim bar held off the wall, lit all along: out into the room, and up and down the wall it's on.
+      const z = d / 2 - 1.5
+      rose(Math.min(4, w * 0.15), mid)
+      to([0, mid, wall + 1], [0, mid, z - 1], 0.7)
+      g.add(mesh(roundedOf(w, 2.6, 2.6, 2, 0.6), metal, 0, mid, z - 0.4))
+      g.add(lens(ctx, boxOf(w - 1, 1.7, 0.7)).translateY(mid).translateZ(z + 1.2))
+      for (const s of [-1, 1]) stripLight(ctx, g, w - 1, [0, mid + s * 1.6, z + 0.6], 'x', [0, s, 0.3], 3.2)
+      break
+    }
+    default: {
+      // A linen shade on a bracket, open above and below.
+      const r = Math.min(w, d - 1) / 2
+      const z = d / 2 - r
+      const y = hang + h * 0.36
+      rose(3.2, hang + 4)
+      to([0, hang + 4, wall + 1], [0, hang + 4, z], 0.55)
+      to([0, hang + 4, z], [0, y, z], 0.55)
+      const shade = twoSided(lens(ctx, cylinderOf(r * 0.72, r, h * 0.62, 40, 1, true)))
+      shade.position.set(0, y + h * 0.31, z)
+      g.add(shade)
+      g.add(glow(ctx, r * 3.4, 0, y + h * 0.3, z))
+      stripLight(ctx, g, h * 0.5, [0, y + h * 0.31, z], 'y', [0, 0, 1], 3)
+      const open = { penumbra: 1, size: 4 * CM, clear: h * CM }
+      spotLight(ctx, g, 0, y + h * 0.5, z, 1.8, 1.05, open).anchor.rotation.x = Math.PI
+      spotLight(ctx, g, 0, y + h * 0.1, z, 1.8, 1.05, open)
+    }
+  }
+}
+
 /** A pendant light in one of its styles (see PENDANT_STYLES): radius r, shade height h, its bottom at `hang`. */
 function pendant(ctx: Ctx, g: THREE.Group, style: string, r: number, h: number, hang: number, top: number) {
   const cord = (y: number, x = 0, z = 0) => g.add(mesh(cylinderOf(0.3, 0.3, Math.max(1, top - y), 6), dark(), x, (top + y) / 2, z))
@@ -735,7 +824,11 @@ export function buildFixture(
     }
     case 'wall': {
       const h = sym.height || 25
-      g.add(mesh(roundedOf(w * 0.6, h, 4, 2, 1), dark(), 0, hang + h / 2, -d / 2 + 2))
+      if (styleOf(sym) !== 'half') {
+        wallLight(ctx, g, sym, w, d, h, hang)
+        break
+      }
+      g.add(mesh(roundedOf(w * 0.6, h, 4, 2, 1), sym.frame ? frameMat(sym, dark) : dark(), 0, hang + h / 2, -d / 2 + 2))
       // Half cylinder bulging into the room (+Z).
       g.add(lens(ctx, cylinderOf(w / 2, w / 2, h * 0.8, 24, 1, false, -Math.PI / 2, Math.PI)).translateY(hang + h / 2).translateZ(-d / 2 + 3))
       g.add(glow(ctx, 40, 0, hang + h / 2, 4))

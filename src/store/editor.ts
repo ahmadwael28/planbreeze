@@ -14,6 +14,7 @@ import {
 } from '@/model/project'
 import { add, bbox, crossesItself, dist, dot, inwardNormal, labelPoint, mul, normalize, pointInPolygon, signedArea, sub } from '@/model/geometry'
 import { allRefs, clipFootprint, clipSize, copyFloor, copyItems, deleteItems, exists, moveItems, pasteItems, refKey, refsOf, rotateItems, selectionOf, setGroup } from '@/model/items'
+import { standClear } from '@/model/panelling'
 import { newSwitchLabel, switchRoom } from '@/model/switches'
 import { arrange, arrangeable } from '@/model/arrange'
 import type { Arrangement } from '@/model/arrange'
@@ -224,7 +225,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   commit: (recipe) => {
     const { project, past } = get()
     if (isViewOnly(project)) return
-    const next = heal(apply(project, recipe))
+    const next = standOff(project, heal(apply(project, recipe)))
     if (next === project) return
     // A room can't be made a shape whose walls cross (its area and walls would be nonsense): the change isn't made.
     const crossed = crossedRoom(project, next)
@@ -894,6 +895,15 @@ function heal(p: Project): Project {
   return next
 }
 
+/** What stands against wall panelling kept off it, and up against it, as it changes (see standClear). */
+function standOff(before: Project, after: Project): Project {
+  const floors = after.floors.map((f) => {
+    const was = before.floors.find((q) => q.id === f.id)
+    return was ? standClear(was, f) : f
+  })
+  return floors.some((f, i) => f !== after.floors[i]) ? { ...after, floors } : after
+}
+
 /**
  * The arrow keys: what's picked a step that way, as dragging it does. A door or window slides along its wall; a room's
  * picked corners move (one corner, with the corners of rooms open to it that sit on it); its picked wall moves square
@@ -994,6 +1004,7 @@ export function healDrag() {
   if (!isViewOnly(useEditor.getState().project)) useEditor.setState((s) => ({ project: heal(s.project) }))
   const st = useEditor.getState()
   const before = st.past[st.past.length - 1]
+  if (before && !isViewOnly(st.project)) useEditor.setState((s) => ({ project: standOff(before, s.project) }))
   const crossed = before && crossedRoom(before, st.project)
   if (crossed) {
     useEditor.setState({ project: before, past: st.past.slice(0, -1) })

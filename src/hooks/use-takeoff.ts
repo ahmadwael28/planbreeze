@@ -4,9 +4,10 @@ import { FINISHES, finishOf, GLOSS } from '@/model/finishes'
 import { SKIRTING_WHITE, SKIRTING_WOODS } from '@/model/skirting'
 import type { SkirtingLook } from '@/model/skirting'
 import { SHELF_STONE, takeoff } from '@/model/takeoff'
+import { FACES, stuffOf, STUFF_KINDS } from '@/model/joinery'
 import { WORKTOPS } from '@/model/symbols'
 import type { TakeoffPart, TakeoffPlace } from '@/model/takeoff'
-import type { ProjectImage, Surface } from '@/model/types'
+import type { FaceLook, ProjectImage, Stuff, Surface } from '@/model/types'
 import { useEditor, useFloor } from '@/store/editor'
 
 /**
@@ -45,6 +46,12 @@ export function skirtingName(look: SkirtingLook, images?: ProjectImage[]) {
   if (look.metal) return t(look.metal.name)
   const known = [{ name: 'White', hex: SKIRTING_WHITE }, ...(look.of === 'wood' ? SKIRTING_WOODS : FINISHES.paint.colors)].find((c) => c.hex.toLowerCase() === look.color?.toLowerCase())
   return `${look.of === 'wood' ? t('Wood') : t('Painted')} · ${t(known?.name ?? 'Custom color')}`
+}
+
+/** What panelling is called: its look (none: its boards), and what it's made of. */
+export function panelName(look: FaceLook | undefined, stuff: Stuff) {
+  const s = stuffOf(stuff)
+  return { name: look ? t(FACES[look].name) : t('Ledges and top boards'), detail: `${t(STUFF_KINDS[s.kind].name)} · ${t(s.name)}` }
 }
 
 /** What a stone's called (a worktop's, or the light stone shelves are made of). */

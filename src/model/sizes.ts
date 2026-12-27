@@ -36,6 +36,7 @@ const RULES: Record<string, Rules> = {
   'sofa-table': { width: [60, 300], depth: [20, 50], height: [55, 90] },
   'tv-unit': { width: [80, 500], depth: [25, 70], height: [30, 90] },
   'tv-stand': { width: [60, 500], depth: [25, 70], height: [30, 90] },
+  'tv-desk': { width: [160, 600], depth: [45, 100], height: [60, 95] },
   'display-cabinet': { width: [60, 300], depth: [30, 60], height: [120, 260] },
   sideboard: { width: [80, 300], depth: [35, 60], height: [60, 100] },
   'coffee-corner': { width: [60, 240], depth: [40, 70], height: [150, 260] },
@@ -52,7 +53,10 @@ const RULES: Record<string, Rules> = {
   'wardrobe-corner': { width: [100, 500], depth: [100, 500], height: [150, 300] },
   nightstand: { width: [30, 80], depth: [25, 60], height: [35, 80] },
   'dressing-table': { width: [70, 180], depth: [35, 60], height: [70, 82] },
+  // Along each wall.
+  'dressing-corner': { width: [100, 350], depth: [90, 350], height: [65, 95] },
   desk: { width: [60, 300], depth: [40, 100], height: [65, 110] },
+  'wall-panel': { width: [20, 2000], depth: [1.5, 60], height: [20, 500] },
   // Along each wall.
   'desk-corner': { width: [100, 260], depth: [100, 260], height: [65, 110] },
   // Kitchen

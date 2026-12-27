@@ -96,12 +96,13 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
           <Choice
             label={t('Look')}
             value={s.look ?? 'acoustic'}
-            onChange={(v) => setSlats(sym.id, (x) => void (v === 'acoustic' ? delete x.look : (x.look = v as 'battens' | 'fluted' | 'wide')))}
+            onChange={(v) => setSlats(sym.id, (x) => void (v === 'acoustic' ? delete x.look : (x.look = v as 'battens' | 'fluted' | 'wide' | 'fine')))}
             options={[
               { value: 'acoustic', label: t('Acoustic'), title: t('3 cm slats on a dark felt backing') },
               { value: 'battens', label: t('Open battens'), title: t('4 cm battens on the wall, 3 cm apart, the wall showing between them') },
               { value: 'fluted', label: t('Fluted'), title: t('Half-round flutes side by side on a board') },
               { value: 'wide', label: t('Wide slats'), title: t('6 cm slats on a dark felt backing') },
+              { value: 'fine', label: t('Fine slats'), title: t('1.6 cm slats, 1 cm apart, on a dark backing') },
             ]}
           >
             <p className="text-xs text-muted-foreground">
@@ -111,6 +112,8 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
                   ? t('Rounded flutes side by side, no gaps, on a board in the same wood.')
                   : s.look === 'wide'
                     ? t('Wide slats on a dark felt backing.')
+                    : s.look === 'fine'
+                      ? t('Fine slats close together on a dark backing.')
                     : t('Narrow slats on a dark felt backing, as acoustic panels are.')}
             </p>
           </Choice>

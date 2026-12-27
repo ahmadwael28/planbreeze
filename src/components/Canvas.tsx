@@ -20,6 +20,7 @@ import {
 } from '@/model/geometry'
 import { toast } from 'sonner'
 import { ceilingLight, ceilingRoom, coveRuns } from '@/model/lighting'
+import { PANEL, seated } from '@/model/panelling'
 import { dimensionPoints, findWallSnap, floorBounds, isOpen, isOutdoor, moveWall, newSymbol, roomOuter, symbolPose, wallMountPose } from '@/model/project'
 import { boxMagnet, magnetize } from '@/model/magnet'
 import { acrossRoom, connectedRooms, dividePoints, followersOf, movedLine, openPair } from '@/model/divide'
@@ -1300,6 +1301,8 @@ export function Canvas() {
     setMarks([])
     // Reshaped or moved: rooms open to each other stay matched (or get a wall where they no longer meet).
     if (d?.moved && (d.type === 'room' || d.type === 'vertex' || d.type === 'edge' || d.type === 'multi' || d.type === 'multi-rotate')) healDrag()
+    // Panelling put behind what stands there: that's off the wall by as much.
+    if ((d?.type === 'symbol' || d?.type === 'resize') && d.moved && d.orig.type === PANEL) healDrag()
     // A person dropped onto a seat or bed settles onto it.
     if (d?.type === 'symbol' && d.moved && d.orig.type === 'person' && d.orig.pose) updatePerson(d.id, {}, true)
     // A sofa table dropped near a sofa tucks in behind it.
@@ -1777,7 +1780,8 @@ export function Canvas() {
 
         {/* selected symbol: bounds, rotate & resize handles */}
         {selSym && !selSym.room && (() => {
-          const pose = symbolPose(selSym, floor.rooms)
+          // (Where it's seen: out on the panelling, if it hangs on a wall that has some.)
+          const pose = symbolPose(seated(floor).symbols.find((s) => s.id === selSym.id) ?? selSym, floor.rooms)
           const dpt = pose.wallThickness ?? selSym.depth
           const hw = selSym.width / 2 + px(3)
           const hd = dpt / 2 + px(3)

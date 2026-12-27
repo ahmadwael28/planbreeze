@@ -5,8 +5,10 @@
  * It's all worked out from the plan: every spot in the room is tried, and scored by what'd be seen from it.
  */
 import { leavesOf, openNow } from './curtains'
+import { FITTED, fittedTop } from './fitted'
 import { bbox, pointInPolygon, projectOnSegment } from './geometry'
 import { ceilingHeightAt, ROOM_LIGHTS } from './lighting'
+import { PANEL, panelBuilt } from './panelling'
 import { isCovered, symbolPose } from './project'
 import { heightsOf } from './stacking'
 import { SYMBOL_MAP } from './symbols'
@@ -53,11 +55,13 @@ function blockOf(sym: PlanSymbol, floor: Floor): Block {
   const p = symbolPose(sym, floor.rooms)
   const r = (p.rotation * Math.PI) / 180
   const { top, bottom } = heightsOf(sym, floor)
+  // Panelling, as high as it's built; furniture built to fit, up to its mirror or its back.
+  const real = sym.type === PANEL ? Math.max(top, ...panelBuilt(sym, floor).parts.flatMap((q) => q.pieces.map((x) => x.y1))) : FITTED.has(sym.type) ? fittedTop(sym, floor) : top
   const def = SYMBOL_MAP.get(sym.type)
   // A lamp hung on wires is only itself (what it hangs by hides nothing); a shower's glass, and the television on a TV
   // unit (see `tvUnit` in three/furniture), count too.
   const hung = def?.fixture && def.fixture !== 'switch' && def.fixture !== 'wall' && def.elevation !== undefined
-  const high = hung ? bottom + sym.height : GLASS.has(sym.type) ? sym.height : sym.type === 'tv-unit' ? top + 5 + Math.min(sym.width * 0.72, 165) * 0.5625 : top
+  const high = hung ? bottom + sym.height : GLASS.has(sym.type) ? sym.height : sym.type === 'tv-unit' ? top + 5 + Math.min(sym.width * 0.72, 165) * 0.5625 : real
   return { x: p.x, y: p.y, cos: Math.cos(r), sin: Math.sin(r), w: sym.width / 2, d: sym.depth / 2, z0: Math.min(bottom, top), z1: high }
 }
 
@@ -156,7 +160,7 @@ export function itemView(sym: PlanSymbol, floor: Floor, lens: { h: number; v: nu
         if (near(block, 100)) leaves.push({ block, own: s.id === sym.id })
       }
     }
-    if (s.id === sym.id || s.type === 'label' || def?.wall || s.room || def?.fixture === 'switch' || s.type === 'outlet') continue
+    if (s.id === sym.id || s.type === 'label' || s.type === PANEL || def?.wall || s.room || def?.fixture === 'switch' || s.type === 'outlet') continue
     const block = blockOf(s, floor)
     if (GLASS.has(s.type)) {
       glass.push(block)

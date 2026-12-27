@@ -10,12 +10,12 @@ import type { ProjectImage, Surface, Units } from '@/model/types'
 import { floorStats } from '@/model/project'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { isCovered } from '@/model/project'
-import { finishTotals, roomSurfaces, skirtingTotals, stoneTotals, stripTotals } from '@/model/takeoff'
+import { finishTotals, panelTotals, roomSurfaces, skirtingTotals, stoneTotals, stripTotals } from '@/model/takeoff'
 import { formatArea, formatLength } from '@/model/units'
 import { useEditor, useFloor } from '@/store/editor'
 import { SKIRTINGS } from '@/model/skirting'
 import { THRESHOLDS } from '@/model/thresholds'
-import { finishLabel, skirtingName, stoneName, useTakeoff } from '@/hooks/use-takeoff'
+import { finishLabel, panelName, skirtingName, stoneName, useTakeoff } from '@/hooks/use-takeoff'
 import { Breakdown } from './Surfaces'
 
 export function SummaryPanel() {
@@ -50,6 +50,7 @@ export function SummaryPanel() {
   const skirts = useMemo(() => skirtingTotals(floor), [floor])
   const strips = useMemo(() => stripTotals(floor), [floor])
   const stones = useMemo(() => stoneTotals(parts), [parts])
+  const panelling = useMemo(() => panelTotals(parts), [parts])
   const surfaces = floor.rooms.map((r) => ({ room: r, ...roomSurfaces(parts, r.id) }))
   const total = surfaces.reduce((s, r) => ({ floor: s.floor + r.floor, walls: s.walls + r.walls, ceiling: s.ceiling + r.ceiling }), { floor: 0, walls: 0, ceiling: 0 })
 
@@ -220,6 +221,40 @@ export function SummaryPanel() {
               </TableBody>
             </Table>
             <p className="text-xs text-muted-foreground">{t('Worktops, vanity and bench tops, door thresholds, niche sills and the shelves on toilet boxes and half walls. To buy: plus a tenth for cuts; the front edge is what’s polished.')}</p>
+          </div>
+        </>
+      )}
+      {panelling.length > 0 && (
+        <>
+          <Separator />
+          <div className="space-y-2">
+            <h4 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{t('Wall panelling')}</h4>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('Look')}</TableHead>
+                  <TableHead className="text-end">{t('To buy')}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {panelling.map((p) => {
+                  const f = panelName(p.look, p.stuff)
+                  return (
+                    <TableRow key={`${p.look}|${p.stuff}`}>
+                      <TableCell className="max-w-40">
+                        <div className="truncate">{f.name}</div>
+                        <div className="truncate text-xs text-muted-foreground tabular-nums">{`${f.detail} · ${formatArea(p.area, units)}`}</div>
+                      </TableCell>
+                      <TableCell className="text-end align-top tabular-nums">
+                        {formatArea(p.area * 1.1, units)}
+                        {p.length > 0.5 && <div className="text-xs text-muted-foreground">{t('{length} long', { length: formatLength(p.length, units) })}</div>}
+                      </TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+            <p className="text-xs text-muted-foreground">{t('Panelling on walls and headboards on it, by its look and what it’s made of. To buy: plus a tenth for cuts. The wall behind it isn’t counted with the walls.')}</p>
           </div>
         </>
       )}

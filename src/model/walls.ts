@@ -10,6 +10,8 @@ export interface Opening {
   center: Point
   dir: Point
   width: number
+  /** How deep the wall it goes through is (cm). */
+  depth: number
   bottom: number
   top: number
   /** A niche: only this deep (cm), from the face of the wall toward `facing` (the room it's in). */
@@ -58,6 +60,7 @@ export function wallOpenings(floor: Floor): Opening[] {
       center: { x: pose.x, y: pose.y },
       dir: { x: Math.cos(r), y: Math.sin(r) },
       width: sym.width,
+      depth: pose.wallThickness ?? sym.depth,
       bottom,
       top: bottom + sym.height,
       ...(NICHES.has(sym.type) && {
@@ -84,7 +87,8 @@ export function cutsFor(openings: Opening[], a: Point, dir: Point, out: Point, t
   const centerLine = add(a, mul(out, t / 2))
   return openings
     .filter((o) => Math.abs(o.dir.x * dir.y - o.dir.y * dir.x) < 0.02)
-    .filter((o) => Math.abs(dot(sub(o.center, centerLine), out)) < t / 2 + 1)
+    // (Between rooms drawn far apart, it goes through both their walls.)
+    .filter((o) => Math.abs(dot(sub(o.center, centerLine), out)) < Math.max(t, o.depth) / 2 + 1)
     .map((o) => {
       const s = dot(sub(o.center, a), dir)
       const cut: Cut = { s1: Math.max(0, s - o.width / 2), s2: Math.min(L, s + o.width / 2), bottom: o.bottom, top: o.top }

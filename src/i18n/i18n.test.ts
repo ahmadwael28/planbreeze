@@ -45,6 +45,13 @@ const LISTS: Record<string, RegExp[]> = {
   'model/skirting.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
   'model/thresholds.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
   'model/takeoff.ts': [/stone\(ctx, [^'\n]+, '([^']+)'/g, /what: '([^']+)'/g, /push\('([^']+)'/g, /'([A-Z][^']*)' :/g, /: '([A-Z][^']*)'(?:,|$| \})/gm],
+  'model/joinery.ts': [/name: '([^']+)'/g, /(?:hint|short): '([^']+)'/g, /slatted\('\w+', '([^']+)', '([^']+)'/g, /^ {2}\['([^']+)', \[/gm],
+  'model/panelling.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
+  'model/bedside.ts': [/name: '([^']+)'/g],
+  'model/fitted.ts': [/name: '([^']+)'/g],
+  'components/PanelProps.tsx': [/^ {2}\w+: \['([^']+)', '([^']+)'\],$/gm],
+  'components/FittedProps.tsx': [/^ {2}\w+: \['([^']+)', '([^']+)'\],$/gm, /(?:door|drawer|open|vent): '([^']+)'/g],
+  'components/MirrorShapes.tsx': [/^ {2}\['\w+', '([^']+)'\],$/gm],
   'components/RenderDialog.tsx': [/id: '(?:draft|good|best|off|soft|strong)', name: '([^']+)'/g],
 }
 
