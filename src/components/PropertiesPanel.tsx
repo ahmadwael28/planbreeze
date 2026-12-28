@@ -80,15 +80,15 @@ import { cn } from '@/lib/utils'
 import { area, dist, dot, normalize, perimeter, pointInPolygon, sub } from '@/model/geometry'
 import { wallBehind } from '@/model/walls'
 import { alcoveFit, wallColumns, wallSign } from '@/model/developed'
-import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, pruneControls, switchesFor, TRACK_HANG } from '@/model/lighting'
+import { CEILING_STYLES, ceilingHeightAt, kelvinName, kelvinOf, pruneControls, switchesFor } from '@/model/lighting'
 import { FINISHES } from '@/model/finishes'
 import { beamFinish, vanityClear } from '@/model/built'
 import { roomSurfaces } from '@/model/takeoff'
 import { finishLabel, useTakeoff } from '@/hooks/use-takeoff'
-import { DEFAULT_RAILING, isCovered, isOpen, isOutdoor, keepBack, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
+import { DEFAULT_RAILING, isCovered, isOpen, isOutdoor, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
 import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
-import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
+import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
 import { doorFit, panelOver, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
@@ -99,11 +99,13 @@ import { BEDS } from '@/model/bedside'
 import { HAS_FITTINGS } from '@/model/fittings'
 import { HEATER } from '@/model/heater'
 import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
-import { DRESSING, FITTED, keepCorner, MEDIA } from '@/model/fitted'
+import { DRESSING, FITTED, MEDIA } from '@/model/fitted'
 import { PANEL } from '@/model/panelling'
 import { ToiletCabinet } from './ToiletCabinet'
-import { CEILING_CABINET, upperCabinets } from '@/model/stacking'
-import { setCorner, UPPER_CORNER, washerCabinetHeight } from '@/model/cabinets'
+import { upperCabinets } from '@/model/stacking'
+import { washerCabinetHeight } from '@/model/cabinets'
+import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, resizeItem, setUpperKind, shapeUpper, shapeWasherCabinet, upperKind, washerUnder } from '@/model/choices'
+import type { UpperKind } from '@/model/choices'
 import type { FrameColor } from '@/model/symbols'
 import { formatArea, formatLength } from '@/model/units'
 import { PERSON, PERSON_PRESETS, personLook, personSupport, POSE_NAMES } from '@/model/people'
@@ -145,7 +147,7 @@ import {
 import { boxGaps, centeredPosition, openSides, wallGaps } from '@/model/guides'
 import type { Side } from '@/model/guides'
 import { BACK_TO_WALL, backToNearestWall, pushedTo, sideGaps } from '@/model/magnet'
-import { isRound, resized, sizeRule } from '@/model/sizes'
+import { isRound, sizeRule } from '@/model/sizes'
 import type { Dim } from '@/model/sizes'
 import { useUi } from '@/store/ui'
 import { LengthInput, NumberInput, TextInput } from './LengthInput'
@@ -883,19 +885,7 @@ function FabricControls({ sym }: { sym: PlanSymbol }) {
   )
 }
 
-/** Items with a choice of hinged or sliding doors, and which they have unless chosen. */
-const DOOR_DEFAULT: Record<string, 'hinged' | 'sliding'> = {
-  shower: 'hinged',
-  'shower-quadrant': 'sliding',
-  wardrobe: 'hinged',
-  'wardrobe-corner': 'hinged',
-  window: 'hinged',
-  'window-wide': 'hinged',
-}
-
 /** Which sides of a shower have glass: by default the ones not against a wall, or chosen. */
-/** A toilet's usual size (width, depth): standing on the floor, hung with its tank in a box, or in the wall. */
-const TOILET_SIZES = { floor: [40, 65], box: [60, 74], wall: [38, 54] }
 
 /**
  * The column on the same wall as a wall-hung toilet, near it (within a metre and a half along the wall): how deep it
@@ -935,54 +925,20 @@ function ToiletMount({ sym }: { sym: PlanSymbol }) {
       const f = draftFloor(d)
       const s = f.symbols.find((x) => x.id === sym.id)
       if (!s) return
-      const next = Math.min(LEDGE_RANGE[1], Math.max(LEDGE_RANGE[0], Math.round(v * 10) / 10))
-      for (const w of linedUp(f, s)) {
+      const lined = linedUp(f, s)
+      const next = raiseLedge(s, v)
+      for (const w of lined) {
         if (w.type === 'shower') w.halfWall = next
         else w.height = next
       }
-      if (next === LEDGE_HEIGHT) delete s.tankHeight
-      else s.tankHeight = next
     })
-  // A deeper or shallower box: the toilet as much deeper, its bowl the same, its back where it was (on the wall).
-  const setDepth = (v: number) =>
-    updateSymbol(sym.id, (s) => {
-      const next = Math.min(TANK_BOX_RANGE[1], Math.max(TANK_BOX_RANGE[0], Math.round(v * 10) / 10))
-      const total = s.depth - tankBoxDepth(s) + next
-      if (next === TANK_BOX) delete s.tankDepth
-      else s.tankDepth = next
-      keepBack(s, total)
-      s.depth = total
-    })
-  const reshape = (s: PlanSymbol, [w, d]: number[]) => {
-    const r = (s.rotation * Math.PI) / 180
-    const f = s.flipY ? -1 : 1
-    const shift = (s.depth - d) / 2
-    s.x += Math.sin(r) * f * shift
-    s.y -= Math.cos(r) * f * shift
-    s.width = w
-    s.depth = d
-  }
+  const setDepth = (v: number) => updateSymbol(sym.id, (s) => deepenTankBox(s, v))
   return (
     <>
       <Choice
         label={t('Type')}
         value={sym.mount !== 'wall' ? 'floor' : sym.panOnFloor ? 'back' : 'wall'}
-        onChange={(v) =>
-          updateSymbol(sym.id, (s) => {
-            if (v === 'floor') {
-              delete s.mount
-              delete s.tankBox
-              delete s.panOnFloor
-              reshape(s, TOILET_SIZES.floor)
-              return
-            }
-            // Its tank concealed, the pan hung on the wall or standing on the floor against it (back to wall).
-            if (s.mount !== 'wall') reshape(s, s.tankBox === 'none' ? TOILET_SIZES.wall : [TOILET_SIZES.box[0], TOILET_SIZES.wall[1] + tankBoxDepth(s)])
-            s.mount = 'wall'
-            if (v === 'back') s.panOnFloor = true
-            else delete s.panOnFloor
-          })
-        }
+        onChange={(v) => updateSymbol(sym.id, (s) => mountToilet(s, v))}
         options={[
           { value: 'floor', label: t('With its tank') },
           { value: 'wall', label: t('Wall-hung') },
@@ -994,13 +950,7 @@ function ToiletMount({ sym }: { sym: PlanSymbol }) {
           label={t('Concealed tank')}
           stacked
           value={box}
-          onChange={(v) =>
-            updateSymbol(sym.id, (s) => {
-              if (v === 'ledge') delete s.tankBox
-              else s.tankBox = v
-              if ((box === 'none') !== (v === 'none')) reshape(s, v === 'none' ? TOILET_SIZES.wall : [TOILET_SIZES.box[0], TOILET_SIZES.wall[1] + tankBoxDepth(s)])
-            })
-          }
+          onChange={(v) => updateSymbol(sym.id, (s) => chooseTankBox(s, v))}
           options={[
             { value: 'ledge', label: t('Box with a shelf') },
             { value: 'full', label: t('Box to the ceiling') },
@@ -1107,16 +1057,7 @@ function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units })
       <Choice
         label={t('Shape')}
         value={shape}
-        onChange={(v) =>
-          updateSymbol(sym.id, (s) => {
-            if (v === 'column') delete s.style
-            else s.style = v
-            // Wide enough for two columns; one, as wide as one usually is.
-            if (v === 'side') s.width = Math.max(s.width, 130)
-            else if (v === 'cupboard') s.width = Math.max(s.width, 110)
-            else if (s.width > 100) s.width = 70
-          })
-        }
+        onChange={(v) => updateSymbol(sym.id, (s) => shapeWasherCabinet(s, v))}
         options={WASHER_SHAPES.map(([value, label, title]) => ({ value, label: t(label), title: t(title) }))}
       >
         <p className="text-xs text-muted-foreground">{t(WASHER_SHAPES.find(([v]) => v === shape)?.[2] ?? '')}</p>
@@ -1124,14 +1065,7 @@ function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units })
       <Choice
         label={t('In it')}
         value={sym.dryer ? 'dryer' : 'washer'}
-        onChange={(v) =>
-          updateSymbol(sym.id, (s) => {
-            if (v === 'washer') return void delete s.dryer
-            s.dryer = true
-            // Tall enough for the dryer on the washer, and a cupboard over them.
-            if (s.style !== 'side' && s.height < 200) s.height = 220
-          })
-        }
+        onChange={(v) => updateSymbol(sym.id, (s) => addDryer(s, v === 'dryer'))}
         options={WASHER_MACHINES.map(([value, label]) => ({ value, label: t(label) }))}
       />
       <Choice
@@ -1272,16 +1206,7 @@ function VanityOptions({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; u
             physical
             label={t('Washing machine')}
             value={sym.washer ?? 'none'}
-            onChange={(v) =>
-              updateSymbol(sym.id, (s) => {
-                if (v === 'none') return void delete s.washer
-                s.washer = v
-                // Room for it: a bay beside the cabinet, deep and high enough to go under the top.
-                const next = resized(s, { width: Math.max(s.width, WASHER_BAY + 60), depth: Math.max(s.depth, 55), height: Math.max(s.height, 90) })
-                if (!s.wall) keepBack(s, next.depth)
-                Object.assign(s, next)
-              })
-            }
+            onChange={(v) => updateSymbol(sym.id, (s) => washerUnder(s, v))}
             options={[
               { value: 'left', label: t('Left') },
               { value: 'none', label: t('None') },
@@ -2690,29 +2615,6 @@ const lightSummary = (sym: PlanSymbol) => `${t(kelvinName(kelvinOf(sym.light)))}
 /** What's said of a choice: the label of the option it's set to. */
 const said = (options: [string, string][], value: string) => t(options.find(([v]) => v === value)?.[1] ?? value)
 
-/**
- * An upper cabinet's run (see upperCabinets): just it, it up to the ceiling, it and another over it up to the ceiling,
- * or just a cabinet at the ceiling.
- */
-type UpperKind = 'upper' | 'tall' | 'both' | 'top'
-const upperKind = (s: PlanSymbol): UpperKind =>
-  s.type !== 'wall-cabinet' ? 'upper' : s.ceilingCabinet === 'only' ? 'top' : s.ceilingCabinet === 'over' ? 'both' : s.toCeiling ? 'tall' : 'upper'
-
-/**
- * Make an upper cabinet's run so. One alone at the ceiling is made as tall as one there usually is; an upper cabinet
- * from that, as tall as one usually is.
- */
-function setUpperKind(s: PlanSymbol, v: UpperKind) {
-  const was = upperKind(s)
-  delete s.toCeiling
-  delete s.ceilingCabinet
-  if (v === 'tall') s.toCeiling = true
-  if (v === 'both') s.ceilingCabinet = 'over'
-  if (v === 'top') s.ceilingCabinet = 'only'
-  if (v === 'top' && was !== 'top') s.height = CEILING_CABINET
-  if (v !== 'top' && was === 'top') s.height = SYMBOL_MAP.get(s.type)?.height ?? s.height
-}
-
 /** Duplicate and delete, in the header. */
 function ItemActions() {
   return (
@@ -2944,14 +2846,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
         <Choice
           label={t('Shape')}
           value={sym.corner ? 'corner' : 'straight'}
-          onChange={(v) =>
-            updateSymbol(sym.id, (s) => {
-              // Its back kept on the wall it's on.
-              const usual = def?.depth ?? 35
-              keepBack(s, v === 'corner' ? UPPER_CORNER : usual)
-              setCorner(s, v === 'corner', usual)
-            })
-          }
+          onChange={(v) => updateSymbol(sym.id, (s) => shapeUpper(s, v === 'corner'))}
           options={shapes.map(([value, label]) => ({ value, label: t(label) }))}
         >
           {sym.corner && (
@@ -3201,13 +3096,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
                             description: t('Kept to a size it comes in.'),
                           })
                         }
-                        updateSymbol(sym.id, (s) => {
-                          const next = resized(s, { [dim]: v })
-                          // Against a wall, it keeps its back there as it's made deeper or shallower.
-                          if (corner && dim === 'width') keepCorner(s, next.width)
-                          if (dim === 'depth' && !s.wall && (def?.wallMount || BACK_TO_WALL.has(s.type))) keepBack(s, next.depth)
-                          Object.assign(s, next)
-                        })
+                        updateSymbol(sym.id, (s) => resizeItem(s, { [dim]: v }))
                       }}
                     />
                   )
@@ -3428,21 +3317,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
               {(id) => (
                 <Select
                   value={styleOf(sym)}
-                  onValueChange={(v) =>
-                    updateSymbol(sym.id, (s) => {
-                      s.style = v
-                      // Made as tall as it usually is in that style (a slim hood, a tall mantel one).
-                      const { height, width, depth } = STYLES[s.type].find((p) => p.id === v) ?? {}
-                      if (width) s.width = width
-                      if (depth) {
-                        if (def?.wallMount) keepBack(s, depth)
-                        s.depth = depth
-                      }
-                      if (height) s.height = height
-                      // A track hung on wires, at the height one usually hangs.
-                      if (s.type === 'track' && v === 'suspended' && s.elevation === undefined) s.elevation = TRACK_HANG
-                    })
-                  }
+                  onValueChange={(v) => updateSymbol(sym.id, (s) => chooseStyle(s, v))}
                 >
                   <SelectTrigger id={id} size="sm" className="w-full">
                     <SelectValue />

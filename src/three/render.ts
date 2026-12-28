@@ -20,6 +20,7 @@ import { fluxOf, openness, placeOf, reaches } from './lamps'
 import type { VirtualLight } from './lamps'
 import { renderSource } from './renderSource'
 import type { RenderSource } from './renderSource'
+import { later } from '@/utils/later'
 
 export interface RenderProgress {
   /** Getting the scene ready (`prepared`: 0 … 1), drawing it (`samples` so far), or finished. */
@@ -235,36 +236,6 @@ export const PATCHES: [string, string][] = [
 ]
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-/**
- * Something done in a while, by a clock that keeps time in a hidden tab: the page's own timers are slowed there to
- * once a second (later, once a minute), a worker's aren't, so a render goes on at its pace while the user's elsewhere.
- * Returns what calls it off.
- */
-let clock: { worker: Worker; waiting: Map<number, () => void>; last: number } | null = null
-function later(ms: number, fn: () => void): () => void {
-  try {
-    if (!clock) {
-      const src = 'onmessage = (e) => setTimeout(() => postMessage(e.data[0]), e.data[1])'
-      const worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })))
-      const waiting = new Map<number, () => void>()
-      worker.onmessage = (e: MessageEvent<number>) => {
-        const f = waiting.get(e.data)
-        waiting.delete(e.data)
-        f?.()
-      }
-      clock = { worker, waiting, last: 0 }
-    }
-    const c = clock
-    const id = ++c.last
-    c.waiting.set(id, fn)
-    c.worker.postMessage([id, ms])
-    return () => c.waiting.delete(id)
-  } catch {
-    const t = window.setTimeout(fn, ms)
-    return () => clearTimeout(t)
-  }
-}
 
 /**
  * The path tracer's BVH (what's where, for finding what each ray hits) built in a worker (see bvh.worker), so the page

@@ -32,9 +32,10 @@ import { TouchStick } from './TouchStick'
 import { cn } from '@/lib/utils'
 import { bbox, labelPoint, pointInPolygon, projectOnSegment } from '@/model/geometry'
 import { lightsOn } from '@/model/lighting'
-import { symbolPose, uid } from '@/model/project'
+import { floorBounds, symbolPose, uid } from '@/model/project'
 import { crossings, openNow } from '@/model/curtains'
 import { FILL, itemView } from '@/model/itemView'
+import { roomViews } from '@/model/roomView'
 import type { Reach } from '@/model/itemView'
 import { givesLight, SYMBOL_MAP, windowOpens } from '@/model/symbols'
 import { refsOf } from '@/model/items'
@@ -52,7 +53,8 @@ import type { Doorway } from '@/three/lamps'
 import type { LightHandle } from '@/three/lighting3d'
 import { computeViewpoints, floorBase, LENSES, planFlight, stepFlight, useWhere, verticalFov } from '@/three/viewpoints'
 import type { Flight, Lens, Viewpoint } from '@/three/viewpoints'
-import { setCapture3d } from '@/utils/snapshot'
+import { setCapture3d, setPhotographer } from '@/utils/snapshot'
+import type { Shot } from '@/utils/snapshot'
 import { viewIn3D, viewOf } from '@/utils/view3d'
 import { setRenderSource } from '@/three/renderSource'
 import { ModelStore } from '@/three/modelStore'
@@ -341,6 +343,97 @@ function snapshot3d(ctx: Ctx): Promise<Blob> {
   highlight(ctx, useEditor.getState().selection)
   ctx.dirty = true
   return blob
+}
+
+/** How wide an agent's pictures are drawn (px), about: enough to see what's in a room by. */
+const SHOT_WIDTH = 1280
+
+/** How much a picture of a whole floor takes in, upright (degrees): from far off, so its rooms keep their shapes. */
+const ABOVE = 30
+
+/** Where an agent's picture is taken from, what it looks at (m), and by which lens if not the wide one; null where there's nowhere to see it from. */
+function shotFrom(ctx: Ctx, shot: Shot): { eye: THREE.Vector3; look: THREE.Vector3; fov?: number } | null {
+  const st = useEditor.getState()
+  const floor = currentFloor(st)
+  const base = floorBase(st.project, floor.id)
+  const at = (p: { x: number; y: number; h: number }) => new THREE.Vector3(p.x, base + p.h, p.y).multiplyScalar(WORLD_SCALE)
+  const v = Math.tan(THREE.MathUtils.degToRad(ctx.camera.fov) / 2)
+  const lens = { h: v * ctx.camera.aspect, v }
+  const sym = floor.symbols.find((s) => s.id === shot.item)
+  if (sym) {
+    const seen = itemView(sym, floor, lens, st.doorsClosed)
+    return seen && { eye: at(seen.eye), look: at(seen.look) }
+  }
+  const room = floor.rooms.find((r) => r.id === shot.room)
+  if (room) {
+    const views = roomViews(room, floor, lens, st.doorsClosed)
+    const seen = views[Math.min(shot.angle ?? 0, views.length - 1)]
+    return seen ? { eye: at(seen.eye), look: at(seen.look) } : null
+  }
+  // All of the floor, from up over one of its corners: as near as it all fits.
+  const pts = floorBounds(floor)
+  if (!pts.length) return null
+  const b = bbox(pts)
+  const look = at({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, h: floor.height / 2 })
+  const from = shot.from ?? { x: 1, y: 1 }
+  const back = new THREE.Vector3(from.x * 0.32, 0.8, from.y * 0.5).normalize()
+  const right = new THREE.Vector3(0, 1, 0).cross(back).normalize()
+  const up = back.clone().cross(right)
+  const tall = Math.tan(THREE.MathUtils.degToRad(ABOVE) / 2) * 0.94
+  let far = 0
+  for (const x of [b.minX, b.maxX])
+    for (const y of [b.minY, b.maxY])
+      for (const h of [0, floor.height]) {
+        const c = at({ x, y, h }).sub(look)
+        far = Math.max(far, c.dot(back) + Math.max(Math.abs(c.dot(right)) / (tall * ctx.camera.aspect), Math.abs(c.dot(up)) / tall))
+      }
+  return { eye: look.clone().addScaledVector(back, far), look, fov: ABOVE }
+}
+
+/** A picture for an agent from there, by a wide lens; the user's own view is then as it was. */
+function photo3d(ctx: Ctx, shot: Shot, taken: (canvas: HTMLCanvasElement) => void): boolean {
+  const { camera, controls, renderer, stage } = ctx
+  const was = { position: camera.position.clone(), target: controls.target.clone(), up: controls.maxPolarAngle, at: ctx.at, lens: ctx.lens, ratio: renderer.getPixelRatio() }
+  Object.assign(ctx, { flight: null, glide: null })
+  ctx.lens = 'wide'
+  applyLens(ctx)
+  const place = shotFrom(ctx, shot)
+  const stand = (position: THREE.Vector3, target: THREE.Vector3) => {
+    controls.maxPolarAngle = Math.PI - 0.05
+    controls.target.copy(target)
+    camera.position.copy(position)
+    camera.lookAt(target)
+    camera.updateMatrixWorld()
+    updatePlace(ctx)
+  }
+  try {
+    if (!place) return false
+    controls.enabled = false
+    stand(place.eye, place.look)
+    highlight(ctx, null)
+    camera.clearViewOffset()
+    if (place.fov) {
+      camera.fov = place.fov
+      camera.updateProjectionMatrix()
+    }
+    renderer.setPixelRatio(THREE.MathUtils.clamp(SHOT_WIDTH / Math.max(1, renderer.domElement.clientWidth), 0.5, 2))
+    // A frame for the exposure and the colors to go by what's seen from here, then the finished picture.
+    stage.frame(true, false, 1)
+    stage.still()
+    taken(renderer.domElement)
+    return true
+  } finally {
+    renderer.setPixelRatio(was.ratio)
+    ctx.lens = was.lens
+    applyLens(ctx)
+    stand(was.position, was.target)
+    controls.maxPolarAngle = was.up
+    controls.enabled = true
+    ctx.at = was.at
+    applyInset(ctx)
+    highlight(ctx, useEditor.getState().selection)
+    ctx.dirty = ctx.placeDirty = true
+  }
 }
 
 /** Show what's selected, by a line and a glow round it (no rebuild needed): its colors stay as they are (see outline). */
@@ -907,7 +1000,9 @@ export default function Viewer3D() {
     ro.observe(host)
     resize()
 
-    renderer.setAnimationLoop(() => {
+    let drawnAt = 0
+    const draw = () => {
+      drawnAt = performance.now()
       const dt = clock.getDelta()
       if (!ctx.visible || !ctx.content) return
       const now = performance.now()
@@ -971,10 +1066,25 @@ export default function Viewer3D() {
         // The simplified copy's showing: its finer materials are on their way.
         if (ctx.compiling && stage.showing) setCompiling((c) => (c === 'blank' ? 'rough' : c))
       }
+    }
+    renderer.setAnimationLoop(draw)
+    setPhotographer({
+      ready: () => {
+        const st = useEditor.getState()
+        // In a hidden tab nothing's drawn by itself, and the first shaders wait for that.
+        if (performance.now() - drawnAt > 250) draw()
+        const [of, on, , , ceilings] = builtFrom.current
+        return ctx.visible && !!ctx.content && !ctx.compiling && of === st.project && on === st.floorId && ceilings === st.settings.showCeilings
+      },
+      take: (shot, use) => {
+        resize()
+        return photo3d(ctx, shot, use)
+      },
     })
 
     return () => {
       setCapture3d(null)
+      setPhotographer(null)
       setRenderSource(null)
       renderer.setAnimationLoop(null)
       ro.disconnect()

@@ -15,6 +15,27 @@ export function setCapture3d(fn: (() => Promise<Blob>) | null) {
   capture3d = fn
 }
 
+/** What an AI agent asks to see in 3D: a room from the best place in it (or the next best), an item, or a floor from above. */
+export interface Shot {
+  room?: string
+  item?: string
+  /** Which of the room's viewpoints (0 the best). */
+  angle?: number
+  /** From above: the corner it's seen from, as steps east and south (-1 or 1). */
+  from?: { x: number; y: number }
+}
+
+/** The 3D view's way to take one from anywhere, once it's built what's asked for, the user's own view left as it was. */
+export interface Photographer {
+  /** Whether it shows the plan as it is now; and going on with that, where the browser has stopped drawing (a hidden tab). */
+  ready: () => boolean
+  /** Take it: `use` is given the canvas it's on, only good there and then. False: there's nowhere to see that from. */
+  take: (shot: Shot, use: (canvas: HTMLCanvasElement) => void) => boolean
+}
+let photographer: Photographer | null = null
+export const setPhotographer = (p: Photographer | null) => void (photographer = p)
+export const photographer3d = () => photographer
+
 const safe = (s: string) => s.replace(/[^\p{L}\p{N}\- ]+/gu, '').trim().replace(/\s+/g, '-') || 'plan'
 
 /** Its file name: the plan's and floor's names, the view, and when it was taken. */

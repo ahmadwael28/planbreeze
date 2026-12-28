@@ -4,6 +4,7 @@ import { useTheme } from '@/components/theme-provider'
 import type { Theme } from '@/components/theme-provider'
 import {
   Aperture,
+  Bot,
   CircleHelp,
   Camera,
   Download,
@@ -57,7 +58,9 @@ import { openDesign } from '@/store/design'
 import { currentFloor, isViewOnly, useEditor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { switchView, viewOf } from '@/utils/view3d'
+import { useAgent } from '@/agent/link'
 import { AccountButton, AccountMenuItems, SaveStatus } from './AccountControls'
+import { AgentStatus } from './AgentDialog'
 import { ShareControls, share } from './ShareControls'
 import { PhoneMenu } from './PhoneMenu'
 import { selectionName } from './SelectionBar'
@@ -213,6 +216,8 @@ function MoreMenu({ compact, openFile }: { compact: boolean; openFile: () => voi
   const viewOnly = useEditor((s) => isViewOnly(s.project))
   const cloud = useCloud((s) => s.configured)
   const shared = useEditor((s) => !!s.project.access)
+  // (The agent's app is on this computer: not on a phone or a tablet.)
+  const layout = useLayout()
   return (
     <DropdownMenu>
       <Tip label={t('More')}>
@@ -266,6 +271,11 @@ function MoreMenu({ compact, openFile }: { compact: boolean; openFile: () => voi
             <ExportItems openFile={openFile} />
           </DropdownMenuSubContent>
         </DropdownMenuSub>
+        {!layout.touch && (
+          <DropdownMenuItem onSelect={() => useAgent.getState().openDialog(true)}>
+            <Bot /> {t('Design with an AI agent')}…
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
@@ -379,6 +389,7 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
   const full = layout.topBar === 'full'
   const compact = layout.topBar === 'compact'
   const phone = usePhone()
+  const agent = useAgent((s) => s.phase !== 'off')
   const openFile = () => fileRef.current?.click()
 
   return (
@@ -399,6 +410,7 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
       </Button>
       <SaveStatus />
       <ShareControls inMenu={compact} />
+      <AgentStatus compact={compact} />
 
       <div className="flex shrink-0 items-center">
         <Tip label={t('Undo (Ctrl+Z)')}>
@@ -423,6 +435,14 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
             <Button variant="ghost" onClick={openDesign} className="gap-1.5 px-2.5" data-tour="design">
               <Sparkles className="text-primary" />
               <span className="max-lg:hidden">{t('Design')}</span>
+            </Button>
+          </Tip>
+        )}
+        {/* (Once one's connected, it's by the plan's name.) */}
+        {full && !layout.touch && !agent && (
+          <Tip label={t('Design with an AI agent')}>
+            <Button variant="ghost" size="icon" onClick={() => useAgent.getState().openDialog(true)} aria-label={t('Design with an AI agent')}>
+              <Bot />
             </Button>
           </Tip>
         )}

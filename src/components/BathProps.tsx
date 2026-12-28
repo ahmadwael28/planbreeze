@@ -1,6 +1,7 @@
 import { t, tc } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
+import { shapeMirror } from '@/model/choices'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
 import { heaterBottom, HEATERS, heaterSize } from '@/model/heater'
 import { ceilingHeightAt } from '@/model/lighting'
@@ -8,7 +9,7 @@ import { sideGaps } from '@/model/magnet'
 import { MIRROR_FRAMES, MIRROR_WIDTH, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from '@/model/mirrors'
 import { keepBack } from '@/model/project'
 import { cutDoor, cutLine, cutOf } from '@/model/shower'
-import { resized, sizeRule } from '@/model/sizes'
+import { sizeRule } from '@/model/sizes'
 import { vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
 import { formatLength } from '@/model/units'
@@ -54,14 +55,7 @@ export function MirrorLook({ sym }: { sym: PlanSymbol }) {
           <MirrorShapes
             id={id}
             value={sym.mirrorShape ?? 'rect'}
-            onChange={(shape) =>
-              updateSymbol(sym.id, (s) => {
-                if (shape === 'rect') delete s.mirrorShape
-                else s.mirrorShape = shape
-                // (One by itself: a round one's as high as it's wide.)
-                if (s.type === 'wall-mirror' && shape === 'round') Object.assign(s, resized(s, { width: Math.min(s.width, s.height) }))
-              })
-            }
+            onChange={(shape) => updateSymbol(sym.id, (s) => shapeMirror(s, shape))}
           />
         )}
       </Field>

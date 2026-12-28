@@ -417,6 +417,29 @@ export function applyCeiling(roomId: string, style: CeilingStyle | null) {
   useEditor.setState({ selection: { kind: 'room', id: roomId } })
 }
 
+/**
+ * A new item as it goes in the open floor at `p`, with what's worked out for it from where that is: a beam from wall to
+ * wall, stairs up to the floor above, a switch named after its room…
+ */
+export function freshSymbol(type: string, p: Point, rotation = 0, wall?: PlanSymbol['wall']): PlanSymbol {
+  const st = useEditor.getState()
+  const floor = currentFloor(st)
+  const def = SYMBOL_MAP.get(type)
+  const sym = { ...newSymbol(type, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10), rotation, wall }
+  // A beam runs from wall to wall, the short way across the room it's put in.
+  if (type === 'beam') Object.assign(sym, beamSpan(p, floor.rooms) ?? {})
+  // Stairs reach the floor above: its height and the slab under it.
+  if (type === 'stairs') sym.height = floor.height + SLAB
+  if (def?.wall) sym.depth = st.project.defaultWallThickness
+  // A half wall lines up with the box of a wall-hung toilet in its room.
+  if (sym.type === 'partition' && sym.partial && sym.height === LEDGE_HEIGHT) sym.height = ledgeNear(floor, p) ?? sym.height
+  // Niches in an alcove fill the space beside a column in the wall, when there's one there.
+  if (sym.type === 'alcove-niche') Object.assign(sym, alcoveFit(floor, p) ?? {})
+  // A switch is named after its room (Kitchen S1…).
+  if (def?.fixture === 'switch') sym.label = newSwitchLabel(floor, switchRoom(sym, floor.rooms))
+  return sym
+}
+
 export function addSymbol(type: string, at?: Point, rotation = 0, wall?: PlanSymbol['wall']) {
   const st0 = useEditor.getState()
   const p = at ?? viewCenter()
@@ -428,18 +451,7 @@ export function addSymbol(type: string, at?: Point, rotation = 0, wall?: PlanSym
     if (room) applyCeiling(room.id, def.ceilingStyle)
     return room ?? null
   }
-  const sym = { ...newSymbol(type, Math.round(p.x * 10) / 10, Math.round(p.y * 10) / 10), rotation, wall }
-  // A beam runs from wall to wall, the short way across the room it's put in.
-  if (type === 'beam') Object.assign(sym, beamSpan(p, floor0.rooms) ?? {})
-  // Stairs reach the floor above: its height and the slab under it.
-  if (type === 'stairs') sym.height = floor0.height + SLAB
-  if (def?.wall) sym.depth = st0.project.defaultWallThickness
-  // A half wall lines up with the box of a wall-hung toilet in its room.
-  if (sym.type === 'partition' && sym.partial && sym.height === LEDGE_HEIGHT) sym.height = ledgeNear(floor0, p) ?? sym.height
-  // Niches in an alcove fill the space beside a column in the wall, when there's one there.
-  if (sym.type === 'alcove-niche') Object.assign(sym, alcoveFit(floor0, p) ?? {})
-  // A switch is named after its room (Kitchen S1…).
-  if (def?.fixture === 'switch') sym.label = newSwitchLabel(floor0, switchRoom(sym, floor0.rooms))
+  const sym = freshSymbol(type, p, rotation, wall)
   if (def?.fixture === 'cove') {
     const sel = st0.selection
     const room = roomAt(floor0, p) ?? (sel?.kind === 'room' ? floor0.rooms.find((r) => r.id === sel.id) : undefined)

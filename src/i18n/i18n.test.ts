@@ -57,6 +57,9 @@ const LISTS: Record<string, RegExp[]> = {
   'model/fittings.ts': [/name: '([^']+)'/g],
   'components/BathProps.tsx': [/name: '([^']+)'/g, /(?:none|left|right|front): '([A-Z][^']+)'/g],
   'components/MirrorShapes.tsx': [/^ {2}\['\w+', '([^']+)'\],$/gm],
+  'components/AgentDialog.tsx': [/ name: '([^']+)'/g, / hint: '([^']+)'/g],
+  // (What an agent's doing: its tools' titles.)
+  'agent/tools.ts': [/title: '([^']+)'/g],
   'components/RenderDialog.tsx': [/id: '(?:draft|good|best|off|soft|strong)', name: '([^']+)'/g],
 }
 

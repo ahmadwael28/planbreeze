@@ -4,6 +4,7 @@ import { Loader } from '@/components/ui/loader'
 import { toast } from 'sonner'
 import { Canvas } from '@/components/Canvas'
 import { EmptyState } from '@/components/EmptyState'
+import { AgentDialog } from '@/components/AgentDialog'
 import { DesignDialog } from '@/components/DesignDialog'
 import { TileLayoutDialog } from '@/components/TileLayout'
 import { FloorBar } from '@/components/FloorBar'
@@ -43,6 +44,7 @@ import { askToKeepPlans, loadLastProject, openStorage, plansLeftBehind, plansOut
 import type { Project } from '@/model/types'
 import { newProject } from '@/model/project'
 import { download, safeName } from '@/store/backup'
+import { openedByAgent, startAgent, useAgent } from '@/agent/link'
 import { useDesign } from '@/store/design'
 import { safeStart } from '@/store/recovery'
 import { DialogGuard, ErrorBoundary, PartCrash } from '@/components/ErrorBoundary'
@@ -333,11 +335,12 @@ async function loadInitialProject() {
     console.error("Couldn't open the last plan", e)
     toast.error(t("Your last plan couldn't be opened. Find it in Projects, or reload the page to try again."))
   }
-  const p = saved || sampleProject()
+  // (Opened by an AI agent's app, the first time: a plan of its own to start on.)
+  const p = saved || (openedByAgent() ? newProject(t('My plan')) : sampleProject())
   void saveProject(p)
   useEditor.getState().loadProject(p)
   // First visit: offer the quick ways to get started (the sample stays open behind it).
-  if (!saved) useUi.getState().openStart(true)
+  if (!saved && !openedByAgent()) useUi.getState().openStart(true)
 }
 
 /**
@@ -454,6 +457,7 @@ export default function App() {
   const [ready, setReady] = useState(false)
   useEffect(() => void startUp().finally(() => setReady(true)), [])
   useEffect(() => void (ready && initCloud()), [ready])
+  useEffect(() => void (ready && startAgent()), [ready])
   useKeyboardShortcuts()
   useFocusBackToView()
   useAutosave(ready)
@@ -558,6 +562,9 @@ export default function App() {
       </DialogGuard>
       <DialogGuard close={() => useDesign.getState().close()}>
         <DesignDialog />
+      </DialogGuard>
+      <DialogGuard close={() => useAgent.getState().openDialog(false)}>
+        <AgentDialog />
       </DialogGuard>
       <DialogGuard close={() => useUi.getState().openTileLayout(null)}>
         <TileLayoutDialog />

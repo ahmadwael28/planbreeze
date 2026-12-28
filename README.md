@@ -23,6 +23,10 @@ Built with React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui (Radix), zusta
 - Switches wired to lights with the wiring tool (`W`); each switch's wires get their own color
 - 3D: real lights you can switch on and off (panel or click a wall switch), warm / white / cool color, day-to-night slider, walk-inside eye-level view with ceilings
 
+**Designing with an AI agent**
+- Claude Desktop, Claude Code, Cursor and other apps that use MCP servers can design in the plan you have open: rooms, furniture, finishes and lights, checking what fits and looking at it in 3D, while you watch. You choose what it may work on, and can undo any of it
+- To download from the app (the robot in the top bar), with how to set it up: see [docs/mcp.md](docs/mcp.md)
+
 **Drawings**
 - Dimension lines (`D`) that snap to wall corners, plus automatic overall dimensions
 - Print to scale: vector PDF at 1:N (or fit to page) on A4 / A3 / A2 / Letter / Tabloid, with title block and scale bar; floor plan or lighting plan, one page per floor

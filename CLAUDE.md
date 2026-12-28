@@ -66,6 +66,18 @@ A spotlight (`model/spots.ts`) goes by the hole it needs in the ceiling, as they
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.
 - **A room's walls can't cross.** `commit` refuses a change that reshapes a room so its walls cross (`crossesItself`), and `healDrag` takes such a drag back. New rooms are checked where they're made: drawing (`finishPolygon`), dividing (`dividePoints`), importing. Check any new way of making rooms the same way.
 
+## AI agents: the app through tools
+
+An agent's app (Claude Desktop, Claude Code…) starts our MCP server (`mcp/`, built into `dist/mcp` as downloads: `mcp/build.ts`), which passes its calls on to the open tab over a WebSocket on this computer. The tools are done in the app (`src/agent/`), in the editor, as a user's changes are. The guide's in `docs/mcp.md`.
+- **A new option on an item** (a field of `PlanSymbol`) goes in `OPTIONS` (`src/agent/options.ts`), or in what's `Elsewhere`: TypeScript asks for it. A new room feature goes in `RoomLook` (`tools.ts`), `dress` (`run.ts`) and `roomSaid` (`plan.ts`). New library kinds and styles are found by themselves; one that needs clear floor in front goes in `IN_FRONT` (`check.ts`).
+- **A choice that changes more than one thing** (a toilet hung on the wall gets another size) is a function in `src/model/choices.ts`, used by the panel and the tools alike: never worked out in a component.
+- **Each call is one step to undo**, or changes nothing if it fails. What's wrong with it is a `Trouble` that says how to put it right: the agent reads it. An agent's `undo` never takes back what the user did.
+- **What it may touch is the user's to say** (`allowedPlan` in `link.ts`), once, in the app; no tool deletes a plan. The server listens on `127.0.0.1` alone, and takes only the app's own page (its `Origin`) with a key that works once. Keep all of that.
+- **The tool list is read whole by the agent**, every time: keep it short (`describe_item` has the rest), with no `$ref`s or tuples in its schemas, which some apps can't read. What tools say is in English, not through `t()`; their titles are shown in the app, so those need Arabic.
+- **Pictures** come through `photographer3d()` (`src/utils/snapshot.tsx`), and have to work with the tab hidden: nothing there may wait for `requestAnimationFrame` or a plain timer (`src/utils/later.ts`).
+- **Raise `CONNECTOR`** (`src/agent/protocol.ts`) when anything in `mcp/` changes: npx keeps the old one otherwise. `PROTOCOL` only when either end would no longer understand the other: it makes everyone download the connector again. (New tools need neither: the app sends its own list.)
+- **Settings to copy have to work in PowerShell**: it swallows a bare `--`, so that's in quotes. `mcp/mcp.test.ts` has a real MCP client at one end, and runs what's downloaded.
+
 ## Plans in storage: never lose one
 
 Plans live in IndexedDB, reached only through `src/store/storage.ts`; backups are in `src/store/backup.ts`.
@@ -115,7 +127,7 @@ What `buildScene.ts` builds isn't what's drawn. The view stays smooth because th
 
 ## Tests and checks: nothing deploys without them
 
-`npm test` runs the Vitest tests (`src/**/*.test.ts`, in Node). They cover the takeoff, lengths, plan upgrades, dividing and healing rooms through the editor, the Arabic, and storage (`storage.test.ts`, on fake-indexeddb: the move across, images stored once, the trash, the notes). Before every deploy, `.github/workflows/checks.yml` runs `npm run lint`, `npm run typecheck` and `npm test`; `deploy.yml` builds only once they pass, and pull requests run the same checks. Run all three before committing.
+`npm test` runs the Vitest tests (`src/**/*.test.ts` and `mcp/**/*.test.ts`, in Node). They cover the takeoff, lengths, plan upgrades, dividing and healing rooms through the editor, the Arabic, and storage (`storage.test.ts`, on fake-indexeddb: the move across, images stored once, the trash, the notes). Before every deploy, `.github/workflows/checks.yml` runs `npm run lint`, `npm run typecheck` and `npm test`; `deploy.yml` builds only once they pass, and pull requests run the same checks. Run all three before committing.
 - **Model code stays testable in Node:** no `window`, `document` or `localStorage` when a module loads, only inside functions, and guarded.
 - **The Arabic test** (`src/i18n/i18n.test.ts`) finds every string in a `t()` call. Names in the app's own lists that are shown through `t()` where they're used are found by the patterns in its `LISTS`; a new list of names like that gets a pattern there. Arabic must keep the English's `{names}`.
 
