@@ -2,6 +2,7 @@ import { t } from '@/i18n'
 /** Starting the guided tour (see GuidedTour), and offering it once on a first visit. */
 import { toast } from 'sonner'
 import { useUi } from '@/store/ui'
+import { useAgent } from '@/agent/link'
 
 const TOUR_KEY = 'planbreeze.tour'
 
@@ -24,7 +25,7 @@ export function offerTour() {
   } catch {
     return
   }
-  if (useUi.getState().importTarget) return
+  if (useUi.getState().importTarget || useAgent.getState().open) return
   toast(t('New to Planbreeze?'), {
     description: t('Take a one-minute tour of where everything is.'),
     duration: 15000,

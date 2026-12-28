@@ -5,6 +5,7 @@ import { toast } from 'sonner'
 import { Canvas } from '@/components/Canvas'
 import { EmptyState } from '@/components/EmptyState'
 import { AgentDialog } from '@/components/AgentDialog'
+import { AiWorking } from '@/components/AiLook'
 import { DesignDialog } from '@/components/DesignDialog'
 import { TileLayoutDialog } from '@/components/TileLayout'
 import { FloorBar } from '@/components/FloorBar'
@@ -529,6 +530,7 @@ export default function App() {
           )}
           <FloorBar />
           <SelectionBar />
+          <AiWorking />
         </main>
         <Sidebar open={sidebarOpen} />
       </div>

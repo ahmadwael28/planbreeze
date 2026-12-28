@@ -844,6 +844,15 @@ export default {
   "{n} plans in this browser couldn't be read, so they aren't in the backup.": 'تعذّرت قراءة {n} من المخططات في هذا المتصفح، لذا ليست في النسخة الاحتياطية.',
 
   // AI agents
+  'Design with AI': 'صمّم بالذكاء الاصطناعي',
+  'Ask Claude or another AI app': 'اطلبه من Claude أو أي ذكاء اصطناعي',
+  'Say what you want, and watch it drawn here in your plan.': 'قل ما تريد، وشاهده يُرسم هنا في مخططك.',
+  'Download for Claude Desktop': 'نزّله لـ Claude Desktop',
+  'Design a two-bedroom flat, 90 m²': 'صمّم شقة بغرفتي نوم، 90 م²',
+  'Furnish the bedroom in oak': 'افرش غرفة النوم بخشب البلوط',
+  'Add an island to the kitchen': 'أضف جزيرة إلى المطبخ',
+  'Connect Claude or another AI app on this computer, and tell it what you want: it draws, furnishes and lights your plan here while you watch, and you can undo any of it.':
+    'صِل Claude أو تطبيق ذكاء اصطناعي آخر على هذا الحاسوب، وقل له ما تريد: يرسم مخططك ويؤثّثه ويضيئه هنا وأنت تشاهد، ويمكنك التراجع عن أي شيء منه.',
   'Design with an AI agent': 'صمّم مع وكيل ذكاء اصطناعي',
   'AI agent': 'وكيل ذكاء اصطناعي',
   'An AI agent': 'وكيل ذكاء اصطناعي',

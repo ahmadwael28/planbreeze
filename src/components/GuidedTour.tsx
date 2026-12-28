@@ -149,6 +149,13 @@ const STEPS: Step[] = [
     optional: true,
   },
   {
+    target: 'ai',
+    side: 'bottom',
+    title: 'Design with AI',
+    body: 'Connect Claude or another AI app on this computer, and tell it what you want: it draws, furnishes and lights your plan here while you watch, and you can undo any of it.',
+    optional: true,
+  },
+  {
     target: 'share',
     side: 'bottom',
     title: 'Share',

@@ -4,7 +4,6 @@ import { useTheme } from '@/components/theme-provider'
 import type { Theme } from '@/components/theme-provider'
 import {
   Aperture,
-  Bot,
   CircleHelp,
   Camera,
   Download,
@@ -61,6 +60,7 @@ import { switchView, viewOf } from '@/utils/view3d'
 import { useAgent } from '@/agent/link'
 import { AccountButton, AccountMenuItems, SaveStatus } from './AccountControls'
 import { AgentStatus } from './AgentDialog'
+import { AiButton, AiMark } from './AiLook'
 import { ShareControls, share } from './ShareControls'
 import { PhoneMenu } from './PhoneMenu'
 import { selectionName } from './SelectionBar'
@@ -273,7 +273,7 @@ function MoreMenu({ compact, openFile }: { compact: boolean; openFile: () => voi
         </DropdownMenuSub>
         {!layout.touch && (
           <DropdownMenuItem onSelect={() => useAgent.getState().openDialog(true)}>
-            <Bot /> {t('Design with an AI agent')}…
+            <AiMark /> {t('Design with an AI agent')}…
           </DropdownMenuItem>
         )}
         <DropdownMenuSeparator />
@@ -393,7 +393,7 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
   const openFile = () => fileRef.current?.click()
 
   return (
-    <header className="z-10 flex h-13 shrink-0 items-center gap-1 overflow-hidden border-b bg-background px-2 sm:gap-2 sm:px-3">
+    <header data-calm={viewMode === '3d'} className="z-10 flex h-13 shrink-0 items-center gap-1 overflow-hidden border-b bg-background px-2 sm:gap-2 sm:px-3">
       <div className="me-1 hidden items-center gap-2 sm:flex">
         <Logo className="size-8" />
         <span className="hidden text-[15px] font-semibold tracking-tight lg:inline">Planbreeze</span>
@@ -439,11 +439,12 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
           </Tip>
         )}
         {/* (Once one's connected, it's by the plan's name.) */}
-        {full && !layout.touch && !agent && (
+        {!compact && !layout.touch && !agent && (
           <Tip label={t('Design with an AI agent')}>
-            <Button variant="ghost" size="icon" onClick={() => useAgent.getState().openDialog(true)} aria-label={t('Design with an AI agent')}>
-              <Bot />
-            </Button>
+            <AiButton className="mx-1.5 h-8.5" onClick={() => useAgent.getState().openDialog(true)} aria-label={t('Design with an AI agent')} data-tour="ai">
+              <AiMark />
+              <span className="max-xl:hidden">{t('Design with AI')}</span>
+            </AiButton>
           </Tip>
         )}
         {full && (

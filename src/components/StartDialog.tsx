@@ -9,9 +9,13 @@ import { projectFromTemplate, TEMPLATES } from '@/model/templates'
 import type { Template } from '@/model/templates'
 import { formatArea } from '@/model/units'
 import type { Floor } from '@/model/types'
+import { cn } from '@/lib/utils'
 import { useEditor } from '@/store/editor'
 import { saveProject } from '@/store/storage'
 import { useUi } from '@/store/ui'
+import { useAgent } from '@/agent/link'
+import { useLayout } from '@/hooks/use-layout'
+import { AiAurora, AiDemo } from './AiLook'
 import { offerTour } from './tour'
 import { PlanLayers } from './PlanLayers'
 
@@ -28,6 +32,15 @@ function Thumbnail({ floor }: { floor: Floor }) {
     >
       <PlanLayers floor={floor} units="metric" theme={theme} scale={1} showLabels={false} />
     </svg>
+  )
+}
+
+/** At a card's end. (In a span: a drawing is left to right, so its own end is always the right.) */
+function Arrow({ className }: { className: string }) {
+  return (
+    <span className={cn('absolute end-5 top-5', className)}>
+      <ArrowRight className="rtl-flip size-5" />
+    </span>
   )
 }
 
@@ -65,6 +78,13 @@ export function StartDialog() {
     useEditor.getState().setTool('rect')
     openStart(false)
   }
+  // (The agent's app is on a computer; and one that's connected is asked there.)
+  const { touch } = useLayout()
+  const agent = useAgent((s) => s.phase !== 'off')
+  const withAgent = () => {
+    useAgent.getState().openDialog(true)
+    openStart(false)
+  }
   const fromDrawing = () => {
     openStart(false)
     openImport('new')
@@ -97,7 +117,7 @@ export function StartDialog() {
                 {t('Snap a hand sketch or an existing plan. Rooms are detected for you.')}
               </span>
             </span>
-            <ArrowRight className="rtl-flip absolute end-5 top-5 size-5 text-primary" />
+            <Arrow className="text-primary" />
           </button>
           <button
             onClick={blank}
@@ -112,9 +132,24 @@ export function StartDialog() {
                 {t('Start empty and drag out rooms. Type sizes for exact walls.')}
               </span>
             </span>
-            <ArrowRight className="rtl-flip absolute end-5 top-5 size-5 text-muted-foreground" />
+            <Arrow className="text-muted-foreground" />
           </button>
         </div>
+
+        {!touch && !agent && (
+          <button
+            onClick={withAgent}
+            className="relative isolate flex items-center gap-5 overflow-hidden rounded-xl border border-[color-mix(in_oklch,var(--ai-violet)_35%,transparent)] py-3 ps-5 pe-12 text-start transition-colors hover:border-[var(--ai-violet)]"
+          >
+            <AiAurora />
+            <span className="w-64 shrink-0 max-md:w-auto max-md:shrink">
+              <span className="text-base font-semibold">{t('Ask Claude or another AI app')}</span>
+              <span className="mt-1 block text-sm text-foreground/70">{t('Say what you want, and watch it drawn here in your plan.')}</span>
+            </span>
+            <AiDemo className="flex-1 max-md:hidden [&>svg]:h-16 [&>svg]:w-24" />
+            <Arrow className="text-[var(--ai-violet)]" />
+          </button>
+        )}
 
         <div className="space-y-2.5">
           <h3 className="text-sm font-medium">{t('Or begin with a ready-made layout')}</h3>

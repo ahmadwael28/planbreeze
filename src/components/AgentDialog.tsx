@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import { Bot, Check, Copy, CopyPlus, Download, FileText, Files, Undo2 } from 'lucide-react'
+import { Check, Copy, CopyPlus, Download, FileText, Files, Undo2 } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { t } from '@/i18n'
 import { agentName, allow, ask, stopAgent, useAgent } from '@/agent/link'
@@ -11,17 +12,17 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Loader } from '@/components/ui/loader'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import { isViewOnly, useEditor } from '@/store/editor'
+import { AiAurora, AiButton, AiDemo, AiMark, AiOrb, useWorking } from './AiLook'
 
 /** Where the connector's downloads are: beside the app (see mcp/build.mjs). */
 const file = (name: string) => new URL(`mcp/${name}`, new URL(import.meta.env.BASE_URL, window.location.href)).href
 /** Where the app is now: if not where it usually is, the connector has to be told. */
 const here = () => new URL(import.meta.env.BASE_URL, window.location.origin + window.location.pathname).href
 
-const SCOPES: { id: Scope; icon: typeof Bot; name: string; hint: string }[] = [
+const SCOPES: { id: Scope; icon: LucideIcon; name: string; hint: string }[] = [
   { id: 'plan', icon: FileText, name: 'This plan', hint: 'It works in the plan you have open, and in new ones it starts.' },
   { id: 'copy', icon: CopyPlus, name: 'A copy of this plan', hint: 'It works in a copy; yours stays as it is.' },
   { id: 'all', icon: Files, name: 'All my plans', hint: 'It can also see the list of your plans, and open them.' },
@@ -39,6 +40,17 @@ export function AgentDialog() {
   )
 }
 
+/** The top of the dialog, on the AI's colors; `icon`: with an agent's ball beside it. */
+function Top({ icon, children }: { icon?: boolean; children: ReactNode }) {
+  return (
+    <div className="relative isolate -m-4 mb-0 flex items-start gap-3.5 overflow-hidden rounded-t-xl p-4 pe-12">
+      <AiAurora className="ai-fades" />
+      {icon && <AiOrb className="mt-0.5 size-11" />}
+      <DialogHeader className="min-w-0 flex-1">{children}</DialogHeader>
+    </div>
+  )
+}
+
 /** One's asking to come in. */
 function Asking({ invite }: { invite: Invite }) {
   const project = useEditor((s) => s.project)
@@ -47,12 +59,12 @@ function Asking({ invite }: { invite: Invite }) {
   const agent = invite.name ?? t('An AI agent')
   return (
     <>
-      <DialogHeader>
-        <DialogTitle className="pe-6">{t('Let {agent} design here?', { agent })}</DialogTitle>
-        <DialogDescription>
+      <Top icon>
+        <DialogTitle>{t('Let {agent} design here?', { agent })}</DialogTitle>
+        <DialogDescription className="text-foreground/75">
           {t('An app on this computer is asking to see and change your plans in this tab. Only allow it if you’ve just asked it to. What it reads (the plan, and pictures of it) goes to the AI it uses.')}
         </DialogDescription>
-      </DialogHeader>
+      </Top>
       <div role="radiogroup" aria-label={t('What it may work on')} className="space-y-2">
         {SCOPES.map(({ id, icon: Icon, name, hint }) => (
           <button
@@ -91,12 +103,12 @@ function Asking({ invite }: { invite: Invite }) {
 function Connecting() {
   return (
     <>
-      <DialogHeader>
+      <Top>
         <DialogTitle>{t('Connecting…')}</DialogTitle>
-        <DialogDescription>{t('If your browser asks whether Planbreeze may reach other apps on this device, allow it: that’s how the agent’s app is reached.')}</DialogDescription>
-      </DialogHeader>
-      <div className="flex justify-center py-4">
-        <Loader className="size-10" label={t('Connecting…')} />
+        <DialogDescription className="text-foreground/75">{t('If your browser asks whether Planbreeze may reach other apps on this device, allow it: that’s how the agent’s app is reached.')}</DialogDescription>
+      </Top>
+      <div className="flex justify-center py-5">
+        <AiOrb className="size-16" />
       </div>
       <DialogFooter>
         <Button variant="outline" onClick={stopAgent}>
@@ -114,14 +126,14 @@ function Connected() {
   useAgent((s) => s.agent)
   return (
     <>
-      <DialogHeader>
-        <DialogTitle className="pe-6">{t('{agent} is connected', { agent: agentName() })}</DialogTitle>
-        <DialogDescription>
+      <Top icon>
+        <DialogTitle>{t('{agent} is connected', { agent: agentName() })}</DialogTitle>
+        <DialogDescription className="text-foreground/75">
           {scope === 'all'
             ? t('It can see and change all your plans. Ask it for what you want in its own app, and watch it work here.')
             : t('It can see and change the plan it was let into, and new ones it starts. Ask it for what you want in its own app, and watch it work here.')}
         </DialogDescription>
-      </DialogHeader>
+      </Top>
       <p className="text-sm text-muted-foreground">{doing ? t('Now: {what}', { what: t(doing) }) : t('Waiting for what you ask it.')}</p>
       <DialogFooter>
         <Button variant="destructive" onClick={stopAgent}>
@@ -164,11 +176,9 @@ function Steps({ children }: { children: ReactNode }) {
 
 function DownloadButton({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <Button asChild>
-      <a href={file(name)} download={name}>
-        <Download /> {children}
-      </a>
-    </Button>
+    <AiButton filled className="h-11 w-full text-[15px]" href={file(name)} download={name}>
+      <Download /> {children} <span className="text-xs font-normal opacity-80" dir="ltr">{name}</span>
+    </AiButton>
   )
 }
 
@@ -195,12 +205,13 @@ function Setup() {
   }
   return (
     <>
-      <DialogHeader>
-        <DialogTitle className="pe-6">{t('Design with an AI agent')}</DialogTitle>
-        <DialogDescription>
+      <Top>
+        <DialogTitle className="text-lg">{t('Design with an AI agent')}</DialogTitle>
+        <DialogDescription className="text-foreground/75">
           {t('Claude and other AI apps on this computer can draw rooms, furnish them, choose finishes and lights, check the plan and look at it in 3D, here in the plan you have open.')}
         </DialogDescription>
-      </DialogHeader>
+        <AiDemo className="mt-2" />
+      </Top>
       {problem && (
         <div className="space-y-2 rounded-md bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
           <p>{problem}</p>
@@ -221,7 +232,7 @@ function Setup() {
           <Steps>
             <li>
               <span className="mb-2 block">{t('Download the Planbreeze extension.')}</span>
-              <DownloadButton name="planbreeze.mcpb">planbreeze.mcpb</DownloadButton>
+              <DownloadButton name="planbreeze.mcpb">{t('Download for Claude Desktop')}</DownloadButton>
             </li>
             <li>{t('Open it with Claude Desktop (double-click it), and press Install. Or in Claude: Settings, Extensions, Advanced settings, Install Extension.')}</li>
             <li>{t('Ask Claude for what you want: “Design a two-bedroom flat in Planbreeze, 90 m²”.')}</li>
@@ -281,23 +292,14 @@ export function AgentStatus({ compact }: { compact: boolean }) {
   const phase = useAgent((s) => s.phase)
   const doing = useAgent((s) => s.doing)
   const agent = useAgent((s) => s.agent)
+  const working = useWorking() || phase === 'connecting'
   if (phase === 'off') return null
   const name = agent ?? t('AI agent')
   const says = phase === 'connecting' ? t('Connecting…') : doing ? `${name}: ${t(doing)}` : t('{agent} is connected', { agent: name })
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => useAgent.getState().openDialog(true)}
-      aria-label={says}
-      title={says}
-      className={cn('shrink-0 gap-1.5 border-primary/40 bg-primary/5 px-2.5', !compact && 'max-w-48')}
-    >
-      <span className="relative flex">
-        <Bot className="text-primary" />
-        {(doing || phase === 'connecting') && <span className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-primary motion-safe:animate-ping" />}
-      </span>
+    <AiButton still={!working} onClick={() => useAgent.getState().openDialog(true)} aria-label={says} title={says} className={cn('mx-1 h-8', !compact && 'max-w-48')}>
+      <AiMark />
       {!compact && <span className="truncate max-lg:hidden">{doing ? t(doing) : name}</span>}
-    </Button>
+    </AiButton>
   )
 }

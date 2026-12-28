@@ -3,6 +3,9 @@ import { Button } from '@/components/ui/button'
 import { useEditor, useFloor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { t } from '@/i18n'
+import { useAgent } from '@/agent/link'
+import { useLayout } from '@/hooks/use-layout'
+import { AiButton, AiMark } from './AiLook'
 
 /** Shown on an empty floor so the first step is obvious. */
 export function EmptyState() {
@@ -11,6 +14,8 @@ export function EmptyState() {
   const setTool = useEditor((s) => s.setTool)
   const openImport = useUi((s) => s.openImport)
   const openStart = useUi((s) => s.openStart)
+  const { touch } = useLayout()
+  const agent = useAgent((s) => s.phase !== 'off')
 
   if (floor.rooms.length || floor.symbols.length || floor.underlay || tool !== 'select') return null
 
@@ -30,6 +35,11 @@ export function EmptyState() {
           <Button size="lg" variant="ghost" className="h-11 justify-start" onClick={() => openStart(true)}>
             <LayoutTemplate /> {t('Use a template')}
           </Button>
+          {!touch && !agent && (
+            <AiButton className="mt-1 h-11 rounded-lg [&>.ai-face]:justify-start [&>.ai-face]:rounded-[calc(var(--radius)-1.5px)]" onClick={() => useAgent.getState().openDialog(true)}>
+              <AiMark /> {t('Design with an AI agent')}
+            </AiButton>
+          )}
         </div>
       </div>
     </div>

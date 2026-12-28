@@ -6,7 +6,7 @@ It works in the plan open in your browser. You watch it being made, and can undo
 
 ## Setting it up
 
-In Planbreeze, on a computer: the robot in the top bar (**Design with an AI agent**) has these with the addresses filled in, ready to copy.
+In Planbreeze, on a computer: **Design with AI** in the top bar has these with the addresses filled in, ready to copy.
 
 **Claude Desktop.** Download [planbreeze.mcpb](https://ahmadwael28.github.io/planbreeze/mcp/planbreeze.mcpb), open it with Claude Desktop, and press Install. Or in Claude: Settings › Extensions › Advanced settings › Install Extension.
 
