@@ -36,7 +36,7 @@ describe('takeoff', () => {
 
   it('leaves the walls whole behind what hangs on them in a bathroom', () => {
     const f = floorOf(rectPoints(0, 0, 300, 200))
-    for (const type of ['wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater']) f.symbols.push({ ...newSymbol(type, 150, 20) })
+    for (const type of ['wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater', 'gas-heater']) f.symbols.push({ ...newSymbol(type, 150, 20) })
     expect(surfaces(f)).toEqual({ floor: 6, walls: 25, ceiling: 6 })
   })
 

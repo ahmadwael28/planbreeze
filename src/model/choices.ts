@@ -7,6 +7,7 @@
  */
 import { setCorner, UPPER_CORNER } from './cabinets'
 import { DRESSING, keepCorner } from './fitted'
+import { HEATER } from './heater'
 import { TRACK_HANG } from './lighting'
 import { BACK_TO_WALL } from './magnet'
 import { keepBack } from './project'
@@ -50,6 +51,11 @@ export function chooseStyle(s: PlanSymbol, id: string) {
   if (height) s.height = height
   // A track hung on wires, at the height one usually hangs.
   if (s.type === 'track' && id === 'suspended' && s.elevation === undefined) s.elevation = TRACK_HANG
+  // An electric heater's as usual, and has no flue.
+  if (s.type === HEATER && id === 'electric') {
+    delete s.style
+    delete s.flue
+  }
 }
 
 // ---------------------------------------------------------------------------

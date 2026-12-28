@@ -612,6 +612,8 @@ export interface PlanSymbol {
   towel?: boolean
   /** Bathroom vanities: a towel rail on one of their sides, or along their front, with a towel on it unless that's false (see vanityRail). */
   towelRail?: { on: 'left' | 'right' | 'front'; towel?: false }
+  /** Gas water heaters: their flue goes up through the ceiling, not back through the wall behind them (see model/heater). */
+  flue?: 'ceiling'
   /**
    * Shower niches: a glass shelf across the middle. Walls standing on their own, lower than the ceiling: a stone shelf
    * on top, as a wall-hung toilet's box has (as high as its, at half height). Alcove niches: a glass shelf in each.

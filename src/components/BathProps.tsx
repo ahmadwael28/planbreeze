@@ -1,16 +1,16 @@
 import { t, tc } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { shapeMirror } from '@/model/choices'
+import { chooseStyle, shapeMirror } from '@/model/choices'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
-import { heaterBottom, HEATERS, heaterSize } from '@/model/heater'
-import { ceilingHeightAt } from '@/model/lighting'
+import { flueOf, heaterSize, heaterSizes, isGas } from '@/model/heater'
 import { sideGaps } from '@/model/magnet'
 import { MIRROR_FRAMES, MIRROR_WIDTH, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from '@/model/mirrors'
 import { keepBack } from '@/model/project'
 import { cutDoor, cutLine, cutOf } from '@/model/shower'
 import { sizeRule } from '@/model/sizes'
-import { vanityRail, windowOpens, windowSashes } from '@/model/symbols'
+import { heaterHung } from '@/model/stacking'
+import { HEATER_KINDS, styleOf, vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
 import { formatLength } from '@/model/units'
 import { canDivide, dividedPanes, railRange, windowRail } from '@/model/windows'
@@ -223,37 +223,68 @@ export function VanityRail({ sym, floor, units }: { sym: PlanSymbol; floor: Floo
 // ---------------------------------------------------------------------------
 // A water heater
 
-/** How much a heater holds, if it's one of the usual sizes. */
+/** What an electric heater holds, or a gas one heats a minute. */
+const litresSaid = (sym: PlanSymbol, n: number) => (isGas(sym) ? t('{n} litres a minute', { n }) : t('{n} litres', { n }))
+
+/** A heater's kind, and its litres if it's one of the usual sizes. */
 export const heaterSaid = (sym: PlanSymbol) => {
   const size = heaterSize(sym)
-  return size && t('{n} litres', { n: size.litres })
+  return [t(HEATER_KINDS.find((x) => x.id === styleOf(sym))!.name), size && litresSaid(sym, size.litres)].filter(Boolean).join(' · ')
 }
 
-/** A water heater's size, by how much it holds. */
-export function HeaterLitres({ sym }: { sym: PlanSymbol }) {
+/** A water heater's kind, electric or gas, and its size: by how much it holds, or heats a minute. */
+export function HeaterKind({ sym }: { sym: PlanSymbol }) {
+  const gas = isGas(sym)
+  const sizes = heaterSizes(sym)
+  return (
+    <>
+      <Choice label={t('Kind')} value={styleOf(sym) as string} onChange={(v) => updateSymbol(sym.id, (s) => chooseStyle(s, v))} options={HEATER_KINDS.map((x) => ({ value: x.id, label: t(x.name) }))} />
+      <Choice
+        label={gas ? t('Litres a minute') : t('Litres')}
+        value={String(heaterSize(sym)?.litres ?? '')}
+        onChange={(v) =>
+          updateSymbol(sym.id, (s) => {
+            const { width, depth, height } = sizes.find((x) => String(x.litres) === v)!
+            keepBack(s, depth)
+            Object.assign(s, { width, depth, height })
+          })
+        }
+        options={sizes.map((x) => ({ value: String(x.litres), label: String(x.litres), text: litresSaid(sym, x.litres), title: litresSaid(sym, x.litres) }))}
+      >
+        {heaterSize(sym) ? null : <Hint>{gas ? t('A size of its own. Pick how much it heats a minute for a usual one.') : t('A size of its own. Pick how much it holds for a usual one.')}</Hint>}
+      </Choice>
+    </>
+  )
+}
+
+export const flueSaid = (sym: PlanSymbol) => (sym.flue === 'ceiling' ? t('Flue to the ceiling') : t('Flue to the wall'))
+
+/** Where a gas heater's flue goes out. */
+export function HeaterFlue({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; units: Units }) {
+  const { bottom, ceiling } = heaterHung(sym, floor)
+  const flue = flueOf(sym, bottom, ceiling)!
+  const said = { d: formatLength(flue.d, units), up: formatLength(flue.up, units) }
   return (
     <Choice
-      label={t('Litres')}
-      value={String(heaterSize(sym)?.litres ?? '')}
-      onChange={(v) =>
-        updateSymbol(sym.id, (s) => {
-          const { width, depth, height } = HEATERS.find((x) => String(x.litres) === v)!
-          keepBack(s, depth)
-          Object.assign(s, { width, depth, height })
-        })
-      }
-      options={HEATERS.map((x) => ({ value: String(x.litres), label: String(x.litres), text: t('{n} litres', { n: x.litres }), title: t('{n} litres', { n: x.litres }) }))}
+      label={t('Flue')}
+      value={flue.to}
+      onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'ceiling' ? (s.flue = v) : delete s.flue))}
+      options={[
+        { value: 'wall', label: t('To the wall') },
+        { value: 'ceiling', label: t('To the ceiling') },
+      ]}
     >
-      {heaterSize(sym) ? null : <Hint>{t('A size of its own. Pick how much it holds for a usual one.')}</Hint>}
+      <Hint>{flue.to === 'wall' ? t('A {d} pipe: {up} up from its top, then out through the wall behind it.', said) : t('A {d} pipe, {up} straight up from its top to the ceiling.', said)}</Hint>
     </Choice>
   )
 }
 
-/** Said where a heater's hung lower than it's been put, to fit under the ceiling. */
+/** Said where a heater's hung lower than it's been put, to fit under the ceiling (its flue too). */
 export function HeaterUnderCeiling({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; units: Units }) {
-  const at = sym.elevation ?? 0
-  const bottom = heaterBottom(at, sym.height, ceilingHeightAt(floor, sym))
-  return bottom < at - 0.5 ? <Hint>{t('It’s hung {height} off the floor, to fit under the ceiling.', { height: formatLength(bottom, units) })}</Hint> : null
+  const { bottom } = heaterHung(sym, floor)
+  if (bottom >= (sym.elevation ?? 0) - 0.5) return null
+  const height = formatLength(bottom, units)
+  return <Hint>{isGas(sym) ? t('It’s hung {height} off the floor, to leave room for its flue under the ceiling.', { height }) : t('It’s hung {height} off the floor, to fit under the ceiling.', { height })}</Hint>
 }
 
 // ---------------------------------------------------------------------------

@@ -25,6 +25,8 @@ import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } f
 import { toiletCabinet } from './toilet'
 import { dividedPanes, tiltOf } from './windows'
 import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
+import { flueOf, GAS_HEATERS, HEATER, HEATERS, isGas } from './heater'
+import type { HeaterSize } from './heater'
 import type { Outline, SpotChange } from './spots'
 import { deskArm, deskSeat, upperArm } from './cabinets'
 import type { PanelBuilt } from './panelling'
@@ -427,6 +429,13 @@ export const BATH_SHELF_STYLES: ItemStyle[] = [
   { id: 'half', name: 'Half with a door', kind: 'Modern' },
 ]
 
+/** Water heaters: an electric tank, or gas (see model/heater); 50 litres, or 10 litres a minute, to start with. */
+const sized = ({ width, depth, height }: HeaterSize) => ({ width, depth, height })
+export const HEATER_KINDS: ItemStyle[] = [
+  { id: 'electric', name: 'Electric', kind: 'Modern', ...sized(HEATERS[2]) },
+  { id: 'gas', name: 'Gas', kind: 'Modern', ...sized(GAS_HEATERS[1]) },
+]
+
 export const DRESSING_STYLES: ItemStyle[] = [
   { id: 'classic', name: 'Framed mirror', kind: 'Classic' },
   { id: 'round', name: 'Round mirror', kind: 'Modern' },
@@ -543,6 +552,7 @@ export const STYLES: Record<string, ItemStyle[]> = {
   'range-hood': HOOD_STYLES,
   'washing-machine': WASHER_STYLES,
   'shower-bench': BENCH_STYLES,
+  [HEATER]: HEATER_KINDS,
   'wall-light': WALL_LIGHT_STYLES,
   nightstand: NIGHTSTAND_STYLES,
   'bed-double': BED_STYLES,
@@ -658,6 +668,31 @@ function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: numbe
     const y = front ? d * 0.14 : -d * 0.14
     return <line key={i} x1={-w / 2 + i * pw - (i ? 3 : 0)} y1={y} x2={-w / 2 + (i + 1) * pw + (i < n - 1 ? 3 : 0)} y2={y} {...k.line} />
   })
+}
+
+/**
+ * A gas water heater, on the plan: its flat box, dashed as it's overhead, its two knobs on its front, its pipes down from
+ * under it (hot, gas and cold), and its flue: back to the wall, or a cross in it where it goes up through the ceiling.
+ */
+function gasHeater(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol) {
+  const flue = flueOf({ ...sym, type: HEATER, style: 'gas', width: w, depth: d, height: sym?.height ?? GAS_HEATERS[1].height }, 0, 1000)!
+  const r = flue.d / 2
+  const c = r * Math.SQRT1_2
+  const over = { fillOpacity: 0.5, strokeDasharray: '6 4' }
+  return (
+    <>
+      <rect x={-w / 2} y={-d / 2} width={w} height={d - 1.5} rx={1.5} {...k.s()} {...over} />
+      {[-1, 1].map((s) => (
+        <rect key={s} x={s * w * 0.2 - 2} y={d / 2 - 1.5} width={4} height={1.5} {...k.s()} />
+      ))}
+      {flue.to === 'wall' && <path d={`M${-r},${-d / 2} V0 M${r},${-d / 2} V0`} {...k.line} />}
+      <circle cx={0} cy={0} r={r} {...k.s()} />
+      {flue.to === 'ceiling' && <path d={`M${-c},${-c} L${c},${c} M${c},${-c} L${-c},${c}`} {...k.thin} />}
+      {(['#dc2626', '#eab308', '#2563eb'] as const).map((color, i) => (
+        <circle key={color} cx={(i - 1) * w * 0.34} cy={i === 1 ? d / 2 - 3.4 : 0} r={1.5} {...k.s(color)} />
+      ))}
+    </>
+  )
 }
 
 /** An extractor fan in a window's pane, on the plan: its box through the window, its blades crossed in it. */
@@ -3036,8 +3071,9 @@ export const SYMBOLS: SymbolDef[] = [
     height: 57,
     elevation: 165,
     wallMount: true,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym && isGas(sym)) return gasHeater(k, w, d, sym)
       const r = Math.min(w, d) / 2
       return (
         <>
@@ -3050,6 +3086,19 @@ export const SYMBOLS: SymbolDef[] = [
         </>
       )
     },
+  },
+  {
+    // Heats the water as it runs, by gas: its flue goes out through the wall behind it, or the ceiling.
+    type: 'gas-heater',
+    name: 'Gas water heater',
+    keywords: 'gas instant instantaneous tankless boiler geyser flue chimney hot water natural gas butane cylinder litres liters minute flow',
+    category: 'Bathroom',
+    alsoIn: ['Kitchen'],
+    ...sized(GAS_HEATERS[1]),
+    elevation: 145,
+    wallMount: true,
+    preset: { of: HEATER, set: { style: 'gas' } },
+    render: (w, d, t, sym) => gasHeater(kit(t), w, d, sym),
   },
   {
     type: 'bathtub',

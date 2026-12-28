@@ -5,7 +5,7 @@ import { isSelected } from '@/model/items'
 import { houseRuns, isCovered, isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
 import { floorOrigin } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/symbols'
-import { upperCabinets, vanityCeiling } from '@/model/stacking'
+import { heaterHung, upperCabinets, vanityCeiling } from '@/model/stacking'
 import { bedAsBuilt } from '@/model/bedside'
 import { PANEL, panelBuilt, seated } from '@/model/panelling'
 import { panelLeds, panelMade, panelModel } from './joinery'
@@ -17,7 +17,7 @@ import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
 import { doorwaySides, hasThreshold, thresholdOf } from '@/model/thresholds'
 import { skirtingMeshes, thresholdMeshes } from './trim'
 import type { Foot } from './trim'
-import { HEATER, heaterBottom } from '@/model/heater'
+import { HEATER } from '@/model/heater'
 import { doorCasing, doorFit, doorSlats, HIDDEN_LEAF, panelOver, SLAT_BACKING, slatLook, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
 import type { SlatSize } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
@@ -736,16 +736,18 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       const on = sym.type === 'person' ? personSupport(sym, floor.symbols) : null
       // A vanity's mirror goes on the wall behind it, however far its back is from it.
       const wallGap = sym.type === 'bath-vanity' ? gapToWall(sym, pose, floor.rooms) : 0
+      // A water heater's clear of the ceiling, and a gas one's flue goes up to it, or stays under it.
+      const heater = sym.type === HEATER ? heaterHung(sym, floor) : null
       const model = (s: PlanSymbol) => {
         const wallT = pose.wallThickness ?? sym.depth
-        const top = slider ?? (hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height)
+        const top = slider ?? heater?.ceiling ?? (hangs ? ceilingHeightAt(floor, pose) : sym.type === 'bath-vanity' ? vanityCeiling(sym, floor, wallGap) : floor.height)
         const make = (s: PlanSymbol, rooms: Room[], others: PlanSymbol[]) => symbolModel(s, mats, hl, wallT, floor.height, !!def, rooms, top, others, wallGap)
         return models.model(s, [hl, wallT, floor.height, top, wallGap], floor.rooms, floor.symbols, make)
       }
       // An upper cabinet as it's built: up to the ceiling, or one up there alone (another over it comes after). A washer
       // cabinet up to the ceiling.
       const run = sym.type === 'wall-cabinet' ? upperCabinets(sym, floor) : null
-      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : sym.toCeiling ? { ...sym, height: washerCabinetHeight(sym, floor) } : bedAsBuilt(sym, floor)
+      const made = run ? { ...sym, height: run[0].y1 - run[0].y0, elevation: run[0].y0 } : heater ? { ...sym, elevation: heater.bottom } : sym.toCeiling ? { ...sym, height: washerCabinetHeight(sym, floor) } : bedAsBuilt(sym, floor)
       const seat = on ? { height: on.height, type: on.item.type } : undefined
       const panelled = sym.type === PANEL ? panelBuilt(sym, floor) : null
       const fitted = FITTED.has(sym.type) ? fittedBuilt(sym, floor, ceilingHeightAt(floor, pose)) : null
@@ -1118,7 +1120,6 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       if (sym.type === 'ac-split') elevation = Math.max(0, Math.min(elevation, ceilingHeightAt(floor, pose) - sym.height - 10))
       // A range hood stays under the ceiling.
       if (sym.type === 'range-hood') elevation = Math.max(0, Math.min(elevation, ceilingHeightAt(floor, pose) - sym.height))
-      if (sym.type === HEATER) elevation = heaterBottom(elevation, sym.height, ceilingHeightAt(floor, pose))
       // Niches in an alcove are built up from the floor: how high is their sill's.
       if (sym.type === 'alcove-niche') elevation = 0
       obj.position.set(pose.x, floorBase + elevation, pose.y)

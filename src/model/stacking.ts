@@ -5,7 +5,7 @@
 import { washerCabinetHeight } from './cabinets'
 import { ceilingHeightAt, ceilingOver } from './lighting'
 import { fittedBuilt, FITTED } from './fitted'
-import { HEATER, heaterBottom } from './heater'
+import { flueOf, HEATER, heaterBottom, isGas } from './heater'
 import { PANEL } from './panelling'
 import { personSupport } from './people'
 import { CORNER_SHOWERS } from './shower'
@@ -58,10 +58,10 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     // Always over what they sit or lie on (a bed's headboard may stand higher than someone lying in it).
     return { top: on ? Math.max(top, heightsOf(on.item, floor).top + 0.5) : top, bottom: seat }
   }
-  // (A water heater's kept clear of the ceiling.)
+  // (A water heater's kept clear of the ceiling; a gas one goes up to the top of its flue.)
   if (sym.type === HEATER) {
-    const low = heaterBottom(bottom, sym.height, ceilingHeightAt(floor, sym))
-    return { top: low + sym.height, bottom: low }
+    const hung = heaterHung(sym, floor)
+    return { top: flueOf(sym, hung.bottom, hung.ceiling)?.top ?? hung.bottom + sym.height, bottom: hung.bottom }
   }
   // Upper cabinets: from the lowest to the top of the highest (one at the ceiling).
   if (sym.type === 'wall-cabinet') {
@@ -79,6 +79,17 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     top += m.bottom + m.h
   }
   return { top, bottom }
+}
+
+/**
+ * A water heater as it's hung, clear of the ceiling over it: how high its bottom is, and the ceiling its flue goes up to,
+ * if it's a gas one, or stays under (which goes by the lowest over any of it: it turns back to the wall there).
+ */
+export function heaterHung(sym: PlanSymbol, floor: Floor): { bottom: number; ceiling: number } {
+  const over = ceilingHeightAt(floor, sym)
+  const low = isGas(sym) ? ceilingOver(floor, sym, sym.width, sym.depth) : over
+  const at = sym.elevation ?? SYMBOL_MAP.get(sym.type)?.elevation ?? 0
+  return { bottom: heaterBottom(sym, at, low), ceiling: sym.flue === 'ceiling' ? over : low }
 }
 
 /** How tall a cabinet up at the ceiling (over an upper cabinet, or on its own) is first made (cm). */

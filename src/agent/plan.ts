@@ -185,7 +185,7 @@ export function kindSaid(type: string): string {
   // (Some are another piece, made a particular way.)
   const real = def.preset?.of ?? type
   const range = (dim: 'width' | 'depth' | 'height') => {
-    const r = sizeRule(real, dim)
+    const r = sizeRule({ ...def.preset?.set, type: real }, dim)
     return r && !r.fixed ? `${n(def[dim])} (${r.min}–${r.max})` : `${r1(def[dim])}${r?.fixed ? ' (fixed)' : ''}`
   }
   const lines = [`${type}: ${def.name} (${def.category})${real === type ? '' : `, placed as a ${real}`}`, `Size, cm: width ${range('width')}, depth ${range('depth')}, height ${range('height')}`]

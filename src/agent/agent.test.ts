@@ -3,7 +3,7 @@
  * against walls and beside other things, its options, what's wrong found, and each call one step back.
  */
 import { beforeEach, describe, expect, it } from 'vitest'
-import { newProject, newRoom, rectPoints, symbolPose } from '@/model/project'
+import { newProject, newRoom, newSymbol, rectPoints, symbolPose } from '@/model/project'
 import { SYMBOLS } from '@/model/symbols'
 import type { PlanSymbol } from '@/model/types'
 import { useEditor } from '@/store/editor'
@@ -387,6 +387,14 @@ describe('the library, for an agent', () => {
     expect(optionsOf('sofa')).not.toContain('basin')
     const s = { type: 'spot', width: 9, depth: 9 } as PlanSymbol
     expect(choose(s, { spot: { hole: 40 } })[0]).toContain('spot:')
+    // A water heater's litres are its kind's: what a tank holds, or what a gas one heats a minute.
+    const heater = newSymbol('water-heater', 0, 0)
+    expect(() => choose(heater, { litres: 10 })).toThrow('30, 40, 50, 60, 80')
+    expect(choose(heater, { flue: 'ceiling', litres: 13, style: 'gas' })).toEqual([])
+    expect(heater).toMatchObject({ style: 'gas', flue: 'ceiling', width: 35, depth: 23, height: 66 })
+    choose(heater, { style: null })
+    expect(heater).toMatchObject({ width: 45, depth: 47, height: 57 })
+    expect([heater.style, heater.flue]).toEqual([undefined, undefined])
   })
 
   it('has tools any agent’s app can read', () => {

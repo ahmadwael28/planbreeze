@@ -10,7 +10,7 @@ import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, moun
 import { SLATTED_DOORS, WOOD_DOORS } from '@/model/doors'
 import { DRESSING, FITTED, looksOf, MEDIA, wearFitted } from '@/model/fitted'
 import { FITTINGS, HAS_FITTINGS, setFittings } from '@/model/fittings'
-import { HEATERS } from '@/model/heater'
+import { GAS_HEATERS, HEATER, HEATERS, heaterSizes, isGas } from '@/model/heater'
 import { choicesOf, FACES, stuffOf } from '@/model/joinery'
 import type { StuffKind } from '@/model/joinery'
 import { KELVIN_MAX, KELVIN_MIN, withKelvin } from '@/model/lighting'
@@ -24,6 +24,7 @@ import { CABINETS, givesLight, hasWorktop, STYLES, SYMBOL_MAP, tvSize, WORKTOPS 
 import type { FrameColor } from '@/model/symbols'
 import type { PlanSymbol, TrackModule } from '@/model/types'
 import { chooseBasin } from '@/model/vanity'
+import { Trouble } from './where'
 
 /** Said in other ways than as an option: what it is, where it goes and how big it is; or worked out by the app. */
 type Elsewhere = 'id' | 'type' | 'groupId' | 'x' | 'y' | 'width' | 'depth' | 'height' | 'rotation' | 'wall' | 'room' | 'sheer' | 'styleBefore'
@@ -129,6 +130,7 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
     says: 'which of its styles; it’s made as big as that one usually is',
     shape: (t) => idOf(stylesOf(t)),
     set: (s, v: string) => (s.type === 'spot' ? spot(s, { kind: v as SpotKind }) : s.type === 'washer-cabinet' ? shapeWasherCabinet(s, v) : chooseStyle(s, v)),
+    clear: (s) => (s.type === HEATER ? chooseStyle(s, 'electric') : void delete s.style),
   },
   frame: {
     of: (t) => !!SYMBOL_MAP.get(t)?.frames,
@@ -407,6 +409,16 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   mirrorShift: { of: VANITY, says: 'the mirror this far (cm) from the vanity’s left end, not over the sink', shape: cm(0, 300), set: (s, v: number) => moveMirror(s, 'left', v), clear: (s) => moveMirror(s) },
   towelRail: { of: VANITY, says: 'a towel rail on it (towel false: bare)', shape: z.object({ on: oneOf('left', 'right', 'front'), towel: z.literal(false).optional() }) },
   towel: { of: ['towel-rail', 'towel-radiator', 'bath-shelf'], says: 'towels on it (false: none)', shape: on },
+  flue: {
+    of: [HEATER],
+    says: 'a gas one’s flue: back through the wall behind it (as usual), or up through the ceiling',
+    shape: oneOf('wall', 'ceiling'),
+    set: (s, v: 'wall' | 'ceiling') => {
+      if (!isGas(s)) throw new Trouble('flue: an electric heater has none. Give it style "gas" for a gas one')
+      if (v === 'ceiling') s.flue = v
+      else delete s.flue
+    },
+  },
 
   // Showers
   walkIn: { of: ['shower'], says: 'an open way in beside a fixed panel, no door', shape: on },
@@ -444,6 +456,8 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   clad: { of: ['beam'], says: 'finished like the walls or the ceiling', shape: oneOf('walls', 'ceiling') },
 }
 
+const litres = (sizes: { litres: number }[]) => sizes.map((h) => h.litres).join(', ')
+
 /** Ways to choose that aren't a field of the item, but set some. */
 const EXTRA: Record<string, Option> = {
   look: {
@@ -459,11 +473,13 @@ const EXTRA: Record<string, Option> = {
   },
   inches: { of: ['tv'], says: 'its screen size', shape: cm(22, 110), set: (s, v: number) => void Object.assign(s, tvSize(v)) },
   litres: {
-    of: ['water-heater'],
-    says: 'how much it holds',
-    shape: z.union(HEATERS.map((h) => z.literal(h.litres))),
+    of: [HEATER],
+    says: `its size: how much an electric one holds (${litres(HEATERS)}), or a gas one (style "gas") heats a minute (${litres(GAS_HEATERS)})`,
+    shape: z.union([...GAS_HEATERS, ...HEATERS].map((h) => z.literal(h.litres))),
     set: (s, v: number) => {
-      const { width, depth, height } = HEATERS.find((h) => h.litres === v)!
+      const size = heaterSizes(s).find((h) => h.litres === v)
+      if (!size) throw new Trouble(`litres: ${isGas(s) ? 'a gas heater heats' : 'an electric heater (style "gas" for a gas one) holds'} ${litres(heaterSizes(s))}, not ${v}`)
+      const { width, depth, height } = size
       keepBack(s, depth)
       Object.assign(s, { width, depth, height })
     },

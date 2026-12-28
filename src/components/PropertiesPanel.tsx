@@ -97,7 +97,7 @@ import { toiletCabinetSummary } from '@/model/toilet'
 import { BATH_SHELF } from '@/model/bathShelf'
 import { BEDS } from '@/model/bedside'
 import { HAS_FITTINGS } from '@/model/fittings'
-import { HEATER } from '@/model/heater'
+import { HEATER, isGas } from '@/model/heater'
 import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
 import { DRESSING, FITTED, MEDIA } from '@/model/fitted'
 import { PANEL } from '@/model/panelling'
@@ -156,7 +156,7 @@ import { HeaderAction, Inspector, Panel } from './Inspector'
 import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControls, LightSection, SwitchSection } from './LightingProps'
 import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize, MediaLines, mediaLightSummary, MediaPanels } from './FittedProps'
 import { mirrorName } from './MirrorShapes'
-import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, HeaterLitres, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, windowGlassSaid } from './BathProps'
+import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, flueSaid, HeaterFlue, HeaterKind, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, windowGlassSaid } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
 import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
@@ -3019,8 +3019,10 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     })
   }
 
-  // Its look: its style, its finish (frame), its worktop or stone top.
-  const look = panelling || fitted || !!STYLES[sym.type] || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam || wallMirror || HAS_FITTINGS.has(sym.type)
+  if (isGas(sym)) options.push({ key: 'flue', said: flueSaid(sym), node: <HeaterFlue sym={sym} floor={floor} units={units} /> })
+
+  // Its look: its style, its finish (frame), its worktop or stone top. (A heater's kind is with its size, which goes by it.)
+  const look = panelling || fitted || (!!STYLES[sym.type] && !heater) || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam || wallMirror || HAS_FITTINGS.has(sym.type)
   // A beam: finished like the walls round it (their tiles) or plain like the ceiling, as chosen or by itself.
   const beamClad = beam ? (beamFinish(sym, floor) ? 'walls' : 'ceiling') : undefined
   // A door flush to the wall is finished like it, in no finish of its own (unless it's clad like the panel over it).
@@ -3072,7 +3074,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           )}
           {sym.type === 'tv' && <TvSize sym={sym} />}
           {spot && <SpotSize sym={sym} units={units} />}
-          {heater && <HeaterLitres sym={sym} />}
+          {heater && <HeaterKind sym={sym} />}
           {dims.map(([dim, label]) => {
             const rule = sizeRule(sym, dim)
             return (

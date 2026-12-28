@@ -2,10 +2,12 @@
 import { describe, expect, it } from 'vitest'
 import { bathShelf } from './bathShelf'
 import { fittingOf, otherFittings, setFittings } from './fittings'
-import { heaterBottom, HEATERS, heaterSize } from './heater'
+import { chooseStyle } from './choices'
+import { flueOf, GAS_HEATERS, heaterBottom, HEATERS, heaterSize } from './heater'
 import { mirrorCut, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from './mirrors'
-import { newFloor, newSymbol } from './project'
+import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import { resized } from './sizes'
+import { heaterHung, heightsOf } from './stacking'
 import { vanityMirrors, vanityRail, WASHER_BAY } from './symbols'
 import type { PlanSymbol } from './types'
 
@@ -152,8 +154,63 @@ describe('a water heater', () => {
   })
 
   it('hangs where it’s put, its top 5 cm clear of the ceiling', () => {
-    expect(heaterBottom(165, 57, 250)).toBe(165)
+    const tank = item('water-heater')
+    expect(heaterBottom(tank, 165, 250)).toBe(165)
     // Under a gypsum ceiling at 220: 220 − 5 − 57.
-    expect(heaterBottom(165, 57, 220)).toBe(158)
+    expect(heaterBottom(tank, 165, 220)).toBe(158)
+  })
+})
+
+describe('a gas water heater', () => {
+  /** 10 litres a minute: 33 × 20 × 59, its flue 11 across. */
+  const gas = (more: Partial<PlanSymbol> = {}) => item('gas-heater', more)
+
+  it('is a kind of water heater, in sizes of its own by the litres it heats a minute', () => {
+    expect(gas()).toMatchObject({ type: 'water-heater', style: 'gas', width: 33, depth: 20, height: 59 })
+    expect(heaterSize(gas())?.litres).toBe(10)
+    expect(GAS_HEATERS.map((h) => h.litres)).toEqual([6, 10, 13, 16])
+    for (const { width, depth, height } of GAS_HEATERS) expect(resized(gas(), { width, depth, height })).toMatchObject({ width, depth, height })
+    // As flat as it is, an electric one can't be: 30 deep at least.
+    expect(resized(item('water-heater'), { depth: 20 }).depth).toBe(30)
+  })
+
+  it('takes an electric one’s place on the wall, and leaves nothing behind when it’s changed back', () => {
+    const was = item('water-heater', { x: 100, y: 23.5 })
+    const s = { ...was }
+    chooseStyle(s, 'gas')
+    // Its back still at 0: half of 20 out from it.
+    expect(s).toMatchObject({ style: 'gas', x: 100, y: 10, width: 33, depth: 20, height: 59 })
+    s.flue = 'ceiling'
+    chooseStyle(s, 'electric')
+    expect(s).toEqual(was)
+  })
+
+  it('has a flue up from its top, and back through the wall 5 cm clear of the ceiling, or on up to it', () => {
+    // Hung at 145, its top's at 204. Under a ceiling at 270 there's room for all 50 cm of it: 204 + 50, and half of 11.
+    expect(flueOf(gas(), 145, 270)).toEqual({ to: 'wall', d: 11, up: 50, top: 259.5 })
+    // Under one at 250: 250 − 5 − 5.5 − 204.
+    expect(flueOf(gas(), 145, 250)).toEqual({ to: 'wall', d: 11, up: 35.5, top: 245 })
+    expect(flueOf(gas({ flue: 'ceiling' }), 145, 270)).toEqual({ to: 'ceiling', d: 11, up: 66, top: 270 })
+    expect(flueOf(item('water-heater'), 145, 270)).toBeUndefined()
+  })
+
+  it('is hung low enough for its flue, under a gypsum ceiling or a beam over any of it', () => {
+    // 250 − 35 − 59.
+    expect(heaterBottom(gas(), 165, 250)).toBe(156)
+    const floor = { ...newFloor('Ground'), height: 270 }
+    const room = newRoom(floor, rectPoints(0, 0, 300, 200), 10)
+    // In the middle of the wall along the top, its back on it.
+    const s = gas({ x: 150, y: 10, elevation: 165 })
+    const plain = { ...floor, rooms: [room], symbols: [s] }
+    expect(heaterHung(s, plain)).toEqual({ bottom: 165, ceiling: 270 })
+    // Up to 224, and 270 − 224 − 5 of flue under the ceiling.
+    expect(heightsOf(s, plain)).toEqual({ bottom: 165, top: 265 })
+    // A gypsum ceiling 20 cm down: 250 − 35 − 59, and its flue up to 5 under that.
+    const lower = { ...plain, rooms: [{ ...room, ceiling: { style: 'flat' as const, drop: 20, band: 0 } }] }
+    expect(heaterHung(s, lower)).toEqual({ bottom: 156, ceiling: 250 })
+    expect(heightsOf(s, lower)).toEqual({ bottom: 156, top: 245 })
+    // A beam 30 cm down, along the wall, 5 cm out from it: only over its back, but that's where its flue turns.
+    const beam = item('beam', { x: 150, y: 2.5, width: 300, depth: 5, height: 30 })
+    expect(heaterHung(s, { ...plain, symbols: [s, beam] })).toEqual({ bottom: 146, ceiling: 240 })
   })
 })

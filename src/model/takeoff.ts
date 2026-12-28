@@ -891,8 +891,9 @@ const UNTOUCHED = new Set([
   'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant', 'shower-neo',
-  // (Hung on a wall that's finished behind them, as nobody tiles round a mirror or a heater.)
-  'wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater',
+  // (Hung on a wall that's finished behind them, as nobody tiles round a mirror or a heater. A gas one's flue takes too
+  // little of the wall or the ceiling to count.)
+  'wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater', 'gas-heater',
   'ac-split', 'ac-floor', 'ac-outdoor',
   'outlet', 'switch', 'light', 'led-profile',
   // (Their holes in the ceiling are too small to take off it, as nobody buys less paint or board for them.)

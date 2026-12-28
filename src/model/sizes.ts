@@ -2,6 +2,7 @@
  * Realistic sizes for library items: some sizes can't change at all (a magnetic track's profile), others only within
  * sensible limits, and round items keep their width and depth equal. Items and sizes not listed can be any size.
  */
+import { isGas } from './heater'
 import { uid } from './project'
 import { spotFixed, spotRule, spotStretched } from './spots'
 import { SYMBOL_MAP } from './symbols'
@@ -86,6 +87,7 @@ const RULES: Record<string, Rules> = {
   'hand-spray': { width: [10, 30], depth: [7, 15], height: [30, 80] },
   'paper-holder': { width: [15, 40], depth: [9, 16], height: [11, 20] },
   'water-heater': { width: [30, 60], depth: [30, 62], height: [40, 140] },
+  'water-heater-gas': { width: [25, 50], depth: [13, 32], height: [40, 80] },
   'towel-radiator': { width: [35, 80], depth: [6, 15], height: [50, 180] },
   'wall-cabinet': { width: [30, 150], depth: [25, 45], height: [30, 110] },
   // Into a corner: along each wall.
@@ -132,7 +134,7 @@ export function sizeRule(of: string | (Pick<PlanSymbol, 'type'> & Partial<PlanSy
   const type = typeof of === 'string' ? of : of.type
   // (A spotlight's go by its hole, and what kind it is.)
   if (type === 'spot') return spotRule(typeof of === 'string' ? {} : of, dim)
-  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.divided ? 'window-divided' : type
+  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.divided ? 'window-divided' : isGas(of) ? 'water-heater-gas' : type
   const r = RULES[variant]?.[dim]
   if (!r) return null
   if (r === 'fixed') {

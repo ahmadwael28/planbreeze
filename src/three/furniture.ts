@@ -98,7 +98,7 @@ import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
 import { doorCasing, doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import { BATH_SHELF, bathShelf, SHELF_BOARD } from '@/model/bathShelf'
 import { CHROME, fittingOf } from '@/model/fittings'
-import { HEATER } from '@/model/heater'
+import { flueOf, HEATER, isGas } from '@/model/heater'
 import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
@@ -3434,18 +3434,121 @@ function waterHeater(k: Kit, w: number, d: number, h: number) {
   dial.position.set(3.4, 10.3, d / 2 + 0.5)
   g.add(dial, box(0.35, 1.7, 0.2, 3.4, 10.3, d / 2 + 1.75, k.q('#3a3b3d', 'plastic')))
   g.add(box(1.1, 1.1, 0.3, -4.4, 9.75, d / 2 + 0.5, k.emit('#ff5636', 1.2)))
-  // Hot and cold: a colored ring at each inlet, a braided hose, and a valve on the wall.
+  for (const s of [-1, 1]) heaterHose(k, g, s * Math.min(5, w * 0.12), z, s * 7.5, wall, s < 0 ? '#c8372d' : '#2f62b5')
+  return g
+}
+
+/** How far under a heater its pipes' valves are on the wall. */
+const HEATER_VALVE = -26
+
+/** A hose down from under a heater at x, z, easing across and back to its valve on the wall at vx. */
+const heaterPipe = (x: number, z: number, vx: number, wall: number, r: number) => {
+  const to = wall + 4.4
+  const at = (t: number, y: number): [number, number, number] => [x + (vx - x) * t, y, z + (to - z) * t]
+  return tube([at(0, -5), at(0, -8), at(0.15, -11.5), at(0.5, -15), at(0.85, -18.5), at(1, -22), at(1, HEATER_VALVE + 1.4)], r, false, 12, 48)
+}
+
+/** Hot or cold, down from under a heater at x, z: a colored ring at its inlet, a braided hose, and a valve on the wall at vx. */
+function heaterHose(k: Kit, g: THREE.Group, x: number, z: number, vx: number, wall: number, color: string) {
   const steel = k.q(CHROME.hex, 'brushed')
+  g.add(cylinder(1.5, 1.3, x, -2.9, z, k.q(color, 'plastic')), cylinder(1.1, 2.4, x, -5.2, z, steel))
+  g.add(mesh(heaterPipe(x, z, vx, wall, 0.85), steel))
+  heaterValve(g, vx, wall, steel, steel)
+}
+
+/** The valve a heater's pipe comes to: a plate on the wall, and its handle. */
+function heaterValve(g: THREE.Group, vx: number, wall: number, steel: Mat, handle: Mat) {
+  const vy = HEATER_VALVE
+  const plate = cylinder(2.6, 0.8, 0, 0, 0, steel)
+  plate.rotation.x = Math.PI / 2
+  plate.position.set(vx, vy, wall + 0.4)
+  g.add(plate, limb(new THREE.Vector3(vx, vy, wall), new THREE.Vector3(vx, vy, wall + 6), 1.1, steel), rbox(3.4, 1.4, 1.4, 0.5, vx, vy - 0.7, wall + 6.4, handle))
+}
+
+/** Which of a digit's seven bars are lit: top, upper left and right, middle, lower left and right, bottom. */
+const BARS: Record<string, string> = { 4: ' XXX X ', 5: 'XX X XX' }
+
+/**
+ * A gas water heater, flat on the wall: an enamelled box, its display between two knobs low on its front and a small
+ * window over them where its flame's seen; hot, gas and cold down from under it to their valves on the wall; and its flue
+ * from its top, back into the wall behind it or on up to the ceiling (at `ceilingH`; see model/heater).
+ */
+function gasHeater(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ceilingH: number) {
+  const g = new THREE.Group()
+  const wall = -d / 2
+  // (Its knobs stand out as far as it's deep.)
+  const f = d / 2 - 1.6
+  const white = k.q('#f4f4f2', 'gloss')
+  const grey = k.q('#8b8d90', 'metal')
+  const dark = k.q('#1d1f22', 'gloss')
+  // The box: its back on the wall, and the cover over it, a shadow between them.
+  g.add(box(w - 1.6, h - 1, d * 0.3, 0, 0.5, wall + d * 0.15, grey))
+  const deep = f - (wall + d * 0.24)
+  g.add(rbox(w, h, deep, 1.8, 0, 0, f - deep / 2, white))
+  // Slots up its sides, that let the air in to its flue.
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) g.add(box(0.3, 0.7, deep * 0.5, s * (w / 2), h - 7 - i * 1.7, f - deep / 2, dark))
+  // The panel low on its front, the temperature on it, and a knob either side: the gas and the water.
+  const [pw, ph, py] = [w * 0.68, 6.4, Math.min(5, h * 0.09)]
+  const mid = py + ph / 2
+  g.add(rbox(pw, ph, 1, 0.45, 0, py, f + 0.1, dark))
+  // (Nothing on it shines: no water's running, and by night with every light off the room is dark.)
+  const digits = k.q('#a9e4f5', 'plastic')
+  ;['4', '5'].forEach((n, i) => {
+    const [cx, s] = [i * 2.1 - 1.05, 0.62]
+    const z = f + 0.65
+    const bars: [number, number, boolean][] = [[0, 2, true], [-1, 1, false], [1, 1, false], [0, 0, true], [-1, -1, false], [1, -1, false], [0, -2, true]]
+    bars.forEach(([x, y, flat], j) => {
+      if (BARS[n][j] !== 'X') return
+      const [bw, bh] = flat ? [0.95, 0.22] : [0.22, 0.95]
+      g.add(box(bw, bh, 0.08, cx + x * s, mid + y * s - bh / 2, z, digits))
+    })
+  })
   for (const s of [-1, 1]) {
-    const x = s * Math.min(5, w * 0.12)
-    const [vx, vy] = [s * 7.5, -26]
-    g.add(cylinder(1.5, 1.3, x, -2.9, z, k.q(s < 0 ? '#c8372d' : '#2f62b5', 'plastic')), cylinder(1.1, 2.4, x, -5.2, z, steel))
-    g.add(mesh(tube([[x, -5, z], [x, -11, z], [(x + vx) / 2, -19, (z + wall) / 2], [vx, vy + 7, wall + 4.6], [vx, vy + 1.4, wall + 4.4]], 0.85, false, 12, 44), steel))
-    const plate = cylinder(2.6, 0.8, 0, 0, 0, steel)
-    plate.rotation.x = Math.PI / 2
-    plate.position.set(vx, vy, wall + 0.4)
-    g.add(plate, limb(new THREE.Vector3(vx, vy, wall), new THREE.Vector3(vx, vy, wall + 6), 1.1, steel), rbox(3.4, 1.4, 1.4, 0.5, vx, vy - 0.7, wall + 6.4, steel))
+    const x = s * (pw / 2 - 3.6)
+    const knob = lathe([[2.1, 0], [2.1, 0.5], [1.85, 1], [0.1, 1]], 0, 0, 0, k.q('#d6d8da', 'metal'), 36)
+    knob.rotation.x = Math.PI / 2
+    knob.position.set(x, mid, f + 0.6)
+    g.add(knob, box(0.3, 1.5, 0.12, x, mid + 0.2, f + 1.55, dark))
   }
+  // The window its flame's seen in while it's heating, in a steel rim.
+  g.add(rbox(6.8, 3, 0.6, 0.28, 0, py + ph + 4.6, f, k.q('#c4c7ca', 'metal')), rbox(6, 2.2, 0.8, 0.38, 0, py + ph + 5, f, dark))
+  // Its pipes: hot and cold in hoses, the gas in a yellow one, with a yellow handle to shut it off.
+  heaterHose(k, g, -w * 0.34, 0, -w * 0.3, wall, '#c8372d')
+  heaterHose(k, g, w * 0.34, 0, w * 0.3, wall, '#2f62b5')
+  const steel = k.q(CHROME.hex, 'brushed')
+  const yellow = k.q('#dfa91c', 'plastic')
+  const gz = Math.min(3, f - 3)
+  g.add(cylinder(1.4, 5.6, 0, -5.6, gz, steel))
+  g.add(mesh(heaterPipe(0, gz, 0, wall, 0.95), yellow))
+  heaterValve(g, 0, wall, steel, yellow)
+  // Its flue: a collar, then the pipe.
+  const flue = flueOf(sym, sym.elevation ?? 0, ceilingH)!
+  const r = flue.d / 2
+  const alu = k.q('#c4c7ca', 'metal')
+  g.add(cylinder(r + 0.8, 2.4, 0, h, 0, grey))
+  const top = h + flue.up
+  // A ring round it where it goes in, flat on the wall or the ceiling.
+  const ring = lathe([[r, 0], [r + 3, 0], [r + 3, 0.4], [r + 0.4, 1], [r, 1]], 0, 0, 0, alu, 40)
+  if (flue.to === 'ceiling') {
+    g.add(cylinder(r, flue.up, 0, h, 0, alu))
+    ring.rotation.x = Math.PI
+    ring.position.set(0, top, 0)
+  } else {
+    // Straight up, round a quarter turn, and straight back.
+    const turn = Math.min(d / 2 - 0.4, r * 1.7, flue.up - 1)
+    const pts: [number, number, number][] = [[0, top - turn - 2, 0]]
+    for (let i = 0; i <= 10; i++) {
+      const a = (i / 10) * (Math.PI / 2)
+      pts.push([0, top - turn + Math.sin(a) * turn, -turn + Math.cos(a) * turn])
+    }
+    pts.push([0, top, wall - 1])
+    g.add(cylinder(r, flue.up - turn, 0, h, 0, alu), mesh(tube(pts, r, false, 36, 40), alu))
+    // (Its joint, where it starts to turn.)
+    g.add(cylinder(r + 0.35, 2.6, 0, top - turn - 2.6, 0, alu))
+    ring.rotation.x = Math.PI / 2
+    ring.position.set(0, top, wall)
+  }
+  g.add(ring)
   return g
 }
 
@@ -5281,7 +5384,7 @@ export function symbolModel(
       g = paperHolder(k, w, d, h)
       break
     case HEATER:
-      g = waterHeater(k, w, d, h)
+      g = isGas(sym) ? gasHeater(k, sym, w, d, h, ceilingH) : waterHeater(k, w, d, h)
       break
     case 'towel-radiator':
       g = towelRadiator(k, sym, w, d, h)
