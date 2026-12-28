@@ -27,6 +27,8 @@ const RULES: Record<string, Rules> = {
   opening: { width: [30, 1000], height: [100, 400] },
   window: { width: [30, 600], height: [30, 300] },
   'window-wide': { width: [60, 600], height: [30, 300] },
+  // Divided in height: room for its panes, one sash the full width of it (see model/windows).
+  'window-divided': { width: [40, 240], height: [50, 300] },
   curtain: { width: [40, 1000], depth: [8, 30] },
   blind: { width: [30, 400], depth: [5, 15], height: [40, 300] },
   // Living
@@ -104,6 +106,7 @@ const RULES: Record<string, Rules> = {
   bathtub: { width: [120, 200], depth: [60, 100], height: [40, 70] },
   shower: { width: [70, 200], depth: [70, 200], height: [180, 250] },
   'shower-quadrant': { width: [70, 120], depth: [70, 120], height: [180, 250] },
+  'shower-neo': { width: [75, 150], depth: [75, 150], height: [180, 250] },
   // Electrical and lighting (a switch's or outlet's height is how high it's mounted)
   outlet: { width: 'fixed', depth: 'fixed', height: [10, 200] },
   switch: { width: 'fixed', depth: 'fixed', height: [20, 200] },
@@ -129,7 +132,7 @@ export function sizeRule(of: string | (Pick<PlanSymbol, 'type'> & Partial<PlanSy
   const type = typeof of === 'string' ? of : of.type
   // (A spotlight's go by its hole, and what kind it is.)
   if (type === 'spot') return spotRule(typeof of === 'string' ? {} : of, dim)
-  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : type
+  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.divided ? 'window-divided' : type
   const r = RULES[variant]?.[dim]
   if (!r) return null
   if (r === 'fixed') {

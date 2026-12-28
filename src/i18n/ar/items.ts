@@ -97,10 +97,12 @@ export default {
   'Paper holder with a shelf': 'حامل مناديل برف',
   'Water heater': 'سخان مياه',
   'Bathroom window with a fan': 'شباك حمام بشفاط',
+  'Divided window with a fan': 'شباك مقسوم بشفاط',
   'Half with a door': 'نصفه بباب',
   Bathtub: 'بانيو',
   Shower: 'دش',
   'Curved corner shower': 'كابينة دش ركنية مقوسة',
+  'Cut-corner shower': 'كابينة دش بركن مشطوف',
 
   // Electrical, air conditioning
   'Wall AC': 'تكييف حائطي',

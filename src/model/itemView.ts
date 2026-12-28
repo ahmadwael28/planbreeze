@@ -52,7 +52,7 @@ export const FILL = 0.6
 /** Things smaller than this are seen with some of what's round them (half their size, cm). */
 const SMALL = 32
 /** What's glass all round: it can be seen through, but it's better not to. */
-const GLASS = new Set(['shower', 'shower-quadrant'])
+const GLASS = new Set(['shower', 'shower-quadrant', 'shower-neo'])
 /** The best place is this far round from straight in front (degrees). */
 const ASIDE = 32
 

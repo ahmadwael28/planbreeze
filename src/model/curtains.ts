@@ -1,11 +1,13 @@
 /**
  * Curtains and blinds in the way of doors: a hinged door that opens through one (a balcony's, with its curtain drawn over
  * it). While the door's open they're drawn clear of its leaf, as they'd have to be, and back as they were once it's shut.
+ * So is a divided window whose lower sash tilts into the room as far as one.
  */
 import { doorFit, flushSide, HIDDEN_LEAF } from './doors'
 import { symbolPose } from './project'
-import { panelWidth, startsShut } from './symbols'
+import { panelWidth, startsShut, SYMBOL_MAP } from './symbols'
 import type { Floor, PlanSymbol, Point, Room } from './types'
+import { tiltOf, WINDOW_FRAME } from './windows'
 
 /** Doors whose leaves turn into the room, and how far in from their opening's sides those are hinged (cm). */
 const HINGED = new Map<string, number>([
@@ -17,10 +19,12 @@ const HINGED = new Map<string, number>([
 /** How thick a leaf is, and how clear of it a curtain hangs. */
 const LEAF = 4.5
 const CLEAR = 1.5
+/** A window's sash, shut, comes this far in from the middle of its wall. */
+const SASH = 3.25
 /** Curtains can be pushed together this far beside an open door (cm). */
 const LEAST = 8
 
-/** A door's leaf that swings through a curtain, across it as it's built (cm from its middle). */
+/** A door's leaf that swings through a curtain (or a window's sash that tilts into it), across it as it's built (cm from its middle). */
 export interface Across {
   id: string
   /** Where the leaf stands, open, from one side of it to the other. */
@@ -69,10 +73,23 @@ export function leavesOf(door: PlanSymbol, rooms: Room[]): Leaf[] {
 /** The doors' leaves that swing through a curtain or blind. */
 export function doorsAcross(sym: PlanSymbol, rooms: Room[], symbols: PlanSymbol[]): Across[] {
   const doors = symbols.filter((s) => HINGED.has(s.type))
-  if (!doors.length) return []
+  const windows = symbols.filter((s) => tiltOf(s))
+  if (!doors.length && !windows.length) return []
   const { back } = frameOf(sym, rooms)
   const [w, d] = [sym.width / 2, sym.depth / 2]
-  return doors.flatMap((door) =>
+  const tilted = windows.flatMap((win): Across[] => {
+    const { out } = frameOf(win, rooms)
+    const { out: lean, top } = tiltOf(win)!
+    const half = win.width / 2 - WINDOW_FRAME
+    // From its foot, in the wall, to its top edge, end to end.
+    const [foot, a, b] = [back(out(0, 0)), back(out(-half, SASH + lean)), back(out(half, SASH + lean))]
+    const through = Math.min(foot.z, a.z) < d && Math.max(foot.z, a.z) > -d
+    const level = Math.abs(a.z - b.z) < 0.2 * Math.abs(a.x - b.x)
+    const [x0, x1] = [Math.min(a.x, b.x), Math.max(a.x, b.x)]
+    if (!through || !level || x1 < -w + 2 || x0 > w - 2) return []
+    return [{ id: win.id, stands: [x0 - CLEAR, x1 + CLEAR], top: (win.elevation ?? SYMBOL_MAP.get(win.type)?.sill ?? 0) + top }]
+  })
+  const swung = doors.flatMap((door) =>
     leavesOf(door, rooms).flatMap((leaf): Across[] => {
       const [hinge, face, tip, shut] = [back(leaf.hinge), back(leaf.face), back(leaf.tip), back(leaf.shut)]
       // Through it: from one side of it to the other or into it, square to it, somewhere along it.
@@ -83,6 +100,7 @@ export function doorsAcross(sym: PlanSymbol, rooms: Room[], symbols: PlanSymbol[
       return [{ id: door.id, stands: [Math.min(hinge.x, face.x) - CLEAR, Math.max(hinge.x, face.x) + CLEAR], top: door.height + (door.elevation ?? 0) }]
     }),
   )
+  return [...swung, ...tilted]
 }
 
 /**

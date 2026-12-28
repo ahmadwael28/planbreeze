@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fittingSpots, headInModel, headOf, headPoint, rainDrop, showerFittings } from './shower'
+import { cutDoor, cutLine, cutOf, fittingSpots, headInModel, headOf, headPoint, rainDrop, showerFittings, showerGlass } from './shower'
+import { resized } from './sizes'
 import type { PlanSymbol } from './types'
 
 /** A shower `w` × `d` cm, its head as given. */
@@ -165,5 +166,60 @@ describe('a shower’s mixer', () => {
     expect(q({ mixerAt: { side: 'left', at: 0.5 } })).toEqual([-45, 0])
     // Its glass isn't a wall.
     expect(q({ mixerAt: { side: 'right', at: 0.5 } })).toEqual([-16.2, -45])
+  })
+})
+
+describe('a shower with its corner cut off', () => {
+  const neo = (w: number, d: number, more: Partial<PlanSymbol> = {}) => shower(w, d, { type: 'shower-neo', ...more })
+  /** 120 × 90 with 60 cut off each way. */
+  const big = (more: Partial<PlanSymbol> = {}) => neo(120, 90, { cut: { width: 60, depth: 60 }, ...more })
+
+  it('has what’s left of each side as glass, and a door across the cut', () => {
+    // 120 − 60 = 60 along the front, 90 − 60 = 30 along the side, √(60² + 60²) = 84.85 across.
+    expect(cutOf(big())).toEqual({ width: 60, depth: 60, front: 60, side: 30, door: expect.closeTo(84.85, 2) })
+    // As usual, half its shorter side: 45 each way.
+    expect(cutOf(neo(120, 90))).toMatchObject({ width: 45, depth: 45, front: 75, side: 45 })
+    // 35 at least, for a door; and 15 of glass left at least.
+    expect(cutOf(neo(120, 90, { cut: { width: 10, depth: 200 } }))).toMatchObject({ width: 35, depth: 75, front: 85, side: 15 })
+  })
+
+  it('has its cut from one panel’s end to the other’s', () => {
+    const { a, b, len, out } = cutLine(big())
+    // From the middle, x to the right and y to the front: 60 in from the right on the front, 60 back from it on the right.
+    expect([a, b]).toEqual([{ x: expect.closeTo(0), y: 45 }, { x: 60, y: expect.closeTo(-15) }])
+    expect(len).toBeCloseTo(84.85, 2)
+    expect([out.x, out.y]).toEqual([expect.closeTo(Math.SQRT1_2), expect.closeTo(Math.SQRT1_2)])
+    // Everything 2 in: the line across it too.
+    const inner = cutLine(big(), 2)
+    expect(inner.a.y).toBe(43)
+    expect(inner.b.x).toBe(58)
+    expect((inner.a.x - a.x) * out.x + (inner.a.y - a.y) * out.y).toBeCloseTo(-2)
+    expect((inner.b.x - b.x) * out.x + (inner.b.y - b.y) * out.y).toBeCloseTo(-2)
+  })
+
+  it('opens all of the cut on hinges, and half of it sliding', () => {
+    expect(cutDoor(84)).toEqual({ fixed: 0, from: 0, wayIn: 84 })
+    // Half fixed, the door lapping it by 3.
+    expect(cutDoor(84, 'sliding')).toEqual({ fixed: 42, from: 39, wayIn: 39 })
+  })
+
+  it('has walls at its back and left, or the other way round flipped', () => {
+    expect(showerGlass(big(), () => [])).toEqual(['front', 'right'])
+    expect(showerGlass(big({ flipX: true }), () => [])).toEqual(['front', 'left'])
+    expect(headOf(big(), ['front', 'right'])).toMatchObject({ side: 'back' })
+  })
+
+  it('keeps a head from the ceiling inside its door', () => {
+    expect(spot(big({ showerHead: { side: 'ceiling' } }))).toEqual({ x: 0, y: 0 })
+    // Out at the cut corner: 17 clear of the sides, (43, 28), is 35.36 too far out for its round face to clear the door,
+    // which brings it 25 back each way.
+    const at = { side: 'ceiling' as const, x: 1, y: 1 }
+    expect(spot(big({ showerHead: at }))).toEqual({ x: 18, y: 3 })
+    // A square one by its corner, 17 out both ways: 17 × √2 = 24.04 in, and so 30 back each way.
+    expect(spot(big({ headShape: 'square', showerHead: at }))).toEqual({ x: 13, y: -2 })
+  })
+
+  it('comes in the sizes they’re made in', () => {
+    expect(resized(neo(90, 90), { width: 200, depth: 40, height: 100 })).toMatchObject({ width: 150, depth: 75, height: 180 })
   })
 })

@@ -3,7 +3,7 @@ import { isOutdoor } from '@/model/project'
 import type { Floor, Room } from '@/model/types'
 
 /** Where water's used: these rooms' floors are tiled till they've a finish of their own. */
-const WET = new Set(['toilet', 'washbasin', 'bath-vanity', 'bathtub', 'shower', 'shower-quadrant', 'counter', 'kitchen-sink', 'kitchen-corner', 'kitchen-island', 'stove', 'fridge', 'washing-machine', 'washer-cabinet'])
+const WET = new Set(['toilet', 'washbasin', 'bath-vanity', 'bathtub', 'shower', 'shower-quadrant', 'shower-neo', 'counter', 'kitchen-sink', 'kitchen-corner', 'kitchen-island', 'stove', 'fridge', 'washing-machine', 'washer-cabinet'])
 
 /**
  * What a floor with no finish chosen looks like: tiles where water's used and outdoors, else oak. (Its room's color is

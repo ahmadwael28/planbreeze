@@ -29,7 +29,11 @@ import {
   showerRuns,
   slideOverlap,
   wayIn,
+  cutDoor,
+  cutLine,
+  NEO,
 } from '@/model/shower'
+import { dividedPanes, tiltOf, WINDOW_BAR } from '@/model/windows'
 import type { ColumnBox, GlassRun, HeadPlace, Stretch, WallPoint } from '@/model/shower'
 import { cmUVs, dress, roundOf } from './surfaces'
 import type { Feel } from './surfaces'
@@ -578,7 +582,7 @@ function sortSides(m: THREE.Mesh, sides: Omit<Sides, 'front'>, mid: number, edge
 
 /**
  * A moving part of a door, curtain or blind: a leaf turning about its hinge (`angle` to close it), a panel sliding
- * (`slide` along x to open it), a curtain panel gathering toward its end of the track (`gather`), or a blind's fabric
+ * (`slide` along x to open it, `slideZ` along z with it on a slant), a sash tilting at its top (`tilt` to open it), a curtain panel gathering toward its end of the track (`gather`), or a blind's fabric
  * rolling up (`roll`; its bottom bar rising with it).
  */
 export interface DoorPart {
@@ -586,6 +590,8 @@ export interface DoorPart {
   slide?: number
   /** Which way a panel slides (x unless said). */
   slideAxis?: 'x' | 'z'
+  slideZ?: number
+  tilt?: number
   /** (`clear`: where it hangs drawn clear of a door that's open through it, from its end of the track, at `x0`.) */
   gather?: { span: number; fabric: number; openTo: number; clear?: { x0: number; end: -1 | 1; offset: number; width: number } }
   roll?: { full: number; openTo: number; bar?: boolean; y0?: number; clear?: number }
@@ -605,6 +611,8 @@ export function poseDoor(o: THREE.Object3D, open: number) {
   const d = o.userData.door as DoorPart
   if (d.angle !== undefined) o.rotation.y = (1 - open) * d.angle
   if (d.slide !== undefined) o.position[d.slideAxis ?? 'x'] = open * d.slide
+  if (d.slideZ !== undefined) o.position.z = open * d.slideZ
+  if (d.tilt !== undefined) o.rotation.x = open * d.tilt
   if (d.gather) {
     const { span, fabric, openTo, clear } = d.gather
     const on = clear ? Math.max(0, open - 1) : 0
@@ -647,6 +655,18 @@ function turning(part: THREE.Object3D, at: { x: number; z: number }, angle: numb
   turn.add(part)
   pivot.add(turn)
   pivot.userData.door = { angle: -angle } satisfies DoorPart
+  return pivot
+}
+
+/** A sash built shut that tilts `angle` toward +z at its top to open, hinged along its bottom at y and z. */
+function tilting(y: number, z: number, angle: number, build: (g: THREE.Group) => void) {
+  const pivot = new THREE.Group()
+  pivot.position.set(0, y, z)
+  const inner = new THREE.Group()
+  inner.position.set(0, -y, -z)
+  build(inner)
+  pivot.add(inner)
+  pivot.userData.door = { tilt: angle } satisfies DoorPart
   return pivot
 }
 
@@ -3859,6 +3879,71 @@ function quadrantShower(
 }
 
 /**
+ * A corner shower with its corner cut off (see cutOf in model/shower): walls on the back and left, a straight glass panel
+ * out from each, and across the cut a door, hinged on a post at one end of it or sliding over fixed glass.
+ */
+function neoShower(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, glass: Mat, head: HeadPlace, ceilingH: number, fittings: Fittings = {}) {
+  const g = new THREE.Group()
+  const tray = 5
+  const edge = cutLine(sym)
+  const shape = new THREE.Shape()
+  shape.moveTo(0, 0)
+  for (const [x, y] of [[w, 0], [w, edge.b.y + d / 2], [edge.a.x + w / 2, d], [0, d], [0, 0]]) shape.lineTo(x, y)
+  const trayGeo = new THREE.ExtrudeGeometry(shape, { depth: tray, bevelEnabled: false })
+  trayGeo.rotateX(Math.PI / 2)
+  trayGeo.translate(-w / 2, tray, -d / 2)
+  g.add(mesh(trayGeo, k.q(COLORS.ceramic, 'gloss')))
+  const metal = k.fit(k.q(COLORS.metal, 'metal'))
+  const chrome = k.fit()
+  g.add(cylinder(4, 0.3, -w / 2 + w * 0.35, tray, -d / 2 + d * 0.35, metal))
+  // The glass along the middle of its rails, and the line across the corner: from a to b, `u` along it, `v` out of the shower.
+  const inset = 1.25
+  const { a, b, along, out, len } = cutLine(sym, inset)
+  const at = (u: number, v = 0) => ({ x: a.x + along.x * u + out.x * v, y: a.y + along.y * u + out.y * v })
+  /** Something from p to q, `y` up, `t` thick. */
+  const put = (p: Point, q: Point, y: number, hh: number, t: number, mat: Mat, on: THREE.Object3D = g) => {
+    const m = box(Math.hypot(q.x - p.x, q.y - p.y), hh, t, (p.x + q.x) / 2, y, (p.y + q.y) / 2, mat)
+    m.rotation.y = -Math.atan2(q.y - p.y, q.x - p.x)
+    on.add(m)
+  }
+  const [left, back] = [{ x: -w / 2 + inset, y: a.y }, { x: b.x, y: -d / 2 + inset }]
+  for (const p of [left, back]) g.add(box(2.5, h - tray, 2.5, p.x, tray, p.y, metal))
+  for (const p of [a, b]) g.add(cylinder(1.4, h - tray, p.x, tray, p.y, metal, 1, 1.4, 16))
+  for (const [p, q] of [[left, a], [back, b]]) {
+    put(p, q, tray + 1, h - tray - 3, 0.8, glass)
+    put(p, q, tray, 1.5, 2, metal)
+    put(p, q, h - 2, 2, 2, metal)
+  }
+  put(a, b, h - 2, 2, 2, metal)
+  const door = cutDoor(len, sym.doors)
+  if (door.fixed) {
+    // Its fixed glass on the outer track; the door on the inner one, sliding back over it (its pull inside, as a curved one's).
+    put(a, b, tray, 1.5, 3.5, metal)
+    put(at(1.4, 0.8), at(door.fixed, 0.8), tray + 1, h - tray - 3, 0.8, glass)
+    const panel = new THREE.Group()
+    put(at(door.from, -1.2), at(len - 1.4, -1.2), tray + 1.5, h - tray - 4, 0.8, glass, panel)
+    put(at(len - 7.7, -2.8), at(len - 6.3, -2.8), 85, 30, 1.6, chrome, panel)
+    const go = door.from - 1.4
+    panel.userData.door = { slide: -along.x * go, slideZ: -along.y * go } satisfies DoorPart
+    g.add(panel)
+  } else {
+    // Hinged with clamps on the post at one end, swinging out of the shower; a pull by its free edge.
+    const [hinge, s] = sym.hingeFar ? [len, -1] : [0, 1]
+    const free = len - hinge
+    for (const y of [30, h - 45]) put(at(hinge), at(hinge + s * 5), y, 8, 2.4, chrome)
+    const leaf = new THREE.Group()
+    put(at(hinge + s * 1.8), at(free - s * 1.8), tray + 1, h - tray - 4, 0.8, glass, leaf)
+    const pull = free - s * 8.3
+    put(at(pull - 0.7, 2), at(pull + 0.7, 2), 80, 30, 2.5, chrome, leaf)
+    const pin = at(hinge)
+    g.add(turning(leaf, { x: pin.x, z: pin.y }, swingOut({ x: s * along.x, z: s * along.y }, { x: out.x, z: out.y }, 80)))
+  }
+  // The head where it's been put (from the ceiling: inside the cut, see headOf), its mixer and the rest on its walls.
+  showerHead(g, k, chrome, head, w, d, h, ceilingH, [], fittings)
+  return g
+}
+
+/**
  * A panel of fabric hanging in folds from x0 to x1 (z its middle), from just off the floor up to `top`: the same
  * fabric for its width, so it folds deeper when gathered.
  */
@@ -4781,6 +4866,7 @@ function extractorFan(k: Kit, p: THREE.Group, size: number, x: number, y: number
 /**
  * A window, its inside toward +z: its sashes in their frame, opening as chosen (see windowSashes). Hinged ones turn out
  * of the room, clear of curtains and what stands at the window; sliding ones run on two tracks, the room's side over the other.
+ * One divided in height has a rail across it, a sash tilting into the room under it and its panes over it (see model/windows).
  */
 function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number) {
   const g = new THREE.Group()
@@ -4794,19 +4880,40 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
   for (const s of [-1, 1]) g.add(box(f, h, fd, s * (w / 2 - f / 2), 0, 0, frame))
   g.add(box(w, f, fd, 0, 0, 0, frame))
   g.add(box(w, f, fd, 0, h - f, 0, frame))
-  /** A sash round its glass, `st` its frame's width, with what opens it at one side of it; or a fan in it. */
-  const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number, fanned = false) => {
-    for (const s of [-1, 1]) p.add(box(st, h - 2 * f, t, x + s * (sw / 2 - st / 2), f, z, frame))
-    for (const y of [f, h - f - st]) p.add(box(sw - 2 * st, st, t, x, y, z, frame))
-    p.add(box(sw - 2 * st, h - 2 * f - 2 * st, 0.8, x, f + st, z, glass))
+  /** A sash round its glass, from y0 up to y1, `st` its frame's width, with what opens it at one side of it, or at its top; or a fan in it. */
+  const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number | 'top', fanned = false, y0 = f, y1 = h - f) => {
+    for (const s of [-1, 1]) p.add(box(st, y1 - y0, t, x + s * (sw / 2 - st / 2), y0, z, frame))
+    for (const y of [y0, y1 - st]) p.add(box(sw - 2 * st, st, t, x, y, z, frame))
+    p.add(box(sw - 2 * st, y1 - y0 - 2 * st, 0.8, x, y0 + st, z, glass))
     if (fanned) {
       // Up near the top of a tall pane; in the middle of a low one.
-      const [iw, ih] = [sw - 2 * st, h - 2 * f - 2 * st]
+      const [iw, ih] = [sw - 2 * st, y1 - y0 - 2 * st]
       const size = fanSize(iw, ih)
-      extractorFan(k, p, size, x, Math.max(f + st + ih / 2, f + st + ih - size / 2 - 8), z)
-    } else if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), h / 2 - 6, z + t / 2 + 0.8, chrome))
+      extractorFan(k, p, size, x, Math.max(y0 + st + ih / 2, y0 + st + ih - size / 2 - 8), z)
+    } else if (grip === 'top') p.add(box(11, 1.4, 1.6, x, y1 - st / 2 - 0.7, z + t / 2 + 0.8, chrome))
+    else if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), (y0 + y1) / 2 - 6, z + t / 2 + 0.8, chrome))
   }
-  if (slides) {
+  if (sym.divided) {
+    const [low, ...over] = dividedPanes(sym)
+    g.add(box(w - 2 * f, WINDOW_BAR, fd, 0, low.y1, 0, frame))
+    for (const p of over.slice(1)) g.add(box(WINDOW_BAR, p.y1 - p.y0, fd, p.x0 - WINDOW_BAR / 2, p.y0, 0, frame))
+    for (const p of [low, ...over]) {
+      const [x, sw] = [(p.x0 + p.x1) / 2, p.x1 - p.x0]
+      if (p.hinge === 'bottom') {
+        // Hinged at its face to the room, so its bottom edge lifts clear of the frame as it tilts.
+        g.add(tilting(p.y0, 3.25, tiltOf(sym)!.angle, (leaf) => sash(leaf, x, 1, sw, 3.5, 4.5, 'top', false, p.y0, p.y1)))
+      } else if (p.hinge) {
+        const side = p.hinge === 'right' ? 1 : -1
+        const leaf = new THREE.Group()
+        sash(leaf, x, 1, sw, 3.5, 4.5, -side, false, p.y0, p.y1)
+        g.add(turning(leaf, { x: side > 0 ? p.x1 : p.x0, z: -1.25 }, (-side * 80 * Math.PI) / 180))
+      } else {
+        const still = fixedPanel()
+        sash(still, x, 1, sw, 3.5, 4.5, 0, p.fan, p.y0, p.y1)
+        g.add(still)
+      }
+    }
+  } else if (slides) {
     const track = 1.9
     const pw = (w - 2 * f) / n
     const over = 2.2
@@ -5102,9 +5209,11 @@ export function symbolModel(
       )
       break
     }
-    case 'shower-quadrant': {
+    case 'shower-quadrant':
+    case NEO: {
       const glass = showerGlass(sym, () => [])
-      g = quadrantShower(k, w, d, h, k.glass(), sym.doors ?? 'sliding', headInModel(sym, headOf(sym, glass)), ceilingH, {
+      const head = headInModel(sym, headOf(sym, glass))
+      const fittings: Fittings = {
         shape: sym.headShape,
         drop: rainDrop(sym, ceilingH),
         jets: sym.jets,
@@ -5112,7 +5221,8 @@ export function symbolModel(
         mixerAt: mixerOf(sym, glass),
         jetsAt: fittingPlace(sym, sym.jetsAt, glass),
         handAt: fittingPlace(sym, sym.handAt, glass),
-      })
+      }
+      g = sym.type === NEO ? neoShower(k, sym, w, d, h, k.glass(), head, ceilingH, fittings) : quadrantShower(k, w, d, h, k.glass(), sym.doors ?? 'sliding', head, ceilingH, fittings)
       break
     }
     case 'wall-post':

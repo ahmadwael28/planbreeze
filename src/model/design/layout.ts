@@ -178,6 +178,7 @@ const KIND: Record<string, string> = {
   'round-table': 'dining-table',
   shower: 'bathtub',
   'shower-quadrant': 'bathtub',
+  'shower-neo': 'bathtub',
   washbasin: 'bath-vanity',
   'wardrobe-corner': 'wardrobe',
   'display-cabinet': 'sideboard',

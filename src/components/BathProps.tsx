@@ -1,4 +1,4 @@
-import { t } from '@/i18n'
+import { t, tc } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
@@ -7,10 +7,12 @@ import { ceilingHeightAt } from '@/model/lighting'
 import { sideGaps } from '@/model/magnet'
 import { MIRROR_FRAMES, MIRROR_WIDTH, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from '@/model/mirrors'
 import { keepBack } from '@/model/project'
-import { resized } from '@/model/sizes'
-import { vanityRail, windowOpens } from '@/model/symbols'
+import { cutDoor, cutLine, cutOf } from '@/model/shower'
+import { resized, sizeRule } from '@/model/sizes'
+import { vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
 import { formatLength } from '@/model/units'
+import { canDivide, dividedPanes, railRange, windowRail } from '@/model/windows'
 import { draftFloor, useEditor } from '@/store/editor'
 import { Choice } from './Choice'
 import { Field } from './FinishProps'
@@ -19,6 +21,7 @@ import { LightSection, updateSymbol } from './LightingProps'
 import { MirrorShapes } from './MirrorShapes'
 import { metalSwatch } from './swatches'
 import { Everywhere, Swatches } from './TrimProps'
+import { WindowPicture } from './WindowPicture'
 
 /** A switch with its name. */
 function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange: (on: boolean) => void }) {
@@ -260,27 +263,161 @@ export function HeaterUnderCeiling({ sym, floor, units }: { sym: PlanSymbol; flo
 }
 
 // ---------------------------------------------------------------------------
-// A window's glass, and a fan in it
+// A window divided in height, its glass, and a fan in it
+
+export const dividedSaid = (sym: PlanSymbol, units: Units) => (sym.divided ? t('Divided at {height}', { height: formatLength(windowRail(sym), units) }) : undefined)
+
+/** Whether a window's one row of panes, or divided by a rail: how high that is, and how the sash under it opens. */
+export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const divided = sym.divided
+  if (!divided && !canDivide(sym)) {
+    const [w, h] = [sizeRule('window-divided', 'width')!, sizeRule('window-divided', 'height')!]
+    const range = (r: { min: number; max: number }) => ({ min: formatLength(r.min, units), max: formatLength(r.max, units) })
+    return <Hint>{t('It can be divided in height from {w0} to {w1} wide and {h0} to {h1} high.', { w0: range(w).min, w1: range(w).max, h0: range(h).min, h1: range(h).max })}</Hint>
+  }
+  const change = (to: (d: NonNullable<PlanSymbol['divided']>) => void) => updateSymbol(sym.id, (s) => void (s.divided && to(s.divided)))
+  const [low, over] = divided ? dividedPanes(sym) : []
+  const high = (p: { y0: number; y1: number }) => formatLength(p.y1 - p.y0, units)
+  return (
+    <>
+      <Choice
+        label={t('Panes')}
+        value={divided ? 'divided' : 'full'}
+        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'divided' ? (s.divided = {}) : delete s.divided))}
+        options={[
+          { value: 'full', label: t('Full height') },
+          { value: 'divided', label: t('Divided in height') },
+        ]}
+      />
+      {divided && low && over && (
+        <>
+          <WindowPicture sym={sym} />
+          <Field label={t('Rail above its bottom')}>
+            {(id) => (
+              <LengthInput
+                id={id}
+                value={Math.round(windowRail(sym) * 10) / 10}
+                units={units}
+                onChange={(v) =>
+                  change((d) => {
+                    const [lo, hi] = railRange(sym.height)
+                    const to = Math.round(Math.min(hi, Math.max(lo, v)) * 10) / 10
+                    if (Math.abs(to - sym.height / 2) < 0.05) delete d.rail
+                    else d.rail = to
+                  })
+                }
+              />
+            )}
+          </Field>
+          <Hint>{t('The sash under it is {low} high, the panes over it {over}.', { low: high(low), over: high(over) })}</Hint>
+          <Choice
+            label={t('Lower sash')}
+            value={divided.lower ?? 'tilts'}
+            onChange={(v) => change((d) => void (v === 'fixed' ? (d.lower = 'fixed') : delete d.lower))}
+            options={[
+              { value: 'tilts', label: t('Tilts in'), title: t('Hinged along its bottom, open a little at its top') },
+              { value: 'fixed', label: t('Fixed') },
+            ]}
+          />
+          {windowOpens(sym) && <Hint>{t('In 3D, click it once it’s selected to open it or shut it.')}</Hint>}
+        </>
+      )}
+    </>
+  )
+}
 
 export const windowGlassSaid = (sym: PlanSymbol) => [sym.frosted ? t('Frosted glass') : undefined, sym.fan ? t('Extractor fan') : undefined].filter(Boolean).join(' · ') || undefined
 
 export function WindowGlass({ sym }: { sym: PlanSymbol }) {
+  // (As seen from inside: the other way round on one that's been flipped.)
+  const other = (side: 'left' | 'right') => (sym.flipX ? (side === 'left' ? 'right' : 'left') : side)
   return (
     <>
       <Toggle label={t('Frosted glass')} on={!!sym.frosted} onChange={(on) => updateSymbol(sym.id, (s) => void (on ? (s.frosted = true) : delete s.frosted))} />
       <Choice
         physical
         label={t('Extractor fan')}
-        value={sym.fan ?? 'none'}
-        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'none' ? delete s.fan : (s.fan = v as 'left' | 'right')))}
+        value={sym.fan ? other(sym.fan) : 'none'}
+        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'none' ? delete s.fan : (s.fan = other(v as 'left' | 'right'))))}
         options={[
           { value: 'none', label: t('None') },
           { value: 'left', label: t('Left pane') },
           { value: 'right', label: t('Right pane') },
         ]}
       >
-        {sym.fan && <Hint>{windowOpens(sym) ? t('The pane with the fan stays shut; the rest opens.') : t('It’s too narrow for a pane beside the fan, so it doesn’t open.')}</Hint>}
+        {sym.fan && (
+          <Hint>
+            {sym.divided
+              ? windowSashes(sym).n > 1
+                ? t('It’s in the upper part. Its pane stays shut; the one beside it opens.')
+                : t('It takes all of the upper part, which stays shut: it’s too narrow for a pane beside it.')
+              : windowOpens(sym)
+                ? t('The pane with the fan stays shut; the rest opens.')
+                : t('It’s too narrow for a pane beside the fan, so it doesn’t open.')}
+          </Hint>
+        )}
       </Choice>
+    </>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// A shower with its corner cut off
+
+export function cutSaid(sym: PlanSymbol, units: Units) {
+  const cut = cutOf(sym)
+  return [t('{across} × {along} cut off', { across: formatLength(cut.width, units), along: formatLength(cut.depth, units) }), sym.doors === 'sliding' ? t('Sliding door') : t('Hinged door')].join(' · ')
+}
+
+/** How much of the corner's cut off along each side, and the door across it. */
+export function CutCorner({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const cut = cutOf(sym)
+  const doors = sym.doors ?? 'hinged'
+  // The front's end of the cut is on the left from outside, unless it's mirrored.
+  const mirrored = !!sym.flipX !== !!sym.flipY
+  const { len } = cutLine(sym)
+  const side = (dim: 'width' | 'depth', label: string) => (
+    <Field label={label}>
+      {(id) => <LengthInput id={id} value={Math.round(cut[dim] * 10) / 10} units={units} onChange={(v) => updateSymbol(sym.id, (s) => void (s.cut = { ...s.cut, [dim]: Math.round(cutOf({ ...s, cut: { ...s.cut, [dim]: v } })[dim] * 10) / 10 }))} />}
+    </Field>
+  )
+  return (
+    <>
+      {side('width', t('Cut off its width'))}
+      {side('depth', t('Cut off its depth'))}
+      <p className="text-xs text-muted-foreground">
+        {t('That leaves {front} of glass along the front and {side} along the side, with a door {door} wide across the corner.', { front: formatLength(cut.front, units), side: formatLength(cut.side, units), door: formatLength(cut.door, units) })}{' '}
+        {sym.cut && (
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => updateSymbol(sym.id, (s) => void delete s.cut)}>
+            {t('As usual')}
+          </button>
+        )}
+      </p>
+      <Choice
+        label={t('Door')}
+        value={doors}
+        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'hinged' ? delete s.doors : (s.doors = v)))}
+        options={[
+          { value: 'hinged', label: t('Hinged') },
+          { value: 'sliding', label: t('Sliding') },
+        ]}
+      >
+        {doors === 'sliding' && <Hint>{t('It slides over fixed glass beside it, and leaves {length} to get in.', { length: formatLength(cutDoor(len, doors).wayIn, units) })}</Hint>}
+      </Choice>
+      {doors === 'hinged' && (
+        <Choice
+          physical
+          label={t('Hinges')}
+          value={!sym.hingeFar !== mirrored ? 'left' : 'right'}
+          onChange={(v) => updateSymbol(sym.id, (s) => void ((v === 'left') === mirrored ? (s.hingeFar = true) : delete s.hingeFar))}
+          options={[
+            { value: 'left', label: tc('side', 'Left') },
+            { value: 'right', label: tc('side', 'Right') },
+          ]}
+        >
+          <Hint>{t('As seen from outside the shower, facing the way in.')}</Hint>
+        </Choice>
+      )}
     </>
   )
 }

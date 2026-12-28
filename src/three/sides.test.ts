@@ -253,6 +253,26 @@ describe('a window that opens', () => {
     expect(sashes({ width: 40, fan: 'left' })).toHaveLength(0)
   })
 
+  it('tilts the lower sash of a divided one into the room, and turns the pane beside the fan out of it', () => {
+    // 70 × 70 with its rail half way up: the sash under it, and the pane over it on the right.
+    const [low, up, ...rest] = sashes({ width: 70, height: 70, fan: 'left', divided: {} })
+    expect(rest).toHaveLength(0)
+    // The sash: 58 wide, from 6 to 33 up. Its top comes 27 × sin 15° = 6.99 into the room (and its handle, 1.6 out of it).
+    expect([low.shut.min.x, low.shut.max.x, low.shut.min.y, low.shut.max.y].map(Math.round)).toEqual([-29, 29, 6, 33])
+    expect(low.open.max.z).toBeGreaterThan(3.25 + 6.99 - 0.1)
+    expect(low.open.max.z).toBeLessThan(3.25 + 6.99 + 1.7)
+    // Its foot stays in the frame, and it's still under the rail.
+    expect(low.open.min.y).toBeGreaterThan(5.9)
+    expect(low.open.min.z).toBeGreaterThan(-3.5)
+    expect(low.open.max.y).toBeLessThan(33.5)
+    // The pane: 27 wide, turned out by 80°.
+    expect([up.shut.min.x, up.shut.max.x, up.shut.min.y, up.shut.max.y].map(Math.round)).toEqual([2, 29, 37, 64])
+    expect(up.open.min.z).toBeLessThan(-25)
+    expect(up.open.max.z).toBeLessThan(5)
+    // Fixed, only the pane opens.
+    expect(sashes({ width: 70, height: 70, fan: 'left', divided: { lower: 'fixed' } })).toHaveLength(1)
+  })
+
   it('slides the one in front over the other, within its frame', () => {
     const [one, ...rest] = sashes({ doors: 'sliding' })
     expect(rest).toHaveLength(0)
@@ -302,5 +322,53 @@ describe("the wall's faces round a door", () => {
 
   it('are left alone in a wall with no door', () => {
     expect(openingSides(wall(), { ...door, x: 90, width: 60, plane: 0 })).toBeNull()
+  })
+})
+
+describe('the door of a shower with its corner cut off', () => {
+  /** 120 × 90 with 60 cut off each way: across the cut from (0, 45) to (60, −15), x + z = 45 on it. How far out of it a corner is. */
+  const beyond = (p: THREE.Vector3) => (p.x + p.z - 45) * Math.SQRT1_2
+  function door(more: Partial<PlanSymbol> = {}) {
+    const sym = { ...newSymbol('shower-neo', 0, 0), id: 's', width: 120, cut: { width: 60, depth: 60 }, ...more }
+    const obj = symbolModel(sym, plainMaterials(), false, 0, 270, true, [], 270, [sym])
+    const doors: THREE.Object3D[] = []
+    obj.traverse((o) => void (o.userData.door && doors.push(o)))
+    const corners = (open: number) => {
+      const out: THREE.Vector3[] = []
+      for (const o of doors) poseDoor(o, open)
+      obj.updateMatrixWorld(true)
+      for (const o of doors)
+        o.traverse((m) => {
+          if (!(m instanceof THREE.Mesh)) return
+          const p = m.geometry.getAttribute('position')
+          for (let i = 0; i < p.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld))
+        })
+      return out
+    }
+    return { doors, shut: corners(0), open: corners(1) }
+  }
+
+  it('fills the cut, and swings out of the shower', () => {
+    for (const hingeFar of [undefined, true]) {
+      const { doors, shut, open } = door({ hingeFar })
+      expect(doors).toHaveLength(1)
+      // Shut, along the cut, its pull 3 or so out of it; open, most of its 84 out at 80°, and none of it far inside.
+      for (const p of shut) expect(Math.abs(beyond(p) + 1.25)).toBeLessThan(4)
+      expect(Math.max(...open.map(beyond))).toBeGreaterThan(75)
+      expect(Math.min(...open.map(beyond))).toBeGreaterThan(-6)
+    }
+  })
+
+  it('slides along the cut, over the glass beside it', () => {
+    const { doors, shut, open } = door({ doors: 'sliding' })
+    expect(doors).toHaveLength(1)
+    for (const p of [...shut, ...open]) expect(Math.abs(beyond(p) + 1.25)).toBeLessThan(5)
+    // Along it from its start: from its middle to its end, then from its start.
+    const along = (p: THREE.Vector3) => (p.x - (p.z - 45)) * Math.SQRT1_2
+    const from = (ps: THREE.Vector3[]) => Math.min(...ps.map(along))
+    expect(from(shut)).toBeGreaterThan(35)
+    expect(from(open)).toBeGreaterThan(0)
+    expect(from(open)).toBeLessThan(5)
+    expect(Math.max(...open.map(along))).toBeLessThan(48)
   })
 })

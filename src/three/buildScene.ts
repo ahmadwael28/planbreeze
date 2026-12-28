@@ -725,7 +725,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       // Curtains and blinds hang from the ceiling above them (up in a curtain pocket if there's one), air conditioning
       // is set into it, and a wall-hung toilet's tank box can go up to it. A door sliding on a track in the ceiling, from
       // the ceiling just in front of the wall, on its side.
-      const hangs = ['curtain', 'blind', 'range-hood', 'toilet', 'partition', 'shower', 'shower-quadrant', 'alcove-niche'].includes(sym.type) || CEILING_AC.has(sym.type)
+      const hangs = ['curtain', 'blind', 'range-hood', 'toilet', 'partition', 'shower', 'shower-quadrant', 'shower-neo', 'alcove-niche'].includes(sym.type) || CEILING_AC.has(sym.type)
       const slider = (() => {
         if (sym.type !== 'door-barn') return null
         const r = (pose.rotation * Math.PI) / 180

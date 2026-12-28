@@ -154,14 +154,14 @@ import { HeaderAction, Inspector, Panel } from './Inspector'
 import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControls, LightSection, SwitchSection } from './LightingProps'
 import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize, MediaLines, mediaLightSummary, MediaPanels } from './FittedProps'
 import { mirrorName } from './MirrorShapes'
-import { Fittings, fittingsSaid, HeaterLitres, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowGlass, windowGlassSaid } from './BathProps'
+import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, HeaterLitres, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, windowGlassSaid } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
 import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
 import { insideOf, isRecessed, SPOT_INSIDES, spotOf } from '@/model/spots'
 import { Choice } from './Choice'
 import { ColorInput } from './ColorInput'
-import { doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, startsLeft, wayIn } from '@/model/shower'
+import { CORNER_SHOWERS, cutLine, doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, NEO, startsLeft, wayIn } from '@/model/shower'
 import type { WallPlace, WallPoint } from '@/model/shower'
 import { CeilingColor, FloorSection, WallsSection } from './FinishProps'
 import { worktopSwatch } from './swatches'
@@ -1997,7 +1997,8 @@ function ShowerHeadPicker({ sym }: { sym: PlanSymbol }) {
   const pad = Math.max(w, d) * 0.18
   const r = Math.max(w, d)
   const curved = sym.type === 'shower-quadrant'
-  // A curved shower's glass, round from the corner its walls meet in.
+  const cut = sym.type === NEO ? cutLine(sym) : null
+  // A corner shower's glass, from the corner its walls meet in.
   const corner = { x: walls.includes('left') ? -w / 2 : w / 2, y: walls.includes('back') ? -d / 2 : d / 2 }
   const sx = corner.x < 0 ? 1 : -1
   const sy = corner.y < 0 ? 1 : -1
@@ -2122,6 +2123,16 @@ function ShowerHeadPicker({ sym }: { sym: PlanSymbol }) {
           {curved ? (
             <path
               d={`M${corner.x} ${corner.y} L${corner.x + sx * w} ${corner.y} A${w} ${d} 0 0 ${sx * sy > 0 ? 1 : 0} ${corner.x} ${corner.y + sy * d} Z`}
+              fill={theme.paper}
+              stroke={theme.ink}
+              strokeOpacity={0.35}
+              strokeWidth={1}
+              strokeDasharray="4 3"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : cut ? (
+            <path
+              d={`M${corner.x} ${corner.y} L${sx * cut.b.x} ${corner.y} L${sx * cut.b.x} ${sy * cut.b.y} L${sx * cut.a.x} ${sy * cut.a.y} L${corner.x} ${sy * cut.a.y} Z`}
               fill={theme.paper}
               stroke={theme.ink}
               strokeOpacity={0.35}
@@ -3049,7 +3060,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
-  if (DOOR_DEFAULT[sym.type] && sym.type !== 'shower') {
+  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'divided', said: dividedSaid(sym, units), node: <WindowDivided sym={sym} units={units} /> })
+  if (DOOR_DEFAULT[sym.type] && sym.type !== 'shower' && !sym.divided) {
     const doors = sym.doors ?? DOOR_DEFAULT[sym.type]
     const window = sym.type.startsWith('window')
     options.push({
@@ -3237,7 +3249,12 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           <ShowerGlass sym={sym} />
         </Panel>
       )}
-      {(sym.type === 'shower' || sym.type === 'shower-quadrant') && (
+      {sym.type === NEO && (
+        <Panel id="shower-glass" icon={Columns2} title={t('Glass and way in')} summary={cutSaid(sym, units)} open>
+          <CutCorner sym={sym} units={units} />
+        </Panel>
+      )}
+      {(sym.type === 'shower' || CORNER_SHOWERS.has(sym.type)) && (
         <Panel
           id="shower-head"
           icon={ShowerHead}

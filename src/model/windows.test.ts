@@ -2,7 +2,9 @@
 import { describe, expect, it } from 'vitest'
 import { newSymbol } from './project'
 import { fanSize, frameOf, startsShut, SYMBOL_MAP, windowOpens, windowSashes } from './symbols'
+import { resized } from './sizes'
 import type { PlanSymbol } from './types'
+import { canDivide, dividedPanes, tiltOf, windowRail } from './windows'
 
 const window = (type: string, width: number, more: Partial<PlanSymbol> = {}): PlanSymbol => ({ ...newSymbol(type, 0, 0), width, ...more })
 
@@ -42,5 +44,59 @@ describe('a window’s sashes', () => {
     expect(frameOf(window('window', 120))).toBe(white)
     expect(white.name).toBe('White')
     expect(frameOf(window('window', 120, { frame: other.hex }))).toBe(other)
+  })
+})
+
+describe('a window divided in height', () => {
+  /** The bathroom's: 70 × 70, the fan in its upper left pane. */
+  const seventy = (more: Partial<PlanSymbol> = {}) => window('window', 70, { height: 70, fan: 'left', divided: {}, ...more })
+
+  it('has a sash as wide as it under the rail, and the fan and a pane that opens over it', () => {
+    // Its frame's 6 all round, so 58 inside. The 4 cm rail's middle is 35 up: 27 of sash under it, 27 over it, with a
+    // 4 cm post between two panes of (58 − 4) / 2 = 27.
+    expect(dividedPanes(seventy())).toEqual([
+      { x0: -29, x1: 29, y0: 6, y1: 33, hinge: 'bottom' },
+      { x0: -29, x1: -2, y0: 37, y1: 64, fan: true },
+      { x0: 2, x1: 29, y0: 37, y1: 64, hinge: 'right' },
+    ])
+  })
+
+  it('has its fan on the other side, or none, and its lower sash fixed', () => {
+    expect(dividedPanes(seventy({ fan: 'right' })).map((p) => p.fan ?? p.hinge)).toEqual(['bottom', 'left', true])
+    expect(dividedPanes(seventy({ fan: undefined })).map((p) => p.fan ?? p.hinge)).toEqual(['bottom', 'left', 'right'])
+    expect(dividedPanes(seventy({ divided: { lower: 'fixed' } })).map((p) => p.fan ?? p.hinge)).toEqual([undefined, true, 'right'])
+    // Too narrow for two over the rail (under 50): the fan has all of it, and only the sash under it opens.
+    const narrow = seventy({ width: 45 })
+    expect(dividedPanes(narrow).slice(1)).toEqual([{ x0: -16.5, x1: 16.5, y0: 37, y1: 64, fan: true }])
+    expect([windowOpens(narrow), windowOpens({ ...narrow, divided: { lower: 'fixed' } })]).toEqual([true, false])
+  })
+
+  it('has its rail where it’s put, with 15 cm at least left inside the frame on both sides of it', () => {
+    expect(windowRail(seventy({ divided: { rail: 30 } }))).toBe(30)
+    // 6 of frame, 15 of pane and half the rail: from 23 up to 70 − 23 = 47.
+    expect([5, 65].map((rail) => windowRail(seventy({ divided: { rail } })))).toEqual([23, 47])
+  })
+
+  it('tilts in 15° at its top, or less for a tall sash: 12 cm at most', () => {
+    // 27 high: 27 × sin 15° = 6.99 into the room, 6 + 27 × cos 15° = 32.08 up.
+    const low = tiltOf(seventy())!
+    expect([low.angle, low.out, low.top]).toEqual([Math.PI / 12, 6.99, 32.08].map((v) => expect.closeTo(v, 2)))
+    // 200 high: a sash of 100 − 2 − 6 = 92, which 15° would bring 23.8 in.
+    expect(tiltOf(seventy({ height: 200 }))!.out).toBeCloseTo(12)
+    expect(tiltOf(seventy({ divided: { lower: 'fixed' } }))).toBeNull()
+    expect(tiltOf(window('window', 120))).toBeNull()
+  })
+
+  it('stays big enough for its panes, and only one that is can be divided', () => {
+    expect(resized(seventy(), { width: 20, height: 30 })).toMatchObject({ width: 40, height: 50 })
+    expect(resized(window('window', 70, { height: 70 }), { width: 30, height: 30 })).toMatchObject({ width: 30, height: 30 })
+    expect([canDivide(window('window', 70, { height: 70 })), canDivide(window('window', 70, { height: 40 })), canDivide(window('window', 300))]).toEqual([true, false, false])
+  })
+
+  it('is a window like any other once placed, that starts shut and doesn’t slide', () => {
+    const placed = newSymbol('window-divided', 0, 0)
+    expect(placed).toMatchObject({ type: 'window', width: 70, height: 70, elevation: 140, frosted: true, fan: 'left', divided: {} })
+    expect(startsShut(placed)).toBe(true)
+    expect(windowSashes({ ...placed, doors: 'sliding' })).toEqual({ sliding: false, n: 2, fan: 0 })
   })
 })

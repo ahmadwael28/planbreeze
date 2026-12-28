@@ -7,8 +7,12 @@ import type { PlanSymbol } from './types'
 
 export type ShowerSide = 'front' | 'back' | 'left' | 'right'
 
-/** A curved corner shower's open sides in its own frame: its walls are at the back and on the left. */
-const QUADRANT_GLASS: ShowerSide[] = ['front', 'right']
+/** A shower whose corner's cut off (neo-angle): two walls, a straight glass panel out from each, and a door across the cut. */
+export const NEO = 'shower-neo'
+/** Corner showers: a curved one, or one with its corner cut off. */
+export const CORNER_SHOWERS = new Set(['shower-quadrant', NEO])
+/** Their open sides in their own frame: their walls are at the back and on the left. */
+const CORNER_GLASS: ShowerSide[] = ['front', 'right']
 
 /** A side as seen on the plan, from the shower's own frame (or back: flipping twice is no flip). */
 export function seen(sym: PlanSymbol, s: ShowerSide): ShowerSide {
@@ -17,10 +21,48 @@ export function seen(sym: PlanSymbol, s: ShowerSide): ShowerSide {
   return s
 }
 
-/** A shower's glass sides as seen on the plan: chosen (or `auto`, the ones not against a wall); a curved one's are fixed. */
+/** A shower's glass sides as seen on the plan: chosen (or `auto`, the ones not against a wall); a corner one's are fixed. */
 export function showerGlass(sym: PlanSymbol, auto: () => ShowerSide[]): ShowerSide[] {
-  if (sym.type === 'shower-quadrant') return QUADRANT_GLASS.map((s) => seen(sym, s))
+  if (CORNER_SHOWERS.has(sym.type)) return CORNER_GLASS.map((s) => seen(sym, s))
   return sym.screens ?? auto()
+}
+
+/** The least that's cut off a side of a cut-corner shower, for a door to get through, and the least glass left beside it (cm). */
+const CUT_LEAST = 35
+const PANEL_LEAST = 15
+/** How far a sliding door across a cut corner laps the fixed glass beside it, shut (cm). */
+const CUT_LAP = 3
+
+/**
+ * How a shower's corner is cut off (cm): how much along its width and its depth, half its shorter side of each unless
+ * it's been set; the glass that leaves along its `front` and its `side`; and the door across the cut.
+ */
+export function cutOf(sym: Pick<PlanSymbol, 'width' | 'depth' | 'cut'>) {
+  const usual = Math.min(sym.width, sym.depth) / 2
+  const keep = (v: number, len: number) => Math.max(CUT_LEAST, Math.min(len - PANEL_LEAST, v))
+  const width = keep(sym.cut?.width ?? usual, sym.width)
+  const depth = keep(sym.cut?.depth ?? usual, sym.depth)
+  return { width, depth, front: sym.width - width, side: sym.depth - depth, door: Math.hypot(width, depth) }
+}
+
+/**
+ * The line across a shower's cut corner in its own frame, `inset` in from its edge as the glass on its other sides is:
+ * from `a`, at the end of the front's glass, to `b`, at the end of the side's; which way it runs, and out of the shower.
+ */
+export function cutLine(sym: Pick<PlanSymbol, 'width' | 'depth' | 'cut'>, inset = 0) {
+  const { width, depth, door } = cutOf(sym)
+  const out = { x: depth / door, y: width / door }
+  const a = { x: sym.width / 2 - width - (inset * (1 - out.y)) / out.x, y: sym.depth / 2 - inset }
+  const b = { x: sym.width / 2 - inset, y: sym.depth / 2 - depth - (inset * (1 - out.x)) / out.y }
+  return { a, b, along: { x: out.y, y: -out.x }, out, len: Math.hypot(b.x - a.x, b.y - a.y) }
+}
+
+/**
+ * The door across a cut corner `len` long, along it from its start: hinged, all of it, at one end; sliding, from the
+ * middle (lapping the fixed glass before it a little) to the end, over that glass to open. `wayIn`: how wide that leaves it.
+ */
+export function cutDoor(len: number, doors: 'hinged' | 'sliding' = 'hinged') {
+  return doors === 'hinged' ? { fixed: 0, from: 0, wayIn: len } : { fixed: len / 2, from: len / 2 - CUT_LAP, wayIn: len / 2 - CUT_LAP }
 }
 
 /** The order a head looks for a wall to go on, when it hasn't been placed. */
@@ -107,7 +149,7 @@ export function fittingPlace(sym: PlanSymbol, placed: WallPlace | undefined, gla
 
 /**
  * Where a shower's mixer is, in its own frame (`glass`: its glass sides as seen on the plan): where it's been put on one
- * of its walls; else under its head, or with its head from the ceiling, on its first wall in the middle (a curved corner
+ * of its walls; else under its head, or with its head from the ceiling, on its first wall in the middle (a corner
  * shower's on its back, near the corner). None with glass all round.
  */
 export function mixerOf(sym: PlanSymbol, glass: ShowerSide[]): HeadPlace | undefined {
@@ -115,7 +157,7 @@ export function mixerOf(sym: PlanSymbol, glass: ShowerSide[]): HeadPlace | undef
   if (placed) return placed
   const head = headInModel(sym, headOf(sym, glass))
   if (head.side !== 'ceiling') return head
-  if (sym.type === 'shower-quadrant') return { side: 'back', at: 0.32 }
+  if (CORNER_SHOWERS.has(sym.type)) return { side: 'back', at: 0.32 }
   return mixerPlace(
     head,
     glass.map((s) => seen(sym, s)),
@@ -172,14 +214,28 @@ export function headPlace(sym: PlanSymbol, glass: ShowerSide[]): HeadPlace {
 }
 
 /**
- * A shower's head as seen on the plan: a curved corner shower's sits near the corner unless it's been placed, and one
- * from its ceiling stays inside its curve.
+ * A shower's head as seen on the plan: a corner shower's sits near the corner unless it's been placed, and one from its
+ * ceiling stays inside its curve, or its door across the cut corner.
  */
 export function headOf(sym: PlanSymbol, glass: ShowerSide[]): HeadPlace {
-  if (sym.type !== 'shower-quadrant') return headPlace(sym, glass)
+  if (!CORNER_SHOWERS.has(sym.type)) return headPlace(sym, glass)
   if (!sym.showerHead) return headInModel(sym, { side: 'back', at: 0.32 })
   const place = headPlace(sym, glass)
-  return place.side === 'ceiling' ? headInModel(sym, inQuarter(sym, headInModel(sym, place))) : place
+  if (place.side !== 'ceiling') return place
+  const own = headInModel(sym, place)
+  return headInModel(sym, sym.type === NEO ? insideCut(sym, own) : inQuarter(sym, own))
+}
+
+/** A head from the ceiling of a cut-corner shower (in its own frame) kept inside its door, its face clear of the glass. */
+function insideCut(sym: PlanSymbol, place: HeadPlace): HeadPlace {
+  const [cx, cy] = ceilingClear(sym)
+  const { a, out } = cutLine(sym)
+  // How far its face reaches toward the glass: as far every way if it's round, to its corner if it isn't.
+  const reach = sym.headShape === 'square' || sym.headShape === 'rectangle' ? cx * out.x + cy * out.y : cx
+  const x = ((place.x ?? 0.5) - 0.5) * sym.width
+  const y = ((place.y ?? 0.5) - 0.5) * sym.depth
+  const over = (x - a.x) * out.x + (y - a.y) * out.y + reach
+  return over <= 0 ? place : { ...place, x: (x - over * out.x) / sym.width + 0.5, y: (y - over * out.y) / sym.depth + 0.5 }
 }
 
 /**

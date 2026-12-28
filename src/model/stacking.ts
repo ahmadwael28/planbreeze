@@ -8,6 +8,7 @@ import { fittedBuilt, FITTED } from './fitted'
 import { HEATER, heaterBottom } from './heater'
 import { PANEL } from './panelling'
 import { personSupport } from './people'
+import { CORNER_SHOWERS } from './shower'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
 import { toiletCabinet } from './toilet'
 import type { Floor, PlanSymbol } from './types'
@@ -28,7 +29,7 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   // Ceiling lights; pendants hang down to their height.
   if (def?.fixture) return { top: floor.height, bottom: def.elevation !== undefined ? bottom : floor.height - sym.height }
   // Seen from above, a shower is its tray (its glass only round its edges): what stands in it is over it.
-  if (sym.type === 'shower' || sym.type === 'shower-quadrant') return { top: 5, bottom }
+  if (sym.type === 'shower' || CORNER_SHOWERS.has(sym.type)) return { top: 5, bottom }
   // Panelling is on the wall, behind all that hangs there or stands against it, however high it goes: drawn first.
   if (sym.type === PANEL) return { top: 0.5, bottom: 0 }
   // Labels are read over everything.

@@ -52,7 +52,7 @@ const NAMES: [RegExp, RoomUse][] = [
 function byContents(room: Room, floor: Floor): RoomUse | undefined {
   const types = new Set(floor.symbols.filter((s) => !s.wall && !s.room && pointInPolygon(s, room.points)).map((s) => s.type))
   const has = (...t: string[]) => t.some((x) => types.has(x))
-  if (has('bathtub', 'shower', 'shower-quadrant')) return 'bathroom'
+  if (has('bathtub', 'shower', 'shower-quadrant', 'shower-neo')) return 'bathroom'
   if (has('toilet')) return 'wc'
   if (has('stove', 'kitchen-sink', 'counter', 'kitchen-island', 'oven-tower')) return 'kitchen'
   if (has('bed-double')) return 'bedroom'

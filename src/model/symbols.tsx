@@ -5,6 +5,9 @@ import type { PlanTheme } from './theme'
 import type { CeilingStyle, MirrorShape, PlanSymbol } from './types'
 import { tiledBasin, vanityBasin, wallSpout } from './vanity'
 import {
+  CORNER_SHOWERS,
+  cutDoor,
+  cutLine,
   doorRun,
   doorsOf,
   HALF_WALL_THICKNESS,
@@ -20,6 +23,7 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
+import { dividedPanes, tiltOf } from './windows'
 import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
 import type { Outline, SpotChange } from './spots'
 import { deskArm, deskSeat, upperArm } from './cabinets'
@@ -625,17 +629,19 @@ const FAN_AND_SASH = 50
 /**
  * A window's sashes: how many, and how they open: hinged (each by itself, out of the room) or sliding (two on two
  * tracks; four across a wide one, the middle two sliding apart). With an extractor fan in one (the first or the last,
- * `fan`), that one stays still and there's always another beside it, unless the window's too narrow for two.
+ * `fan`), that one stays still and there's always another beside it, unless the window's too narrow for two. In a window
+ * divided in height, these are the panes over its rail: hinged, and two if there's room (see model/windows).
  */
-export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan'>): { sliding: boolean; n: number; fan?: number } {
+export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan' | 'divided'>): { sliding: boolean; n: number; fan?: number } {
   const w = sym.width
-  const sliding = sym.doors === 'sliding'
-  const n = sliding ? (w > 280 ? 4 : 2) : w > 260 ? Math.round(w / 100) : sym.type === 'window-wide' || w >= 110 || (sym.fan && w >= FAN_AND_SASH) ? 2 : 1
+  const sliding = sym.doors === 'sliding' && !sym.divided
+  const n = sliding ? (w > 280 ? 4 : 2) : w > 260 ? Math.round(w / 100) : sym.type === 'window-wide' || w >= 110 || ((sym.fan || sym.divided) && w >= FAN_AND_SASH) ? 2 : 1
   return sym.fan ? { sliding, n, fan: sym.fan === 'left' ? 0 : n - 1 } : { sliding, n }
 }
 
-/** Whether a window opens at all: one that's a single pane with a fan in it doesn't. */
-export const windowOpens = (sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan'>) => {
+/** Whether a window opens at all: one that's a single pane with a fan in it doesn't (unless there's a sash that tilts under it). */
+export const windowOpens = (sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan' | 'divided'>) => {
+  if (sym.divided && sym.divided.lower !== 'fixed') return true
   const { n, fan } = windowSashes(sym)
   return n > 1 || fan === undefined
 }
@@ -658,7 +664,8 @@ function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: numbe
 function windowFan(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol) {
   if (!sym?.fan) return null
   const { n, fan } = windowSashes({ ...sym, width: w })
-  const x = -w / 2 + (fan! + 0.5) * (w / n)
+  const pane = sym.divided && dividedPanes({ ...sym, width: w }).find((p) => p.fan)
+  const x = pane ? (pane.x0 + pane.x1) / 2 : -w / 2 + (fan! + 0.5) * (w / n)
   const r = Math.min(9, w / n / 2 - 2)
   const b = d / 2 + 2
   return (
@@ -666,6 +673,29 @@ function windowFan(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSy
       <rect x={x - r} y={-b} width={2 * r} height={b * 2 - 1} rx={1} {...k.s()} />
       <line x1={x - r} y1={-b} x2={x + r} y2={b - 1} {...k.thin} />
       <line x1={x - r} y1={b - 1} x2={x + r} y2={-b} {...k.thin} />
+    </>
+  )
+}
+
+/**
+ * A window divided in height, on the plan: the posts between the panes over its rail, its fan, and (dashed) how far the
+ * top of the sash under it tilts into the room.
+ */
+function dividedWindow(k: ReturnType<typeof kit>, w: number, d: number, sym: PlanSymbol) {
+  const at = { ...sym, width: w }
+  const [low, ...over] = dividedPanes(at)
+  const tilt = tiltOf(at)
+  return (
+    <>
+      {k.opening(w, d)}
+      <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
+      <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
+      {over.slice(1).map((p, i) => {
+        const x = (over[i].x1 + p.x0) / 2
+        return <line key={i} x1={x} y1={-d / 2} x2={x} y2={d / 2} {...k.line} />
+      })}
+      {tilt && <path data-tilt="" d={`M${low.x0},0 L${low.x0 + 1},${tilt.out} L${low.x1 - 1},${tilt.out} L${low.x1},0`} {...k.thin} strokeDasharray="4 3" />}
+      {windowFan(k, w, d, at)}
     </>
   )
 }
@@ -702,7 +732,7 @@ export function startsShut(sym: PlanSymbol) {
   if (sym.type === 'curtain') return (sym.open ?? 0.7) <= 0.05
   if (sym.type === 'blind') return (sym.open ?? 0) <= 0.05
   // Shower doors are shut; so are a washer cabinet's, and windows.
-  if (sym.type === 'window' || sym.type === 'window-wide' || sym.type === 'shower' || sym.type === 'shower-quadrant' || sym.type === 'washer-cabinet') return true
+  if (sym.type === 'window' || sym.type === 'window-wide' || sym.type === 'shower' || CORNER_SHOWERS.has(sym.type) || sym.type === 'washer-cabinet') return true
   return false
 }
 
@@ -962,6 +992,37 @@ function showerDoor(
       <line x1={hinge} y1={0} x2={hinge} y2={out * leaf} {...k.thin} />
       <path d={`M${free},0 A${leaf},${leaf} 0 0 ${free > hinge === out > 0 ? 1 : 0} ${hinge},${out * leaf}`} {...k.thin} strokeDasharray="4 3" />
     </g>
+  )
+}
+
+/**
+ * A cut-corner shower's glass on the plan, in its own frame: its two fixed panels, and the door across the corner with
+ * its swing out of the shower, or its panes on their two tracks.
+ */
+function cutCorner(k: ReturnType<typeof kit>, sym: PlanSymbol, w: number, d: number) {
+  const { a, b, along, out, len } = cutLine(sym, 2)
+  const line = (p: { x: number; y: number }, q: { x: number; y: number }) => <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} {...k.line} />
+  /** `u` along the cut, `v` out of the shower. */
+  const at = (u: number, v = 0) => ({ x: a.x + along.x * u + out.x * v, y: a.y + along.y * u + out.y * v })
+  const door = cutDoor(len, sym.doors)
+  const [hinge, free] = sym.hingeFar ? [len, 0] : [0, len]
+  const [open, shut] = [at(hinge, len), at(free)]
+  return (
+    <>
+      {line({ x: -w / 2, y: a.y }, a)}
+      {line({ x: b.x, y: -d / 2 }, b)}
+      {door.fixed ? (
+        <>
+          {line(at(0), at(door.fixed))}
+          {line(at(door.from, -3.5), at(len, -3.5))}
+        </>
+      ) : (
+        <g data-door="">
+          <line x1={at(hinge).x} y1={at(hinge).y} x2={open.x} y2={open.y} {...k.thin} />
+          <path d={`M${shut.x},${shut.y} A${len},${len} 0 0 ${sym.hingeFar ? 0 : 1} ${open.x},${open.y}`} {...k.thin} strokeDasharray="4 3" />
+        </g>
+      )}
+    </>
   )
 }
 
@@ -1591,6 +1652,7 @@ export const SYMBOLS: SymbolDef[] = [
     frames: WINDOW_FRAMES,
     render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym?.divided) return dividedWindow(k, w, d, sym)
       return (
         <>
           {k.opening(w, d)}
@@ -1615,6 +1677,7 @@ export const SYMBOLS: SymbolDef[] = [
     frames: WINDOW_FRAMES,
     render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym?.divided) return dividedWindow(k, w, d, sym)
       return (
         <>
           {k.opening(w, d)}
@@ -1660,6 +1723,24 @@ export const SYMBOLS: SymbolDef[] = [
         </>
       )
     },
+  },
+  {
+    // Divided in height: one sash tilting in under the rail, a fan and a pane that opens over it.
+    type: 'window-divided',
+    opens: true,
+    name: 'Divided window with a fan',
+    keywords: 'split tilting tilt hopper transom extractor fan ventilation exhaust frosted glass bathroom toilet kitchen small window alumetal aluminium',
+    category: 'Doors & Windows',
+    alsoIn: ['Bathroom'],
+    width: 70,
+    depth: 10,
+    height: 70,
+    sill: 140,
+    elevation: 140,
+    wall: true,
+    frames: WINDOW_FRAMES,
+    preset: { of: 'window', set: { frosted: true, fan: 'left', divided: {} } },
+    render: (w, d, t, sym) => dividedWindow(kit(t), w, d, { type: 'window', height: 70, fan: 'left', divided: {}, ...sym } as PlanSymbol),
   },
 
   // ---------- Living ----------
@@ -3047,6 +3128,30 @@ export const SYMBOLS: SymbolDef[] = [
         <>
           <path d={`M${-w / 2},${-d / 2} L${w / 2},${-d / 2} A${w},${d} 0 0 1 ${-w / 2},${d / 2} Z`} {...k.s()} />
           <path d={`M${w / 2 - 7},${-d / 2} A${w - 7},${d - 7} 0 0 1 ${-w / 2},${d / 2 - 7}`} {...k.thin} strokeDasharray="4 3" />
+          <circle cx={-w / 2 + w * 0.35} cy={-d / 2 + d * 0.35} r={4} {...k.s()} />
+          {showerHeadMark(sym, w, d, t, sym ? showerGlass(sym, () => []) : [])}
+        </>
+      )
+    },
+  },
+  {
+    // Neo-angle: walls along the back and left, a glass panel out from each, and a door across the cut corner.
+    type: 'shower-neo',
+    name: 'Cut-corner shower',
+    keywords: 'neo angle neo-angle diagonal corner shower pentagon',
+    category: 'Bathroom',
+    width: 90,
+    depth: 90,
+    height: 200,
+    opens: true,
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      const s = { ...sym, width: w, depth: d } as PlanSymbol
+      const { a, b } = cutLine(s)
+      return (
+        <>
+          <path d={`M${-w / 2},${-d / 2} L${w / 2},${-d / 2} L${b.x},${b.y} L${a.x},${a.y} L${-w / 2},${d / 2} Z`} {...k.s()} />
+          {cutCorner(k, s, w, d)}
           <circle cx={-w / 2 + w * 0.35} cy={-d / 2 + d * 0.35} r={4} {...k.s()} />
           {showerHeadMark(sym, w, d, t, sym ? showerGlass(sym, () => []) : [])}
         </>

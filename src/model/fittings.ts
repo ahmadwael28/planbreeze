@@ -11,7 +11,7 @@ export const CHROME: Metal = { id: 'chrome', name: 'Chrome', hex: '#e4e4e7', loo
 export const FITTINGS: Metal[] = [CHROME, ...(['black', 'steel', 'brass'] as const).map((id) => metalOf(id))]
 
 /** Items with fittings to choose the metal of. */
-export const HAS_FITTINGS = new Set(['bath-vanity', 'washbasin', 'bathtub', 'shower', 'shower-quadrant', 'towel-rail', 'towel-radiator', 'hand-spray', 'paper-holder'])
+export const HAS_FITTINGS = new Set(['bath-vanity', 'washbasin', 'bathtub', 'shower', 'shower-quadrant', 'shower-neo', 'towel-rail', 'towel-radiator', 'hand-spray', 'paper-holder'])
 
 /** The metal an item's fittings are. */
 export const fittingOf = (sym: Pick<PlanSymbol, 'fittings'>): Metal => FITTINGS.find((m) => m.id === sym.fittings) ?? CHROME

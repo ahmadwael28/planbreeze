@@ -830,8 +830,9 @@ const RULES: Record<string, Rule> = {
   // In a wall: windows' and open doorways' reveals, niches' linings.
   window: reveals,
   'window-wide': reveals,
-  // (A window, placed.)
+  // (Windows, placed. How one's divided is all in its frame: its reveals are the same.)
   'window-bath': reveals,
+  'window-divided': reveals,
   opening: reveals,
   'shower-niche': niche,
   'wall-niche': niche,
@@ -889,7 +890,7 @@ const UNTOUCHED = new Set([
   'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
   'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
-  'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
+  'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant', 'shower-neo',
   // (Hung on a wall that's finished behind them, as nobody tiles round a mirror or a heater.)
   'wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater',
   'ac-split', 'ac-floor', 'ac-outdoor',

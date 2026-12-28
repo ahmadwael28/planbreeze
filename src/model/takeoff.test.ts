@@ -74,6 +74,19 @@ describe('takeoff', () => {
     expect(surfaces(f).walls).toBe(25 - 1.44 + 0.18)
   })
 
+  it('takes a window divided in height off the walls as any other, whatever is in its frame', () => {
+    const f = floorOf(rectPoints(0, 0, 300, 200))
+    f.symbols.push(onWall('window-divided', f.rooms[0], 0, 150))
+    // 70 × 70 cm off; its sides and head 5 deep: 3 × 5 × 70 = 1050 cm². 25 − 0.49 + 0.105:
+    expect(surfaces(f).walls).toBe(24.615)
+  })
+
+  it('leaves the surfaces whole round a shower with its corner cut off', () => {
+    const f = floorOf(rectPoints(0, 0, 300, 200))
+    f.symbols.push({ ...newSymbol('shower-neo', 60, 45), width: 120, cut: { width: 60, depth: 60 } })
+    expect(surfaces(f)).toEqual({ floor: 6, walls: 25, ceiling: 6 })
+  })
+
   it('takes a door off the walls of both rooms it joins', () => {
     const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200))
     f.symbols.push(onWall('door', f.rooms[0], 1, 100))
