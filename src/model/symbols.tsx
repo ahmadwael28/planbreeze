@@ -306,6 +306,32 @@ export function vanitySinks(sym: Pick<PlanSymbol, 'width' | 'depth' | 'sinks' | 
   return { xs: n === 2 ? [cx - cw / 4, cx + cw / 4] : [cx + off], rx, rz: Math.min(sym.depth * 0.3, 17), z: 2, washer, x0, x1 }
 }
 
+/** How far out from a vanity its towel rail is (cm), to the middle of its bar, and how far under its top's surface. */
+const VANITY_RAIL = { out: 6, under: 10 }
+
+/**
+ * A vanity's towel rail, in its frame: its bar's middle (x, z, and y up from the floor), how long it is between its two
+ * posts, which way it runs, and how far out from the cabinet's side or front it is. Its posts are at the ends of that
+ * side, or of the cabinet's front (beside a washing machine), short of any rounded corner. None if it has none.
+ */
+export function vanityRail(sym: PlanSymbol) {
+  const on = sym.towelRail?.on
+  if (!on) return null
+  const { width: w, depth: d } = sym
+  const s = vanitySinks(sym)
+  const style = styleOf(sym)
+  const round = style === 'curved' ? Math.min(d * 0.45, 22, w / 4) : 0
+  const y = sym.height - VANITY_RAIL.under
+  const towel = sym.towelRail?.towel !== false
+  if (on === 'front') {
+    // (An open frame's, from leg to leg.)
+    const in_ = Math.max(round, style === 'open' ? 1.25 : 5)
+    return { on, x: (s.x0 + s.x1) / 2, y, z: d / 2 + VANITY_RAIL.out - 1, len: s.x1 - s.x0 - 2 * in_, out: VANITY_RAIL.out, towel }
+  }
+  const [z0, z1] = [-d / 2 + 1.25, d / 2 - 3.25 - round]
+  return { on, x: (on === 'left' ? -1 : 1) * (w / 2 + VANITY_RAIL.out), y, z: (z0 + z1) / 2, len: z1 - z0, out: VANITY_RAIL.out, towel }
+}
+
 /**
  * A vanity's mirror light (with its light on): as chosen, or behind a mirror and under a mirror cabinet; none with nothing
  * above it.
@@ -341,9 +367,22 @@ export function vanityMirrors(sym: PlanSymbol, ceilingH?: number): { x: number; 
   })
 }
 
-function mirrorsOver(sym: PlanSymbol, ceilingH?: number): { x: number; y: number; w: number; h: number; shape: MirrorShape }[] {
+type Hung = { x: number; y: number; w: number; h: number; shape: MirrorShape }
+
+/** A vanity's mirrors moved along the wall together as they've been, as far as its ends (wider than it, over its middle). */
+function shifted(sym: PlanSymbol, list: Hung[]): Hung[] {
+  if (sym.mirrorShift === undefined && sym.mirrorWidth === undefined) return list
+  const a = Math.min(...list.map((m) => m.x - m.w / 2))
+  const b = Math.max(...list.map((m) => m.x + m.w / 2))
+  const within = (by: number) => Math.max(-sym.width / 2 - a, Math.min(sym.width / 2 - b, by))
+  const by = b - a >= sym.width ? -(a + b) / 2 : within(within(0) + (sym.mirrorShift ?? 0))
+  return by ? list.map((m) => ({ ...m, x: m.x + by })) : list
+}
+
+function mirrorsOver(sym: PlanSymbol, ceilingH?: number): Hung[] {
   const above = sym.mirror ?? 'cabinet'
   if (above === 'none') return []
+  const own = sym.mirrorWidth
   // Over its sinks; a tiled basin's, over its faucets.
   const sinks = vanitySinks(sym)
   const s = vanityBasin(sym) === 'tiled' ? { ...sinks, xs: tiledBasin(sym).faucets } : sinks
@@ -356,25 +395,33 @@ function mirrorsOver(sym: PlanSymbol, ceilingH?: number): { x: number; y: number
   const bottom = Math.max(sym.height + (above === 'cabinet' ? 30 : low ? 15 : 25), sym.faucetOn === 'wall' ? sym.height + wallSpout(sym) + 7 : 0)
   const roof = ceilingH !== undefined && Number.isFinite(ceilingH) ? ceilingH : 250
   const tall = size === 'ceiling' ? Math.max(20, roof - 0.5 - bottom) : Math.max(90, 215 - bottom)
-  if (above === 'cabinet') return [{ x: (s.x0 + s.x1) / 2, y: bottom, w: cw, h: 70, shape: 'rect' }]
+  if (above === 'cabinet') return shifted(sym, [{ x: (s.x0 + s.x1) / 2, y: bottom, w: own ?? cw, h: 70, shape: 'rect' }])
   const shape = sym.mirrorShape ?? 'rect'
   const each = cw / s.xs.length
   const big = size === 'big'
   if (EACH_BASIN.includes(shape)) {
     // A round one can't be tall: tall or big, it's a bigger circle.
-    const d = size ? Math.min(each - 8, 90) : Math.min(each - 12, 70)
-    const [w, h] =
+    // As wide as it's made: one over each of two sinks, no wider than there's room for.
+    const as = own && (s.xs.length > 1 ? Math.min(own, each - 2) : own)
+    const d = as ?? (size ? Math.min(each - 8, 90) : Math.min(each - 12, 70))
+    const [usual, h] =
       shape === 'round' ? [d, d]
       : shape === 'oval' ? [Math.min(each * (big ? 0.75 : 0.62), big ? 75 : 60), big ? 105 : low ? tall : 85]
       : shape === 'arch' ? [Math.min(each * (big ? 0.85 : 0.72), big ? 90 : 70), big ? 115 : low ? tall : 95]
       : [Math.min(each * (big ? 0.68 : 0.55), big ? 68 : 55), big ? 115 : low ? tall : 95]
-    return s.xs.map((x) => ({ x, y: bottom, w, h, shape }))
+    return shifted(sym, s.xs.map((x) => ({ x, y: bottom, w: as ?? usual, h, shape })))
   }
   // One across: over the sink (or the two), within the cabinet; a big one all across it, one to the ceiling as wide.
-  const w = big ? Math.min(cw - 2, 200) : size === 'ceiling' ? Math.min(cw - 2, 240) : s.xs.length === 2 ? Math.min(cw - 6, 150) : Math.min(cw - 6, 100)
+  const w = own ?? (big ? Math.min(cw - 2, 200) : size === 'ceiling' ? Math.min(cw - 2, 240) : s.xs.length === 2 ? Math.min(cw - 6, 150) : Math.min(cw - 6, 100))
   const x = Math.min(s.x1 - w / 2, Math.max(s.x0 + w / 2, s.xs.reduce((a, b) => a + b, 0) / s.xs.length))
-  return [{ x, y: bottom, w, h: big ? 100 : low ? tall : 80, shape }]
+  return shifted(sym, [{ x, y: bottom, w, h: big ? 100 : low ? tall : 80, shape }])
 }
+
+/** A bathroom's shelf cabinet: open all the way up, or its lower half behind a door (see model/bathShelf). */
+export const BATH_SHELF_STYLES: ItemStyle[] = [
+  { id: 'open', name: 'Open shelves', kind: 'Modern' },
+  { id: 'half', name: 'Half with a door', kind: 'Modern' },
+]
 
 export const DRESSING_STYLES: ItemStyle[] = [
   { id: 'classic', name: 'Framed mirror', kind: 'Classic' },
@@ -407,7 +454,7 @@ const DOOR_STYLES: ItemStyle[] = [
 ]
 
 /** Wooden doors' finishes: the light oak they've always been, painted or stained. */
-const DOOR_FINISHES: FrameColor[] = [
+export const DOOR_FINISHES: FrameColor[] = [
   { name: 'Light oak', hex: '#d6c3a5' },
   { name: 'White', hex: '#f4f3ef' },
   { name: 'Oak', hex: '#c19a6b' },
@@ -488,6 +535,7 @@ export const STYLES: Record<string, ItemStyle[]> = {
   'coffee-corner': COFFEE_STYLES,
   'dressing-table': DRESSING_STYLES,
   'bath-vanity': VANITY_STYLES,
+  'bath-shelf': BATH_SHELF_STYLES,
   'range-hood': HOOD_STYLES,
   'washing-machine': WASHER_STYLES,
   'shower-bench': BENCH_STYLES,
@@ -571,24 +619,55 @@ export const ALU_FRAMES: FrameColor[] = [
 /** Windows': plain white unless chosen, or aluminium's. */
 const WINDOW_FRAMES: FrameColor[] = [{ name: 'White', hex: '#f5f5f4' }, ...ALU_FRAMES.filter((f) => f.name !== 'White')]
 
+/** The least a window's width can be for a fan in one pane and another beside it that opens (cm). */
+const FAN_AND_SASH = 50
+
 /**
  * A window's sashes: how many, and how they open: hinged (each by itself, out of the room) or sliding (two on two
- * tracks; four across a wide one, the middle two sliding apart).
+ * tracks; four across a wide one, the middle two sliding apart). With an extractor fan in one (the first or the last,
+ * `fan`), that one stays still and there's always another beside it, unless the window's too narrow for two.
  */
-export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors'>): { sliding: boolean; n: number } {
+export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan'>): { sliding: boolean; n: number; fan?: number } {
   const w = sym.width
-  if (sym.doors === 'sliding') return { sliding: true, n: w > 280 ? 4 : 2 }
-  return { sliding: false, n: w > 260 ? Math.round(w / 100) : sym.type === 'window-wide' || w >= 110 ? 2 : 1 }
+  const sliding = sym.doors === 'sliding'
+  const n = sliding ? (w > 280 ? 4 : 2) : w > 260 ? Math.round(w / 100) : sym.type === 'window-wide' || w >= 110 || (sym.fan && w >= FAN_AND_SASH) ? 2 : 1
+  return sym.fan ? { sliding, n, fan: sym.fan === 'left' ? 0 : n - 1 } : { sliding, n }
 }
 
+/** Whether a window opens at all: one that's a single pane with a fan in it doesn't. */
+export const windowOpens = (sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan'>) => {
+  const { n, fan } = windowSashes(sym)
+  return n > 1 || fan === undefined
+}
+
+/** How big across an extractor fan in a window's pane is (cm), in a pane `w` wide and `h` high inside its frame: 20 cm, or as big as fits. */
+export const fanSize = (w: number, h: number) => Math.max(8, Math.min(22, w - 2, h - 4))
+
 /** A sliding window on the plan: its sashes on their two tracks. */
-function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: number) {
+function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: number, fan?: number) {
   const pw = w / n
   return Array.from({ length: n }, (_, i) => {
-    const front = n === 2 ? i === 1 : i === 1 || i === 2
+    // (Of two, the one with a fan stays still, the other sliding over it.)
+    const front = n === 2 ? i === (fan === 1 ? 0 : 1) : i === 1 || i === 2
     const y = front ? d * 0.14 : -d * 0.14
     return <line key={i} x1={-w / 2 + i * pw - (i ? 3 : 0)} y1={y} x2={-w / 2 + (i + 1) * pw + (i < n - 1 ? 3 : 0)} y2={y} {...k.line} />
   })
+}
+
+/** An extractor fan in a window's pane, on the plan: its box through the window, its blades crossed in it. */
+function windowFan(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol) {
+  if (!sym?.fan) return null
+  const { n, fan } = windowSashes({ ...sym, width: w })
+  const x = -w / 2 + (fan! + 0.5) * (w / n)
+  const r = Math.min(9, w / n / 2 - 2)
+  const b = d / 2 + 2
+  return (
+    <>
+      <rect x={x - r} y={-b} width={2 * r} height={b * 2 - 1} rx={1} {...k.s()} />
+      <line x1={x - r} y1={-b} x2={x + r} y2={b - 1} {...k.thin} />
+      <line x1={x - r} y1={b - 1} x2={x + r} y2={-b} {...k.thin} />
+    </>
+  )
 }
 
 export const CURTAIN_COLORS: FrameColor[] = [
@@ -1516,7 +1595,8 @@ export const SYMBOLS: SymbolDef[] = [
         <>
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
-          {sym?.doors === 'sliding' ? slidingSashes(k, w, d, windowSashes(sym).n) : <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />}
+          {sym?.doors === 'sliding' ? slidingSashes(k, w, d, windowSashes(sym).n, windowSashes(sym).fan) : <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />}
+          {windowFan(k, w, d, sym)}
         </>
       )
     },
@@ -1540,13 +1620,43 @@ export const SYMBOLS: SymbolDef[] = [
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
           {sym?.doors === 'sliding' ? (
-            slidingSashes(k, w, d, windowSashes(sym).n)
+            slidingSashes(k, w, d, windowSashes(sym).n, windowSashes(sym).fan)
           ) : (
             <>
               <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
               <line x1={0} y1={-d / 2} x2={0} y2={d / 2} {...k.line} />
             </>
           )}
+          {windowFan(k, w, d, sym)}
+        </>
+      )
+    },
+  },
+
+  {
+    // High up, frosted, with an extractor fan in one of its two panes.
+    type: 'window-bath',
+    opens: true,
+    name: 'Bathroom window with a fan',
+    keywords: 'extractor fan ventilation exhaust frosted glass bathroom toilet kitchen small window alumetal aluminium',
+    category: 'Doors & Windows',
+    alsoIn: ['Bathroom'],
+    width: 80,
+    depth: 10,
+    height: 60,
+    sill: 150,
+    elevation: 150,
+    wall: true,
+    frames: WINDOW_FRAMES,
+    preset: { of: 'window', set: { frosted: true, fan: 'right' } },
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      return (
+        <>
+          {k.opening(w, d)}
+          <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
+          <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
+          {windowFan(k, w, d, sym)}
         </>
       )
     },
@@ -2522,6 +2632,7 @@ export const SYMBOLS: SymbolDef[] = [
       // Rounded ends: its front corners round.
       const r = sym && styleOf(sym) === 'curved' ? Math.min(d * 0.45, 22, w / 4) : 0
       const bay = s.washer === 'left' ? -w / 2 : s.washer === 'right' ? s.x1 : null
+      const rail = sym && vanityRail({ ...sym, width: w, depth: d })
       return (
         <>
           {r ? (
@@ -2532,7 +2643,26 @@ export const SYMBOLS: SymbolDef[] = [
           ) : (
             k.box(w, d, 2)
           )}
-          {(sym?.mirror ?? 'cabinet') === 'cabinet' && <rect x={s.x0 + 1} y={-d / 2 + 1} width={s.x1 - s.x0 - 2} height={14} {...k.thin} strokeDasharray="4 3" />}
+          {sym &&
+            (sym.mirror ?? 'cabinet') === 'cabinet' &&
+            vanityMirrors({ ...sym, width: w, depth: d }).map((m) => <rect key={m.x} x={m.x - m.w / 2 + 1} y={-d / 2 + 1} width={m.w - 2} height={14} {...k.thin} strokeDasharray="4 3" />)}
+          {rail &&
+            // Its towel rail, out from its side or its front: two posts and the bar.
+            (rail.on === 'front' ? (
+              <>
+                {[-1, 1].map((e) => (
+                  <line key={e} x1={rail.x + (e * rail.len) / 2} y1={d / 2} x2={rail.x + (e * rail.len) / 2} y2={rail.z} {...k.line} />
+                ))}
+                <rect x={rail.x - rail.len / 2 - 1} y={rail.z - 1.2} width={rail.len + 2} height={2.4} rx={1.2} {...k.s(t.fill2)} />
+              </>
+            ) : (
+              <>
+                {[-1, 1].map((e) => (
+                  <line key={e} x1={(Math.sign(rail.x) * w) / 2} y1={rail.z + (e * rail.len) / 2} x2={rail.x} y2={rail.z + (e * rail.len) / 2} {...k.line} />
+                ))}
+                <rect x={rail.x - 1.2} y={rail.z - rail.len / 2 - 1} width={2.4} height={rail.len + 2} rx={1.2} {...k.s(t.fill2)} />
+              </>
+            ))}
           {bay !== null && (
             // The washing machine under the top: its outline and its round door, dashed.
             <g>
@@ -2563,6 +2693,56 @@ export const SYMBOLS: SymbolDef[] = [
               <circle key={x} cx={x} cy={z} r={2} {...k.s(t.ink)} />
             ),
           )}
+        </>
+      )
+    },
+  },
+  {
+    // Hung on the wall by itself, as wide and high as it's made (a vanity's own mirror goes over it: see model/mirrors).
+    type: 'wall-mirror',
+    name: 'Wall mirror',
+    keywords: 'mirror looking glass bathroom entrance hall backlit led round oval arch chamfered cut corners frame',
+    category: 'Bathroom',
+    alsoIn: ['Bedroom', 'Living'],
+    width: 60,
+    depth: 4,
+    height: 90,
+    elevation: 105,
+    wallMount: true,
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      return (
+        <>
+          <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s(sym?.mirrorFrame ? t.fill2 : t.fill)} />
+          {/* Its glass, silvered at the back. */}
+          <line x1={-w / 2 + 1} y1={0} x2={w / 2 - 1} y2={0} {...k.line} />
+          {Array.from({ length: Math.max(1, Math.round(w / 12)) }, (_, i, n = Math.max(1, Math.round(w / 12))) => {
+            const x = -w / 2 + ((i + 0.5) * w) / n
+            return <line key={i} x1={x - 1} y1={0} x2={x + 1} y2={-d / 2} {...k.thin} />
+          })}
+        </>
+      )
+    },
+  },
+  {
+    // Slim, on the wall: towels and bottles on its shelves, a light under each (see model/bathShelf).
+    type: 'bath-shelf',
+    name: 'Bathroom shelf cabinet',
+    keywords: 'shelf cabinet shelves towels bottles slim narrow wall storage open bathroom',
+    category: 'Bathroom',
+    width: 30,
+    depth: 18,
+    height: 100,
+    elevation: 100,
+    wallMount: true,
+    frames: VANITY_FINISHES,
+    frameLabel: 'Finish',
+    render: (w, d, t, sym) => {
+      const k = kit(t)
+      return (
+        <>
+          <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} fillOpacity={0.5} strokeDasharray="6 4" />
+          {sym && styleOf(sym) === 'half' && <line x1={-w / 2 + 2} y1={d / 2 - 2} x2={w / 2 - 2} y2={d / 2 - 2} {...k.thin} strokeDasharray="3 2" />}
         </>
       )
     },
@@ -2715,6 +2895,77 @@ export const SYMBOLS: SymbolDef[] = [
             <circle key={s} cx={s * (w / 2 - 2)} cy={d / 2 - 3} r={1.8} {...k.s(t.fill2)} />
           ))}
           <line x1={-w / 2 + 2} y1={d / 2 - 3} x2={w / 2 - 2} y2={d / 2 - 3} {...k.line} />
+        </>
+      )
+    },
+  },
+  {
+    // By the toilet: a hand spray in its holder, its hose down to a valve on the wall.
+    type: 'hand-spray',
+    name: 'Hand spray (shattaf)',
+    keywords: 'shattaf bidet sprayer hose toilet spray handheld washlet valve',
+    category: 'Bathroom',
+    width: 14,
+    depth: 9,
+    height: 45,
+    elevation: 35,
+    wallMount: true,
+    render: (w, d, t) => {
+      const k = kit(t)
+      return (
+        <>
+          <rect x={-w * 0.32} y={-d / 2} width={w * 0.26} height={d * 0.45} rx={1} {...k.s()} />
+          <circle cx={-w * 0.19} cy={d * 0.18} r={Math.min(2.8, d * 0.3)} {...k.s(t.fill2)} />
+          <path d={`M${-w * 0.19},${d * 0.1} C${w * 0.1},${d * 0.55} ${w * 0.42},${d * 0.4} ${w * 0.3},${-d / 2 + 2}`} {...k.line} />
+          <circle cx={w * 0.3} cy={-d / 2 + 2} r={1.8} {...k.s(t.ink)} />
+        </>
+      )
+    },
+  },
+  {
+    // A roll of paper under a small shelf for a phone.
+    type: 'paper-holder',
+    name: 'Paper holder with a shelf',
+    keywords: 'toilet paper roll tissue holder shelf phone wc',
+    category: 'Bathroom',
+    width: 18,
+    depth: 11,
+    height: 13,
+    elevation: 70,
+    wallMount: true,
+    render: (w, d, t) => {
+      const k = kit(t)
+      return (
+        <>
+          <rect x={-w / 2} y={-d / 2} width={w} height={d} rx={1} {...k.s()} />
+          <rect x={-w / 2 + 3} y={-d / 2 + 1} width={w - 6} height={d - 2} {...k.thin} strokeDasharray="3 2" />
+        </>
+      )
+    },
+  },
+  {
+    // An upright electric one, in the sizes they're sold in (see model/heater), drawn dashed: it's overhead.
+    type: 'water-heater',
+    name: 'Water heater',
+    keywords: 'electric water heater boiler geyser tank storage hot water litres liters',
+    category: 'Bathroom',
+    alsoIn: ['Kitchen'],
+    width: 45,
+    depth: 47,
+    height: 57,
+    elevation: 165,
+    wallMount: true,
+    render: (w, d, t) => {
+      const k = kit(t)
+      const r = Math.min(w, d) / 2
+      return (
+        <>
+          <rect x={-w * 0.25} y={-d / 2} width={w * 0.5} height={d - r} {...k.s()} fillOpacity={0.5} strokeDasharray="6 4" />
+          <ellipse cx={0} cy={d / 2 - r} rx={w / 2} ry={r} {...k.s()} fillOpacity={0.5} strokeDasharray="6 4" />
+          {/* Hot and cold, down from under it. */}
+          {[-1, 1].map((s) => (
+            <circle key={s} cx={s * Math.min(5, w * 0.12)} cy={d / 2 - r} r={1.6} {...k.s(s < 0 ? '#dc2626' : '#2563eb')} />
+          ))}
         </>
       )
     },

@@ -238,6 +238,21 @@ describe('a window that opens', () => {
     }
   })
 
+  it('keeps the pane with a fan in it still, the other opening beside it', () => {
+    // Hinged, 80 wide, the fan in its right pane: only the left one turns.
+    const [one, ...rest] = sashes({ width: 80, fan: 'right' })
+    expect(rest).toHaveLength(0)
+    expect(one.shut.max.x).toBeLessThan(2)
+    expect(one.open.min.z).toBeLessThan(-25)
+    // Sliding, the one that runs is the one without it, to the right, over the fan's.
+    const [run, ...more] = sashes({ fan: 'right', doors: 'sliding' })
+    expect(more).toHaveLength(0)
+    expect(run.shut.max.x).toBeLessThan(10)
+    expect(run.open.min.x).toBeGreaterThan(-10)
+    // Too narrow for two: nothing opens.
+    expect(sashes({ width: 40, fan: 'left' })).toHaveLength(0)
+  })
+
   it('slides the one in front over the other, within its frame', () => {
     const [one, ...rest] = sashes({ doors: 'sliding' })
     expect(rest).toHaveLength(0)

@@ -539,8 +539,8 @@ export function lookOf(m: THREE.Material): { color: number[]; glow: number[]; so
   // Not lit: it shows its own color, which is all it gives.
   if (!(m instanceof THREE.MeshStandardMaterial)) return { color: [0, 0, 0], glow: of.map((v, k) => v * map.glow[k] * (m.transparent ? m.opacity : 1)), solid }
   const lit = middleOf(m.emissiveMap)
-  // (A lamp's own glass doesn't: its light is counted already, from the lamp.)
-  const own = m.userData.lamp ? 0 : 1
+  // (A lamp's own glass doesn't: its light is counted already, from the lamp. Frosted glass gives more than it's seen to.)
+  const own = m.userData.lamp ? 0 : ((m.userData.gives as number | undefined) ?? 1)
   return {
     // What a smooth surface reflects goes on round the room too.
     color: of.map((v, k) => 0.04 + 0.96 * v * map.color[k]),

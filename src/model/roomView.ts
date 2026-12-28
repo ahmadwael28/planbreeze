@@ -52,7 +52,7 @@ const PLAIN = new Set(['label', 'person', 'outlet', 'column', 'column-round', 'p
 
 /** What a room's about, and what's big but only keeps things. */
 const MAIN = /^(bed|sofa|dining-table|kitchen-island)/
-const STORAGE = new Set(['wardrobe', 'wardrobe-corner', 'bookshelf', 'display-cabinet', 'oven-tower', 'fridge', 'washer-cabinet'])
+const STORAGE = new Set(['wardrobe', 'wardrobe-corner', 'bookshelf', 'display-cabinet', 'oven-tower', 'fridge', 'washer-cabinet', 'water-heater'])
 
 /** How much an item's worth seeing: by its size, and what it is; a window less than furniture, and a door hardly. */
 function worth(s: PlanSymbol, block: Block): number {

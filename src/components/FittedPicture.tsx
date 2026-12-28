@@ -3,6 +3,7 @@ import { BASE_H, DRESSING, dressingBuilt, mediaBuilt, SIDE } from '@/model/fitte
 import type { Bay, Cabinet, Finish, Fitted } from '@/model/fitted'
 import { rowOf } from '@/model/joinery'
 import type { FaceOf } from '@/model/joinery'
+import { mirrorCut } from '@/model/mirrors'
 import type { MirrorShape, PlanSymbol } from '@/model/types'
 import { shade } from './shade'
 
@@ -64,6 +65,11 @@ function Mirror({ shape, w, h, y, x, frame, light, soft }: { shape: MirrorShape;
     const [W, H] = [w + 2 * grow, h + 2 * grow]
     if (shape === 'round' || shape === 'oval') return <ellipse cx={x} cy={-y} rx={W / 2} ry={H / 2} {...p} />
     if (shape === 'arch') return <path d={`M${x - W / 2},${-y + H / 2} V${-y - H / 2 + W / 2} A${W / 2},${W / 2} 0 0 1 ${x + W / 2},${-y - H / 2 + W / 2} V${-y + H / 2} Z`} {...p} />
+    if (shape === 'cut') {
+      const c = mirrorCut(w, h) + grow * (2 - Math.SQRT2)
+      const [l, r, a, b] = [x - W / 2, x + W / 2, -y - H / 2, -y + H / 2]
+      return <path d={`M${l + c},${a} H${r - c} L${r},${a + c} V${b - c} L${r - c},${b} H${l + c} L${l},${b - c} V${a + c} Z`} {...p} />
+    }
     return <rect x={x - W / 2} y={-y - H / 2} width={W} height={H} rx={shape === 'pill' ? W / 2 : shape === 'rounded' ? 9 : 1} {...p} />
   }
   const n = 5

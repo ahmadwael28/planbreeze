@@ -9,7 +9,7 @@ import type { SlatLook, SlatSize } from './doors'
 import { FINISHES } from './finishes'
 import { metalOf, METALS } from './metals'
 import type { Metal } from './metals'
-import { WORKTOPS } from './symbols'
+import { DOOR_FINISHES, WORKTOPS } from './symbols'
 import type { FrameColor, Worktop } from './symbols'
 import type { Face, FaceLook, Stuff } from './types'
 
@@ -86,7 +86,8 @@ export function stuffOf(value: Stuff): StuffOf {
     const metal = metalOf(id, 'brass')
     return { kind, id: metal.id, name: metal.name, hex: metal.hex, metal }
   }
-  const known = choicesOf(kind).find((c) => c.hex.toLowerCase() === id.toLowerCase())
+  // (A panel over a door is in the door's own finish: see panelOver.)
+  const known = [...choicesOf(kind), ...DOOR_FINISHES].find((c) => c.hex.toLowerCase() === id.toLowerCase())
   return { kind, id, name: known?.name ?? 'Custom color', hex: id }
 }
 

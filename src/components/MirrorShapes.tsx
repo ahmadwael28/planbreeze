@@ -12,6 +12,7 @@ function MirrorIcon({ shape }: { shape: MirrorShape }) {
       {shape === 'round' && <circle cx={10} cy={10} r={7} {...p} />}
       {shape === 'oval' && <ellipse cx={10} cy={10} rx={5.5} ry={7.5} {...p} />}
       {shape === 'arch' && <path d="M4.5 17.5 V9 A5.5 5.5 0 0 1 15.5 9 V17.5 Z" {...p} />}
+      {shape === 'cut' && <path d="M7 3 H13 L16 6 V14 L13 17 H7 L4 14 V6 Z" {...p} />}
       {shape === 'pill' && <rect x={5.5} y={2.5} width={9} height={15} rx={4.5} {...p} />}
     </svg>
   )
@@ -20,6 +21,7 @@ function MirrorIcon({ shape }: { shape: MirrorShape }) {
 const MIRROR_SHAPES: [MirrorShape, string][] = [
   ['rect', 'Rectangle'],
   ['rounded', 'Rounded'],
+  ['cut', 'Cut corners'],
   ['round', 'Round'],
   ['oval', 'Oval'],
   ['arch', 'Arch'],

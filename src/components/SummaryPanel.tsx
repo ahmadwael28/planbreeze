@@ -256,7 +256,7 @@ export function SummaryPanel() {
                 })}
               </TableBody>
             </Table>
-            <p className="text-xs text-muted-foreground">{t('Panelling on walls and headboards on it, by its look and what it’s made of. To buy: plus a tenth for cuts. The wall behind it isn’t counted with the walls.')}</p>
+            <p className="text-xs text-muted-foreground">{t('Panelling on walls, headboards on it and plain panels over doors, by its look and what it’s made of. To buy: plus a tenth for cuts. The wall behind it isn’t counted with the walls.')}</p>
           </div>
         </>
       )}

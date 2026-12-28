@@ -9,7 +9,7 @@ import { pointInPolygon, projectOnSegment } from './geometry'
 import { ceilingHeightAt } from './lighting'
 import { symbolPose } from './project'
 import { frameOf as finishOf, NICHES, styleOf, SYMBOL_MAP } from './symbols'
-import type { Floor, PlanSymbol, Room, Units, WallSurface } from './types'
+import type { Floor, PlanSymbol, Room, Stuff, Units, WallSurface } from './types'
 import { formatLength } from './units'
 
 /** Doors that can have slats round them: not a barn door, which slides over the wall. */
@@ -32,6 +32,8 @@ export interface SlatSize {
   depth: number
   backing: boolean
   round: boolean
+  /** No slats: one plain panel (see panelOver). */
+  plain?: boolean
 }
 export const SLAT_LOOKS: Record<SlatLook, SlatSize> = {
   acoustic: { slat: 3, gap: 1.5, depth: 2, backing: true, round: false },
@@ -40,7 +42,10 @@ export const SLAT_LOOKS: Record<SlatLook, SlatSize> = {
   wide: { slat: 6, gap: 2, depth: 2, backing: true, round: false },
   fine: { slat: 1.6, gap: 1, depth: 1.4, backing: true, round: false },
 }
-export const slatLook = (s: NonNullable<PlanSymbol['slats']>): SlatSize => SLAT_LOOKS[s.look ?? 'acoustic']
+/** A plain panel in place of the slats: as far out from the wall as they are, a dark line round it where its backing shows. */
+const PLAIN_PANEL: SlatSize = { slat: 0, gap: 0, depth: 2, backing: true, round: false, plain: true }
+/** How a door's slats look; or, over it, its panel. */
+export const slatLook = (sym: PlanSymbol): SlatSize => (panelOver(sym) ? PLAIN_PANEL : SLAT_LOOKS[!sym.slats?.look || sym.slats.look === 'plain' ? 'acoustic' : sym.slats.look])
 
 /** How far beside a door slats go when they're first put round it (cm). */
 export const SLATS_BESIDE = 40
@@ -95,6 +100,8 @@ export interface SlatSide {
   surface: WallSurface
   /** How they look (see SLAT_LOOKS). */
   look: SlatSize
+  /** What it's made of, where it's a plain panel over the door instead of slats: what the door is. */
+  panel?: Stuff
 }
 
 /** Wooden doors, hinged: the ones made in a style (see DOOR_STYLES). */
@@ -145,13 +152,28 @@ const FRAME_FACE = { architrave: 7, frame: 4, wall: 0 }
  */
 export const framedOver = (sym: PlanSymbol) => !!sym.slats && slatStyle(sym.slats) === 'over' && sym.slats.width <= 0.5 && WOOD_DOORS.has(sym.type) && doorFit(sym) !== 'wall'
 
+/** Whether a door can have a plain panel over it: a wooden one, in a finish of its own (one painted like the wall has none). */
+export const canPanel = (sym: PlanSymbol) => WOOD_DOORS.has(sym.type) && styleOf(sym) !== 'flush-wall'
+
+/** Whether there's a plain panel over a door, in its own finish, instead of slats: only over it, and only where it can be. */
+export const panelOver = (sym: PlanSymbol) => sym.slats?.look === 'plain' && slatStyle(sym.slats) === 'over' && canPanel(sym)
+
+/** The wooden doors' finishes that are wood (the others are painted). */
+const DOOR_WOODS = new Set(['Light oak', 'Oak', 'Walnut'])
+
+/** What a wooden door is made of: its finish, a wood or a paint. */
+export const doorStuff = (sym: PlanSymbol): Stuff => {
+  const f = finishOf(sym)
+  return `${f && DOOR_WOODS.has(f.name) ? 'wood' : 'paint'}:${f?.hex ?? '#d6c3a5'}`
+}
+
 /** Which faces of its wall a door's slats are on: 1 its own room's, -1 the other. */
 const facesOf = (s: NonNullable<PlanSymbol['slats']>): (1 | -1)[] => (s.side === 'both' ? [1, -1] : s.side === 'other' ? [-1] : [1])
 
 /** A door's slats as a wall finish (for the takeoff): fluted, in their wood. */
-export const slatSurface = (s: NonNullable<PlanSymbol['slats']>): WallSurface => {
-  const look = slatLook(s)
-  return { finish: 'slats', color: s.color ?? FINISHES.slats.colors[0].hex, size: [look.slat, look.gap] }
+export const slatSurface = (sym: PlanSymbol): WallSurface => {
+  const look = slatLook(sym)
+  return { finish: 'slats', color: sym.slats?.color ?? FINISHES.slats.colors[0].hex, size: [look.slat, look.gap] }
 }
 
 /** Whether a door has slats on that face of its wall (1 its own room's, -1 the other). */
@@ -310,7 +332,8 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
   const doorTop = sym.height + frameOf(sym)
   const style = slatStyle(s)
   const faces = facesOf(s)
-  const surface = slatSurface(s)
+  const plain = panelOver(sym)
+  const surface: WallSurface = plain ? { finish: 'slats', color: finishOf(sym)?.hex } : slatSurface(sym)
   return faces.map((face) => {
     // Just off that face of the wall: the room there, its ceiling, and its wall (the door's own, on its side).
     const probe = { x: pose.x + yAxis.x * face * (t / 2 + 15), y: pose.y + yAxis.y * face * (t / 2 + 15) }
@@ -331,7 +354,7 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
     const b = wall.points[(we + 1) % wall.points.length]
     const along = (p: { x: number; y: number }) => (p.x - pose.x) * xAxis.x + (p.y - pose.y) * xAxis.y
     const [lo, hi] = [along(a), along(b)].sort((p, q) => p - q)
-    const side = { face, room: room && edge !== undefined ? room : undefined, edge: room ? edge : undefined, surface, look: slatLook(s) }
+    const side = { face, room: room && edge !== undefined ? room : undefined, edge: room ? edge : undefined, surface, look: slatLook(sym), ...(plain && { panel: doorStuff(sym) }) }
     // What else is in that wall, and whether one of those doors has slats over the whole of it (the first one's, if
     // this one has too): this door's are those.
     const others = inWall(sym, floor, pose, t, face).filter(({ o, at }) => Math.abs(at - (lo + hi) / 2) < (hi - lo) / 2 + o.width / 2 + frameOf(o))
@@ -386,9 +409,9 @@ export function doorSlats(sym: PlanSymbol, floor: Floor): SlatSide[] {
  * pieces are.
  */
 export function slatsAlong(side: SlatSide): { x: number; bottom: number; top: number }[] {
-  const { slat, gap } = side.look
+  const { slat, gap, plain } = side.look
   const pitch = slat + gap
-  if (!side.pieces.length) return []
+  if (!side.pieces.length || plain) return []
   const lo = Math.min(...side.pieces.map((p) => p.x0))
   const hi = Math.max(...side.pieces.map((p) => p.x1))
   const out: { x: number; bottom: number; top: number }[] = []
@@ -467,12 +490,13 @@ export function slatsSummary(sym: PlanSymbol, floor: Floor, units: Units) {
   const s = sym.slats
   if (!s) return t('None')
   const names = slatSideNames(sym, floor)
-  const wood = FINISHES.slats.colors.find((c) => c.hex === (s.color ?? FINISHES.slats.colors[0].hex))?.name
+  const plain = panelOver(sym)
+  const wood = plain ? finishOf(sym)?.name : FINISHES.slats.colors.find((c) => c.hex === (s.color ?? FINISHES.slats.colors[0].hex))?.name
   const style = slatStyle(s)
   const length = formatLength(s.width, units)
   return [
     { over: t('Over it'), beside: t('Either side'), round: t('Round it'), wall: t('Whole wall') }[style],
-    s.look ? { battens: t('Open battens'), fluted: t('Fluted'), wide: t('Wide slats'), fine: t('Fine slats') }[s.look] : '',
+    plain ? t('Plain panel') : s.look && s.look !== 'plain' ? { battens: t('Open battens'), fluted: t('Fluted'), wide: t('Wide slats'), fine: t('Fine slats') }[s.look] : '',
     style === 'wall' ? '' : style !== 'over' ? t('{length} beside it', { length }) : s.width > 0.5 ? t('{length} past it', { length }) : '',
     s.side === 'both' ? t('Both sides') : s.side === 'other' ? names.other : names.home,
     wood ? t(wood) : t('Custom color'),

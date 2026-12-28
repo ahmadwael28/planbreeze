@@ -1,6 +1,6 @@
 /** Wood slats round a door, laid out piece by piece and slat by slat, against numbers worked out by hand. */
 import { describe, expect, it } from 'vitest'
-import { doorCasing, doorSlats, flushSide, pocketRoom, slatsAlong } from './doors'
+import { doorCasing, doorSlats, flushSide, panelOver, pocketRoom, slatsAlong } from './doors'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import type { Floor, PlanSymbol } from './types'
 
@@ -21,6 +21,35 @@ const onWall = (f: Floor, type: string, offset: number, more: Partial<PlanSymbol
 
 /** A 90 × 210 cm door, its frame 6 cm round it: 51 cm either side of its middle, 216 high. */
 const door = (f: Floor, offset: number, slats: NonNullable<PlanSymbol['slats']>) => onWall(f, 'door', offset, { width: 90, height: 210, slats })
+
+describe('a plain panel over a door', () => {
+  const plain = { width: 0, style: 'over', look: 'plain' } as const
+
+  it('fills its frame up to the ceiling in one piece, in the door’s own finish', () => {
+    const f = room()
+    const d = door(f, 150, { ...plain })
+    f.symbols.push(d)
+    const [side] = doorSlats(d, f)
+    // Inside the frame: 102 − 2 × 7 = 88 across, from the top of its head, 216, up to 250 − 7 = 243.
+    expect(side.pieces).toEqual([{ x0: -44, x1: 44, bottom: 216, top: 243 }])
+    expect(slatsAlong(side)).toEqual([])
+    expect(side.panel).toBe('wood:#d6c3a5')
+    // Painted, it is too.
+    expect(doorSlats({ ...d, frame: '#f4f3ef' }, f)[0].panel).toBe('paint:#f4f3ef')
+  })
+
+  it('is only over it, on a wooden door in a finish of its own', () => {
+    const f = room()
+    const d = door(f, 150, { ...plain })
+    expect(panelOver(d)).toBe(true)
+    expect(panelOver({ ...d, style: 'integrated' })).toBe(true)
+    // Beside it, the slats it had; painted like the wall, or of aluminium, there's no finish to be in.
+    expect(panelOver({ ...d, slats: { ...plain, style: 'beside' } })).toBe(false)
+    expect(panelOver({ ...d, style: 'flush-wall' })).toBe(false)
+    expect(panelOver({ ...d, type: 'door-alu' })).toBe(false)
+    expect(doorSlats({ ...d, style: 'flush-wall' }, f)[0].look.slat).toBe(3)
+  })
+})
 
 describe('slats over a whole wall', () => {
   it('go from one end of the wall to the other, round the door, and under and over a window', () => {

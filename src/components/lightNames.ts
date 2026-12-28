@@ -22,6 +22,10 @@ export function builtInLight(sym: PlanSymbol): string | undefined {
       return styleOf(sym) === 'hollywood' ? t('Bulbs lit') : t('Mirror light')
     case 'bath-vanity':
       return sym.led && vanityLight(sym) === 'none' && vanityUnderlit(sym) ? t('Light under the unit') : t('Mirror light')
+    case 'wall-mirror':
+      return t('Mirror light')
+    case 'bath-shelf':
+      return t('Light under each shelf')
     case 'dressing-corner': {
       const { mirror } = dressingOf(sym)
       return !mirror ? undefined : mirror.light === 'bulbs' ? t('Bulbs lit') : t('Mirror light')

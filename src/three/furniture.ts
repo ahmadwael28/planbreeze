@@ -59,6 +59,7 @@ import {
   cornerArm,
   curtainLayers,
   curtainPanels,
+  fanSize,
   frameOf,
   hasGlass,
   islandOverhang,
@@ -72,6 +73,7 @@ import {
   vanityUnderlit,
   windowSashes,
   vanityMirrors,
+  vanityRail,
   vanitySinks,
   WASHER_BAY,
   NICHES,
@@ -90,7 +92,14 @@ import { doorsAcross, drawnClear } from '@/model/curtains'
 import type { Across } from '@/model/curtains'
 import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
 import { doorCasing, doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
+import { BATH_SHELF, bathShelf, SHELF_BOARD } from '@/model/bathShelf'
+import { CHROME, fittingOf } from '@/model/fittings'
+import { HEATER } from '@/model/heater'
+import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
+
+/** How much more light frosted glass gives a room than it's seen to, as the sky does (see Stage's SKY_LIGHT and SKY_SEEN). */
+const FROSTED_GIVES = 4.7
 
 export const COLORS = {
   wall: '#f4f4f5',
@@ -221,6 +230,21 @@ export class Materials {
     if (!m) {
       m = pane({ color: '#dfeceb', opacity: 0.1, roughness: 0.02 })
       this.cache.set('glass', m)
+    }
+    return m
+  }
+
+  /**
+   * Frosted glass: what's behind it hardly shows, it's as bright as the daylight on it, which it scatters into the room.
+   * So it's no window to the light, which would send the sun through it in a sharp patch, but a lamp, as bright as the
+   * day is (see Stage.frost); `gives`: how much more light it gives than it's seen to, as the sky does.
+   */
+  frosted(): THREE.Material {
+    let m = this.cache.get('frosted')
+    if (!m) {
+      m = new THREE.MeshStandardMaterial({ color: '#8d9694', transparent: true, opacity: 0.96, roughness: 0.55, metalness: 0, depthWrite: false })
+      m.userData.gives = FROSTED_GIVES
+      this.cache.set('frosted', m)
     }
     return m
   }
@@ -476,7 +500,7 @@ export function compact(g: THREE.Group): THREE.Group {
     geos.forEach((x) => x.dispose())
     if (!merged) continue
     const m = new THREE.Mesh(merged, mat)
-    m.castShadow = !mat.transparent
+    m.castShadow = !mat.transparent || !!mat.userData.gives
     m.receiveShadow = true
     out.add(m)
   }
@@ -716,6 +740,9 @@ export function personModel(sym: PlanSymbol, mats: Materials, hl: boolean, on?: 
 export interface Kit {
   q: (color: string, finish?: Finish) => Mat
   glass: () => Mat
+  frosted: () => Mat
+  /** What its fittings are made of (see model/fittings): chrome, or `usual`, unless they've been given a metal. */
+  fit: (usual?: Mat) => Mat
   /** Something that gives a little light of its own (a display), this strong. */
   emit: (color: string, level: number) => Mat
   /** A mirror's glass. */
@@ -1191,8 +1218,14 @@ function bed(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, pillows: 
 const WOODS = new Set([COLORS.wood, COLORS.woodDark, COLORS.woodLight, COLORS.door, COLORS.barn, COLORS.barnDark, '#c19a6b', '#6e4b33'].map((c) => c.toLowerCase()))
 const frontFinish = (color: string): Finish => (WOODS.has(color.toLowerCase()) ? 'wood' : 'satin')
 
-/** A round bar handle `len` long on two posts, its middle at (x, y), standing out from z: across, or upright. */
-export function barHandle(k: Kit, g: THREE.Group, len: number, x: number, y: number, z: number, upright = false, metal: Mat = k.q('#c4c2bd', 'brushed'), r = 0.55) {
+/** A wooden door's color, and how it's finished, on its leaf and on a panel over it (see panelOver). */
+export function doorFinish(sym: PlanSymbol): { color: string; finish: Finish } {
+  const color = frameOf(sym)?.hex ?? COLORS.door
+  return { color, finish: styleOf(sym) === 'panels' || doorFit(sym) === 'wall' ? frontFinish(color) : woodFinish(color) ? 'wood' : 'satin' }
+}
+
+/** A round bar handle `len` long on two posts, its middle at (x, y), standing out from z: across, or upright. (Of the item's fittings' metal, if they've been given one.) */
+export function barHandle(k: Kit, g: THREE.Group, len: number, x: number, y: number, z: number, upright = false, metal: Mat = k.fit(k.q('#c4c2bd', 'brushed')), r = 0.55) {
   const out = 2.7
   const bar = mesh(new THREE.CapsuleGeometry(r, len - 2 * r, 5, 14), metal)
   if (!upright) bar.rotation.z = Math.PI / 2
@@ -1678,6 +1711,8 @@ export interface CabinetLeds {
   lenses?: THREE.BufferGeometry[]
   /** The front of a strip's profile, hiding it from the room. */
   trims?: THREE.BufferGeometry[]
+  /** Their color, where they're a cabinet's own board in front of its strips: aluminium's, else. */
+  trim?: string
   /** Soft glows on what's behind them (a backlit mirror's halo on the wall): where, and how they fade. */
   halos?: { geo: THREE.BufferGeometry; map: THREE.Texture }[]
 }
@@ -1773,6 +1808,12 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     // Under it, along the front, lighting the counter.
     return { strips: [{ x: 0, y: -0.4, z: d / 2 - 5, len: w - 6, axis: 'x' }], spots: [] }
   }
+  if (sym.type === WALL_MIRROR) return mirrorLeds([{ x: 0, y: 0, w, h, shape: sym.mirrorShape ?? 'rect' }], mirrorLit(sym), -d / 2)
+  if (sym.type === BATH_SHELF) {
+    // Under each of its shelves, and its top: in the corner at the back, behind its profile, as a niche's is.
+    // (A lip in the cabinet's own finish hides it: a metal one would catch the daylight, and look lit with it off.)
+    return { ...nicheLeds(w - 2 * SHELF_BOARD, bathShelf(sym).open, -d / 2 + 0.8, d - 0.8), trim: frameOf(sym)?.hex ?? '#f4f3ef' }
+  }
   if (sym.type === 'toilet') {
     // Under the cabinet over a wall-hung toilet, along its front: in its open shelf, lighting that, or under it.
     const c = toiletCabinet(sym, ceilingH)
@@ -1809,35 +1850,12 @@ export function cabinetLeds(sym: PlanSymbol, wallGap = 0, ceilingH = Infinity): 
     const wallZ = -d / 2 - wallGap
     const mirrors = vanityMirrors(sym, ceilingH)
     const light = vanityLight(sym)
-    // The light it gives the top, from just under each mirror, down: none of it in front of the glass, where it would
-    // show in it as a bright patch.
-    const under = (z: number) => mirrors.map((m) => ({ x: m.x, y: m.y - 1, z, len: m.w * 0.85, axis: 'x' as const, candela: 1.6, unseen: true }))
-    if (light === 'back') {
-      const spread = 34
-      return {
-        strips: [...below, ...under(wallZ + 2)],
-        spots: [],
-        halos: mirrors.map((m) => ({
-          geo: new THREE.PlaneGeometry(m.w + 2 * spread, m.h + 2 * spread).translate(m.x, m.y + m.h / 2, wallZ + 1.2),
-          map: haloMap(m.shape, m.w, m.h, spread),
-        })),
-      }
-    }
-    if (light === 'front') {
-      const z = wallZ + mirrorOff(sym) + 0.7
-      return { strips: [...below, ...under(z + 1.5), ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h - 4, z: z + 0.5, len: m.w * 0.8, axis: 'x' as const, way: [0, 0, 1] as [number, number, number], candela: 1.6, reach: 400, unseen: true }))], spots: [], lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)) }
-    }
-    if (light === 'bar') {
-      return {
-        strips: [...below, ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const, way: [0, -1, 0.7] as [number, number, number], candela: 3, reach: 400 }))],
-        spots: [],
-      }
-    }
     if (light === 'under' && mirrors.length) {
       const [m] = mirrors
       return { strips: [...below, { x: m.x, y: m.y - 0.5, z: wallZ + 11, len: m.w - 8, axis: 'x' }], spots: [] }
     }
-    return { strips: below, spots: [] }
+    const leds = mirrorLeds(mirrors, light, wallZ)
+    return { ...leds, strips: [...below, ...leds.strips] }
   }
   if (sym.type === 'dressing-table') {
     // Around the mirror (its bulbs, for Hollywood style), lighting the face in front of it.
@@ -2812,7 +2830,7 @@ function toilet(k: Kit, w: number, d: number, h: number) {
 
 /** A basin's mixer tap, `tall`, reaching `reach` toward +z: one bent pipe on a flange, its lever on top. */
 function basinTap(k: Kit, g: THREE.Group, x: number, y: number, z: number, tall: number, reach: number) {
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  const chrome = k.fit()
   g.add(lathe([[0.1, 0], [2.5, 0], [2.5, 0.5], [1.95, 0.8], [1.9, tall - 2], [1.75, tall - 1.2], [0.1, tall - 1.2]], x, y, z, chrome, 36))
   g.add(mesh(tube([[x, y + tall - 4, z], [x, y + tall - 3.6, z + reach * 0.4], [x, y + tall - 4, z + reach * 0.85], [x, y + tall - 5.4, z + reach]], 1.15, false, 16, 28), chrome))
   g.add(lathe([[0.1, 0], [1.75, 0], [1.75, 1.8], [1.4, 2.2], [0.1, 2.2]], x, y + tall - 1, z, chrome, 36))
@@ -2927,6 +2945,13 @@ export function mirrorOutline(shape: MirrorShape, w: number, h: number, grow = 0
     case 'pill':
       rounded(Math.min(W, H) / 2)
       break
+    case 'cut': {
+      // (Grown, its edges all go out as far: its cut corners too.)
+      const c = Math.max(0.05, Math.min(mirrorCut(w, h) + grow * (2 - Math.SQRT2), W / 2, H / 2))
+      s.moveTo(-W / 2 + c, -H / 2)
+      for (const [x, y] of [[W / 2 - c, -H / 2], [W / 2, -H / 2 + c], [W / 2, H / 2 - c], [W / 2 - c, H / 2], [-W / 2 + c, H / 2], [-W / 2, H / 2 - c], [-W / 2, -H / 2 + c], [-W / 2 + c, -H / 2]]) s.lineTo(x, y)
+      break
+    }
     case 'rounded':
       rounded(Math.min(w, h) * 0.12 + grow)
       break
@@ -2943,16 +2968,74 @@ export function mirrorRing(shape: MirrorShape, w: number, h: number, outer: numb
   return ring
 }
 
-/** Frames round vanity mirrors: their color and finish. */
-const MIRROR_FRAMES: Record<NonNullable<PlanSymbol['mirrorFrame']>, [string, Finish]> = {
-  black: ['#1f1f22', 'metal'],
-  brass: ['#b8913f', 'metal'],
-  wood: ['#a07850', 'wood'],
-  white: ['#f4f3ef', 'satin'],
+/** How far a mirror stands off the wall: a backlit one, its light going out round it onto the wall, further. */
+const mirrorOff = (light: string) => (light === 'back' ? 3 : 0.5)
+
+/** Where a mirror's light is, with it on: a vanity's, or one's hung by itself. */
+const mirrorLit = (sym: PlanSymbol) => (sym.type === WALL_MIRROR ? wallMirrorLight(sym) : sym.led ? vanityLight(sym) : 'none')
+
+/** A mirror over a vanity or hung by itself: where its middle is across, and from y up how high, w wide. */
+type Hung = { x: number; y: number; w: number; h: number; shape: MirrorShape }
+
+/** Mirrors on the wall (at z `wallZ`), each in its shape, in a frame or none, off the wall as far as their light needs. */
+function hungMirrors(k: Kit, g: THREE.Group, sym: PlanSymbol, mirrors: Hung[], wallZ: number) {
+  const frame = sym.mirrorFrame && MIRROR_FRAMES[sym.mirrorFrame]
+  const light = mirrorLit(sym)
+  const off = mirrorOff(light)
+  const flat = (shape: THREE.Shape, depth: number, m: Hung, z: number, mat: Mat) => {
+    const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 48 })
+    geo.translate(m.x, m.y + m.h / 2, z)
+    return mesh(geo, mat)
+  }
+  for (const m of mirrors) {
+    // A backlit one on a dark spacer behind it, out from the wall.
+    if (off > 1) g.add(flat(mirrorOutline(m.shape, m.w, m.h, -5), off, m, wallZ, k.q('#2a2a2a', 'satin')))
+    g.add(flat(mirrorOutline(m.shape, m.w, m.h), 0.6, m, wallZ + off, k.mirror()))
+    if (frame) g.add(flat(mirrorRing(m.shape, m.w, m.h, 2.5, -0.4), 2.4, m, wallZ + off - 0.6, k.q(frame.hex, frame.look)))
+    if (light === 'bar') {
+      // A light bar over it, on a short arm.
+      const bw = Math.min(m.w * 0.75, 70)
+      const bar = frame ? k.q(frame.hex, frame.look) : k.fit()
+      g.add(rbox(bw, 2.6, 8, 1, m.x, m.y + m.h + 4, wallZ + 4, bar))
+      g.add(box(4, 4, 1, m.x, m.y + m.h + 3.3, wallZ + 0.5, bar))
+    }
+  }
 }
 
-/** How far a mirror stands off the wall: a backlit one, its light going out round it onto the wall, further. */
-const mirrorOff = (sym: PlanSymbol) => (sym.led && vanityLight(sym) === 'back' ? 3 : 0.5)
+/**
+ * The light of mirrors on the wall (at z `wallZ`): a halo round each on the wall, a band in its glass, or a bar over it.
+ * What it gives what's under it comes from just under the mirror, down: none of it in front of the glass, where it would
+ * show in it as a bright patch.
+ */
+function mirrorLeds(mirrors: Hung[], light: string, wallZ: number): CabinetLeds {
+  const under = (z: number) => mirrors.map((m) => ({ x: m.x, y: m.y - 1, z, len: m.w * 0.85, axis: 'x' as const, candela: 1.6, unseen: true }))
+  if (light === 'back') {
+    const spread = 34
+    return {
+      strips: under(wallZ + 2),
+      spots: [],
+      halos: mirrors.map((m) => ({
+        geo: new THREE.PlaneGeometry(m.w + 2 * spread, m.h + 2 * spread).translate(m.x, m.y + m.h / 2, wallZ + 1.2),
+        map: haloMap(m.shape, m.w, m.h, spread),
+      })),
+    }
+  }
+  if (light === 'front') {
+    const z = wallZ + mirrorOff(light) + 0.7
+    return {
+      strips: [...under(z + 1.5), ...mirrors.map((m) => ({ x: m.x, y: m.y + m.h - 4, z: z + 0.5, len: m.w * 0.8, axis: 'x' as const, way: [0, 0, 1] as [number, number, number], candela: 1.6, reach: 400, unseen: true }))],
+      spots: [],
+      lenses: mirrors.map((m) => new THREE.ShapeGeometry(mirrorRing(m.shape, m.w, m.h, -3, -4.6), 48).translate(m.x, m.y + m.h / 2, z)),
+    }
+  }
+  if (light === 'bar') {
+    return {
+      strips: mirrors.map((m) => ({ x: m.x, y: m.y + m.h + 3.8, z: wallZ + 5, len: Math.min(m.w * 0.75, 70) - 4, axis: 'x' as const, way: [0, -1, 0.7] as [number, number, number], candela: 3, reach: 400 })),
+      spots: [],
+    }
+  }
+  return { strips: [], spots: [] }
+}
 
 /**
  * A bathroom vanity, left to right as seen from the front: hung on the wall or standing on the floor, its cabinet in
@@ -2968,7 +3051,7 @@ function bathVanity(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ga
   const body = k.q(color, wood ? 'wood' : 'satin')
   const dark = k.q('#2a2a2a', 'satin')
   const ceramic = k.q(COLORS.ceramic, 'ceramic')
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  const chrome = k.fit()
   const style = styleOf(sym)
   const s = vanitySinks(sym)
   // Built in and tiled: a block finished like the wall behind it (see buildScene), bowls on its stone top or sinks under
@@ -3055,7 +3138,7 @@ function bathVanity(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ga
         for (const sx of [-1, 1]) g.add(box(6, fh, 1.2, x + sx * (dw / 2 - 3), fy0, fz + 0.8, body))
         for (const y of [fy0, fy0 + fh - 6]) g.add(box(dw - 12, 6, 1.2, x, y, fz + 0.8, body))
         const side = cols === 2 ? (i === 0 ? 1 : -1) : 1
-        g.add(mesh(new THREE.SphereGeometry(1.5, 12, 8), k.q('#b8913f', 'metal')).translateX(x + side * (dw / 2 - 6)).translateY(fy0 + fh * 0.72).translateZ(fz + 2.6))
+        g.add(mesh(new THREE.SphereGeometry(1.5, 12, 8), k.fit(k.q('#b8913f', 'metal'))).translateX(x + side * (dw / 2 - 6)).translateY(fy0 + fh * 0.72).translateZ(fz + 2.6))
       }
       break
     case 'fluted':
@@ -3157,34 +3240,191 @@ function bathVanity(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ga
   }
   // On the wall over it.
   const above = sym.mirror ?? 'cabinet'
-  const mirrorMat = k.mirror()
   if (above === 'cabinet') {
+    const mirrorMat = k.mirror()
     const [m] = vanityMirrors(sym, ceilingH)
     const cd = 14
     g.add(rbox(m.w, m.h, cd, 1, m.x, m.y, wallZ + cd / 2, k.q('#e7e7e4', 'satin')))
     const n = m.w < 70 ? 1 : m.w < 130 ? 2 : 3
     for (let i = 0; i < n; i++) g.add(box(m.w / n - 0.8, m.h - 1, 0.8, m.x - m.w / 2 + (m.w / n) * (i + 0.5), m.y + 0.5, wallZ + cd + 0.4, mirrorMat))
-  } else if (above === 'plain') {
-    const frame = sym.mirrorFrame && MIRROR_FRAMES[sym.mirrorFrame]
-    const off = mirrorOff(sym)
-    const flat = (shape: THREE.Shape, depth: number, m: { x: number; y: number; h: number }, z: number, mat: Mat) => {
-      const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 48 })
-      geo.translate(m.x, m.y + m.h / 2, z)
-      return mesh(geo, mat)
+  } else if (above === 'plain') hungMirrors(k, g, sym, vanityMirrors(sym, ceilingH), wallZ)
+  // Its towel rail, on one of its sides or along its front.
+  const rail = vanityRail(sym)
+  if (rail) {
+    const r = railOf(k, rail.len, rail.out, rail.towel ? k.q('#f4f2ee', 'cloth') : undefined, Math.max(15, Math.min(42, rail.y - 12)))
+    const side = rail.on === 'left' ? -1 : rail.on === 'right' ? 1 : 0
+    r.rotation.y = (side * Math.PI) / 2
+    r.position.set(rail.x - side * rail.out, rail.y, side ? rail.z : rail.z - rail.out)
+    g.add(r)
+  }
+  return g
+}
+
+/** A mirror hung on the wall by itself. */
+function wallMirror(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  hungMirrors(k, g, sym, [{ x: 0, y: 0, w, h, shape: sym.mirrorShape ?? 'rect' }], -d / 2)
+  return g
+}
+
+/**
+ * What's kept on a bathroom's shelf, from x0 to x1 at y, `room` high up to the next and `deep` deep round z: folded towels
+ * in a pile and bottles beside them, or one or the other on a narrow one (`i`, which shelf it is).
+ */
+function bathThings(k: Kit, g: THREE.Group, rand: () => number, i: number, x0: number, x1: number, y: number, room: number, z: number, deep: number) {
+  const wide = x1 - x0
+  const both = wide >= 40
+  let x = x0 + 1
+  if (both || i % 2 === 0) {
+    const tw = Math.min(wide - 2, 28)
+    const cloths = ['#f4f2ee', '#e9e2d4', '#c9cdc4', '#b8b2a6']
+    const n = Math.max(1, Math.min(4, Math.floor((room - 5) / 5)))
+    const from = Math.floor(rand() * cloths.length)
+    for (let j = 0; j < n; j++) g.add(part(cushion(tw, 5, deep * 0.88, { round: 2.2, crown: 0.4, crease: 0.35, seed: i * 7 + j }), x + tw / 2, y + 2.5 + j * 4.8, z, k.q(cloths[(from + Math.floor(j / 2)) % cloths.length], 'cloth')))
+    x += tw + 3
+    if (!both) return
+  }
+  // Bottles with a pump, plain ones and jars.
+  const looks = [['#6a3f1e', 'gloss'], ['#f1efe9', 'satin'], ['#8c9a86', 'satin'], ['#2b2b2d', 'satin']] as const
+  for (let j = 0; x + 5.5 <= x1; j++) {
+    const r = Math.min(2.5 + rand() * 0.7, deep / 2 - 0.5)
+    const [color, finish] = looks[Math.floor(rand() * looks.length)]
+    const mat = k.q(color, finish)
+    const cx = x + r
+    const cz = z + (rand() - 0.5) * Math.max(0, deep - 2 * r - 3)
+    const jar = j % 3 === 2
+    const bh = jar ? 6 + rand() * 2 : Math.max(7, Math.min(room - 7, 12 + rand() * 5))
+    g.add(lathe([[0.1, 0], [r * 0.94, 0], [r, 0.5], [r, bh - 1.6], [r * 0.8, bh - 0.5], [jar ? r * 0.8 : 1, bh], [0.1, bh]], cx, y, cz, mat, 28))
+    if (jar) g.add(cylinder(r * 0.86, 1.2, cx, y + bh, cz, k.q('#c19a6b', 'wood')))
+    else {
+      const dark = k.q('#2b2b2d', 'satin')
+      g.add(cylinder(1.05, 1.5, cx, y + bh, cz, dark))
+      g.add(cylinder(0.35, 2, cx, y + bh + 1.5, cz, dark), box(0.9, 0.7, 3, cx, y + bh + 3.3, cz + 0.9, dark))
     }
-    for (const m of vanityMirrors(sym, ceilingH)) {
-      // A backlit one on a dark spacer behind it, out from the wall.
-      if (off > 1) g.add(flat(mirrorOutline(m.shape, m.w, m.h, -5), off, m, wallZ, dark))
-      g.add(flat(mirrorOutline(m.shape, m.w, m.h), 0.6, m, wallZ + off, mirrorMat))
-      if (frame) g.add(flat(mirrorRing(m.shape, m.w, m.h, 2.5, -0.4), 2.4, m, wallZ + off - 0.6, k.q(frame[0], frame[1])))
-      if (sym.led && vanityLight(sym) === 'bar') {
-        // A light bar over it, on a short arm.
-        const bw = Math.min(m.w * 0.75, 70)
-        const bar = k.q(frame ? frame[0] : COLORS.chrome, frame ? frame[1] : 'chrome')
-        g.add(rbox(bw, 2.6, 8, 1, m.x, m.y + m.h + 4, wallZ + 4, bar))
-        g.add(box(4, 4, 1, m.x, m.y + m.h + 3.3, wallZ + 0.5, bar))
-      }
-    }
+    x += 2 * r + 1.4 + rand() * 1.2
+  }
+}
+
+/**
+ * A slim cabinet on a bathroom's wall (see model/bathShelf): its shelves open, all the way up or over a door that covers
+ * its lower half; towels and bottles on them.
+ */
+function bathShelfModel(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const { boards, open, door } = bathShelf(sym)
+  const t = SHELF_BOARD
+  const color = frameOf(sym)?.hex ?? '#f4f3ef'
+  const mat = k.q(color, woodFinish(color) ? 'wood' : 'satin')
+  const back = 0.8
+  const inner = w - 2 * t
+  g.add(box(inner, h - 0.2, back, 0, 0.1, -d / 2 + back / 2, mat))
+  for (const s of [-1, 1]) g.add(box(t, h, d, s * (w / 2 - t / 2), 0, 0, mat))
+  // (Its shelves a hair in from its front edge; its bottom and top right to it.)
+  for (const y of boards) {
+    const edge = y < 0.1 || y > h - t - 0.1 || y < door
+    const deep = d - back - (edge ? 0 : 0.6)
+    g.add(box(inner, t, deep, 0, y, -d / 2 + back + deep / 2, mat))
+  }
+  if (door) front(k, g, w - 0.4, door - 0.4, 0, 0.2, d / 2 + 0.95, color, 'post', 'side', 1)
+  if (sym.towel !== false) {
+    const rand = random(sym.id)
+    const deep = d - back - 1.6
+    open.forEach(([a, b], i) => bathThings(k, g, rand, i, -w / 2 + t, w / 2 - t, a, b - a, -d / 2 + back + 0.4 + deep / 2, deep))
+  }
+  return g
+}
+
+/** A hand spray by a toilet, in its holder on the wall, its hose looping down from it and back up to its valve. */
+function handSpray(k: Kit, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const metal = k.fit()
+  const wall = -d / 2
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  /** A round plate on the wall. */
+  const plate = (x: number, y: number, r: number) => {
+    const p = cylinder(r, 0.7, 0, 0, 0, metal)
+    p.rotation.x = Math.PI / 2
+    p.position.set(x, y, wall + 0.35)
+    g.add(p)
+  }
+  const x = -w * 0.19
+  const z = wall + 4.4
+  // The holder: a plate, a short arm, and a cup round the handle.
+  const hy = h - 16
+  plate(x, hy, 2.3)
+  g.add(limb(v(x, hy, wall), v(x, hy, z - 1), 0.8, metal), lathe([[1.35, -1.5], [1.9, -1.5], [2, 1.5], [1.45, 1.5]], x, hy, z, metal, 24))
+  // The spray: its handle, its head turned out to the room, and the lever down its front.
+  g.add(limb(v(x, hy - 8, z), v(x, hy + 8, z), 1, metal, 1.3), limb(v(x, hy + 7.4, z), v(x, hy + 11.5, z + 2.8), 1.35, metal, 1.75))
+  const face = cylinder(1.6, 0.3, 0, 0, 0, k.q('#4a4b4e', 'satin'))
+  face.position.set(x, hy + 11.6, z + 2.9)
+  face.rotation.x = 0.6
+  g.add(face, limb(v(x, hy + 8.4, z + 2.7), v(x, hy + 0.6, z + 2.3), 0.4, metal))
+  // The valve, its handle on its side, and the hose from under it.
+  const vx = w * 0.3
+  const vy = h * 0.4
+  plate(vx, vy, 2.4)
+  g.add(limb(v(vx, vy, wall), v(vx, vy, wall + 4.6), 1.1, metal), limb(v(vx, vy, wall + 3.4), v(vx, vy - 3, wall + 3.4), 0.85, metal), limb(v(vx, vy, wall + 4.6), v(vx + 1.6, vy + 2.6, wall + 5), 0.5, metal))
+  const low = Math.min(2, vy - 8)
+  g.add(mesh(tube([[vx, vy - 3, wall + 3.4], [vx, vy - 8, wall + 3.6], [(vx + x) / 2 + 1, low, wall + 4.6], [x, hy - 15, z + 0.4], [x, hy - 8, z]], 0.62, false, 10, 40), k.fit()))
+  return g
+}
+
+/** A paper holder: a small shelf on the wall, the roll on a bar under it. */
+function paperHolder(k: Kit, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const metal = k.fit()
+  const wall = -d / 2
+  g.add(rbox(w, 0.7, d, 0.3, 0, h - 0.7, 0, metal), rbox(w, h * 0.42, 0.5, 0.2, 0, h * 0.58 - 0.3, wall + 0.25, metal))
+  // A low lip along its front, so nothing slides off.
+  g.add(box(w, 0.7, 0.3, 0, h, d / 2 - 0.15, metal))
+  const r = Math.min(5.2, (h - 1.4) / 2, d / 2 - 0.4)
+  const [y, z] = [h - 1.2 - r, wall + Math.max(r + 0.5, d / 2)]
+  const len = Math.min(10, w - 4)
+  // The bar, on an arm down from the shelf at one end.
+  const v = (x: number, yy: number) => new THREE.Vector3(x, yy, z)
+  g.add(limb(v(-len / 2 - 1.4, h - 0.5), v(-len / 2 - 1.4, y), 0.55, metal), limb(v(-len / 2 - 1.4, y), v(len / 2 + 1, y), 0.55, metal))
+  const paper = k.q('#f7f6f2', 'cloth')
+  const roll = lathe([[1.9, 0], [r, 0], [r, len], [1.9, len], [1.9, 0]], 0, 0, 0, paper, 40)
+  roll.rotation.z = Math.PI / 2
+  roll.position.set(len / 2, y, z)
+  g.add(roll, box(len - 0.2, r + 1, 0.12, 0, y - r - 1, z + r - 0.05, paper))
+  return g
+}
+
+/**
+ * An electric water heater upright on the wall: its enamelled tank on a bracket, its dial and its lamp low on its front,
+ * and its two hoses down from under it to their valves on the wall.
+ */
+function waterHeater(k: Kit, w: number, d: number, h: number) {
+  const g = new THREE.Group()
+  const r = Math.min(w / 2, d / 2)
+  const wall = -d / 2
+  const z = d / 2 - r
+  const white = k.q('#f4f4f2', 'gloss')
+  const grey = k.q('#c9cbcd', 'plastic')
+  const tank = lathe([[0.1, 0], [r * 0.55, 0.3], [r * 0.86, 1.5], [r * 0.96, 3.4], [r, 6.5], [r, h - 6.5], [r * 0.96, h - 3.4], [r * 0.86, h - 1.5], [r * 0.55, h - 0.3], [0.1, h]], 0, 0, z, white, 64)
+  tank.scale.x = w / 2 / r
+  g.add(tank, lathe([[0.1, -1.6], [r * 0.62, -1.6], [r * 0.7, -0.6], [r * 0.7, 0.8]], 0, 0, z, grey, 48))
+  // The bracket it hangs from.
+  g.add(box(w * 0.5, 5, z - wall, 0, h - 18, (wall + z) / 2, k.q('#8b8d90', 'metal')))
+  // Its dial, on a panel low on its front, and the lamp that says it's heating.
+  g.add(rbox(15, 5.6, 4, 1.4, 0, 7.5, d / 2 - 1.5, grey))
+  const dial = lathe([[0.1, 0], [2.1, 0], [2, 1.2], [0.1, 1.3]], 0, 0, 0, white, 32)
+  dial.rotation.x = Math.PI / 2
+  dial.position.set(3.4, 10.3, d / 2 + 0.5)
+  g.add(dial, box(0.35, 1.7, 0.2, 3.4, 10.3, d / 2 + 1.75, k.q('#3a3b3d', 'plastic')))
+  g.add(box(1.1, 1.1, 0.3, -4.4, 9.75, d / 2 + 0.5, k.emit('#ff5636', 1.2)))
+  // Hot and cold: a colored ring at each inlet, a braided hose, and a valve on the wall.
+  const steel = k.q(CHROME.hex, 'brushed')
+  for (const s of [-1, 1]) {
+    const x = s * Math.min(5, w * 0.12)
+    const [vx, vy] = [s * 7.5, -26]
+    g.add(cylinder(1.5, 1.3, x, -2.9, z, k.q(s < 0 ? '#c8372d' : '#2f62b5', 'plastic')), cylinder(1.1, 2.4, x, -5.2, z, steel))
+    g.add(mesh(tube([[x, -5, z], [x, -11, z], [(x + vx) / 2, -19, (z + wall) / 2], [vx, vy + 7, wall + 4.6], [vx, vy + 1.4, wall + 4.4]], 0.85, false, 12, 44), steel))
+    const plate = cylinder(2.6, 0.8, 0, 0, 0, steel)
+    plate.rotation.x = Math.PI / 2
+    plate.position.set(vx, vy, wall + 0.4)
+    g.add(plate, limb(new THREE.Vector3(vx, vy, wall), new THREE.Vector3(vx, vy, wall + 6), 1.1, steel), rbox(3.4, 1.4, 1.4, 0.5, vx, vy - 0.7, wall + 6.4, steel))
   }
   return g
 }
@@ -3215,7 +3455,7 @@ function bathtub(k: Kit, w: number, d: number, h: number) {
       white,
     ),
   )
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  const chrome = k.fit()
   const tx = -w / 2 + 7
   g.add(lathe([[0.1, 0.2], [2, 0.2], [2.2, 0.7], [3.6, 0.7], [3.8, 0]], -w / 2 + 28, h - 39.6, 0, chrome, 32)) // waste
   const over = lathe([[0.1, 1.2], [2.8, 1], [3.2, 0]], 0, 0, 0, chrome, 32)
@@ -3389,9 +3629,10 @@ function shower(
   // How high its glass goes: as tall as it's made, or up to the ceiling (a door then as tall as it's made, glass over it).
   const top = fit.toCeiling ? Math.max(h, ceilingH) : h
   g.add(rbox(w, tray, d, 1.5, 0, 0, 0, k.q(COLORS.ceramic, 'gloss')))
-  g.add(cylinder(4, 0.3, 0, tray, 0, k.q(COLORS.metal, 'metal')))
-  const metal = k.q(COLORS.metal, 'metal')
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  // Its slim frames go with its fittings, where they've been given a metal.
+  const metal = k.fit(k.q(COLORS.metal, 'metal'))
+  const chrome = k.fit()
+  g.add(cylinder(4, 0.3, 0, tray, 0, metal))
   // Each side: its middle, and which way is into the shower.
   const at: Record<Side, { x: number; z: number; nx: number; nz: number; len: number }> = {
     front: { x: 0, z: d / 2, nx: 0, nz: -1, len: w },
@@ -3557,9 +3798,9 @@ function quadrantShower(
   trayGeo.rotateX(Math.PI / 2)
   trayGeo.translate(-w / 2, tray, -d / 2)
   g.add(mesh(trayGeo, k.q(COLORS.ceramic, 'gloss')))
-  g.add(cylinder(4, 0.3, -w / 2 + w * 0.35, tray, -d / 2 + d * 0.35, k.q(COLORS.metal, 'metal')))
-  const metal = k.q(COLORS.metal, 'metal')
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  const metal = k.fit(k.q(COLORS.metal, 'metal'))
+  const chrome = k.fit()
+  g.add(cylinder(4, 0.3, -w / 2 + w * 0.35, tray, -d / 2 + d * 0.35, metal))
   // Curved glass and its rails: a quarter of a cylinder around the corner, stretched to the tray.
   const curve = (height: number, y: number, mat: Mat, inset: number, from = 0, to = Math.PI / 2) => {
     const m = mesh(new THREE.CylinderGeometry(1, 1, height, 32, 1, true, from, to - from), mat)
@@ -3795,35 +4036,45 @@ function showerBench(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
   return g
 }
 
-/** A towel rail: two posts from the wall and the bar, a towel folded over it. */
-function towelRail(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+/**
+ * A rail for towels, its two posts `len` apart on what's at z 0, its bar `out` from there, its middle at the origin; a
+ * towel folded over it (of `towel`, if there's one), hanging `drop` down.
+ */
+function railOf(k: Kit, len: number, out: number, towel?: Mat, drop = 42) {
   const g = new THREE.Group()
-  const chrome = k.q(COLORS.chrome, 'chrome')
-  const y = h / 2
+  const metal = k.fit()
   for (const s of [-1, 1]) {
-    g.add(cylinder(2.2, 0.8, s * (w / 2 - 3), y, -d / 2 + 0.4, chrome))
-    g.add(box(1.4, 1.4, d - 2, s * (w / 2 - 3), y - 0.7, -d / 2 + (d - 2) / 2, chrome))
+    const plate = cylinder(2.2, 0.8, 0, 0, 0, metal)
+    plate.rotation.x = Math.PI / 2
+    plate.position.set((s * len) / 2, 0, 0.4)
+    g.add(plate, box(1.4, 1.4, out, (s * len) / 2, -0.7, out / 2, metal))
   }
-  const bar = mesh(new THREE.CylinderGeometry(1, 1, w - 2, 16), chrome)
+  const bar = mesh(new THREE.CylinderGeometry(1, 1, len + 4, 16), metal)
   bar.rotation.z = Math.PI / 2
-  bar.position.set(0, y, d / 2 - 2)
+  bar.position.set(0, 0, out)
   g.add(bar)
-  if (sym.towel !== false) {
-    const towel = k.q(frameOf(sym)?.hex ?? '#f4f2ee', 'cloth')
-    const tw = Math.min(w - 12, 70)
+  if (towel) {
+    const tw = Math.min(len - 6, 70)
     const roll = mesh(new THREE.CylinderGeometry(2.2, 2.2, tw, 14), towel)
     roll.rotation.z = Math.PI / 2
-    roll.position.set(0, y, d / 2 - 2)
+    roll.position.set(0, 0, out)
     g.add(roll)
-    for (const z of [-2.1, 2.1]) g.add(rbox(tw, 42, 1.2, 0.5, 0, y - 42, d / 2 - 2 + z, towel))
+    for (const z of [-2.1, 2.1]) g.add(rbox(tw, drop, 1.2, 0.5, 0, -drop, out + z, towel))
   }
   return g
+}
+
+/** A towel rail: two posts from the wall and the bar, a towel folded over it. */
+function towelRail(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+  const g = railOf(k, w - 6, d - 2, sym.towel !== false ? k.q(frameOf(sym)?.hex ?? '#f4f2ee', 'cloth') : undefined)
+  g.position.set(0, h / 2, -d / 2)
+  return new THREE.Group().add(g)
 }
 
 /** A heated towel rail: a ladder of chrome rungs between two uprights, standing off the wall, a towel over it. */
 function towelRadiator(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
   const g = new THREE.Group()
-  const chrome = k.q(COLORS.chrome, 'chrome')
+  const chrome = k.fit()
   const z = d / 2 - 3
   for (const s of [-1, 1]) {
     g.add(cylinder(1.6, h, s * (w / 2 - 2), 0, z, chrome))
@@ -4482,6 +4733,52 @@ function aluSliding(k: Kit, w: number, h: number, wallT: number, alu: Mat, glass
 }
 
 /**
+ * An extractor fan through a window's pane, `size` across, its middle at x and y, the glass at z: its grille on the room's
+ * side, hardly out from the glass, so a sash slides past it; its motor's drum and its flaps outside.
+ */
+function extractorFan(k: Kit, p: THREE.Group, size: number, x: number, y: number, z: number) {
+  const white = k.q('#f2f2ef', 'plastic')
+  const dark = k.q('#2c2d2f', 'matte')
+  const r = size / 2 - 1.2
+  /** Something with its axis through the glass. */
+  const through = (m: THREE.Object3D, at: number) => {
+    m.rotation.x = Math.PI / 2
+    m.position.set(x, y, at)
+    p.add(m)
+  }
+  // The ring on the glass, dark inside, its fan's blades showing behind the grille.
+  through(lathe([[r - 1, 0], [r - 0.6, 1.5], [r + 0.4, 1.6], [size / 2, 0.9], [size / 2, 0]], 0, 0, 0, white, 40), z + 0.4)
+  through(cylinder(r - 0.5, 0.2, 0, 0, 0, dark), z + 0.5)
+  for (let i = 0; i < 5; i++) {
+    const blade = box(r * 0.42, r * 0.8, 0.2, 0, r * 0.12, 0, k.q('#5a5c5f', 'plastic'))
+    const at = new THREE.Group()
+    at.add(blade)
+    at.rotation.z = (i * 2 * Math.PI) / 5
+    at.position.set(x, y, z + 0.75)
+    p.add(at)
+  }
+  // The grille: rings, held by a cross.
+  for (const q of [0.32, 0.56, 0.8]) {
+    const ring = mesh(new THREE.TorusGeometry(r * q, 0.22, 6, 40), white)
+    ring.position.set(x, y, z + 1.5)
+    p.add(ring)
+  }
+  for (const a of [Math.PI / 4, -Math.PI / 4]) {
+    const bar = box(2 * r - 1, 0.45, 0.35, 0, -0.22, 0, white)
+    const at = new THREE.Group()
+    at.add(bar)
+    at.rotation.z = a
+    at.position.set(x, y, z + 1.4)
+    p.add(at)
+  }
+  through(cylinder(r * 0.2, 1, 0, 0, 0, white), z + 1.4)
+  // Outside: the drum, a plate round it, and the flaps that shut when it stops.
+  through(cylinder(r * 0.94, 6, 0, 0, 0, white), z - 3.4)
+  p.add(rbox(size, size, 1.4, 0.6, x, y - size / 2, z - 6.6, white))
+  for (let i = 0; i < 4; i++) p.add(box(size - 3, (size - 3) / 4 - 0.4, 0.4, x, y - size / 2 + 1.7 + (i * (size - 3)) / 4, z - 7.5, white))
+}
+
+/**
  * A window, its inside toward +z: its sashes in their frame, opening as chosen (see windowSashes). Hinged ones turn out
  * of the room, clear of curtains and what stands at the window; sliding ones run on two tracks, the room's side over the other.
  */
@@ -4490,19 +4787,24 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
   const color = frameOf(sym)
   const frame = k.q(color?.hex ?? COLORS.frame, color?.metal ? 'metal' : 'satin')
   const chrome = k.q(COLORS.chrome, 'chrome')
-  const glass = k.glass()
-  const { sliding: slides, n } = windowSashes(sym)
+  const glass = sym.frosted ? k.frosted() : k.glass()
+  const { sliding: slides, n, fan } = windowSashes(sym)
   const f = slides ? 4.5 : 6
   const fd = slides ? Math.max(7, Math.min(wallT, 9)) : 7
   for (const s of [-1, 1]) g.add(box(f, h, fd, s * (w / 2 - f / 2), 0, 0, frame))
   g.add(box(w, f, fd, 0, 0, 0, frame))
   g.add(box(w, f, fd, 0, h - f, 0, frame))
-  /** A sash round its glass, `st` its frame's width, with what opens it at one side of it. */
-  const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number) => {
+  /** A sash round its glass, `st` its frame's width, with what opens it at one side of it; or a fan in it. */
+  const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number, fanned = false) => {
     for (const s of [-1, 1]) p.add(box(st, h - 2 * f, t, x + s * (sw / 2 - st / 2), f, z, frame))
     for (const y of [f, h - f - st]) p.add(box(sw - 2 * st, st, t, x, y, z, frame))
     p.add(box(sw - 2 * st, h - 2 * f - 2 * st, 0.8, x, f + st, z, glass))
-    if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), h / 2 - 6, z + t / 2 + 0.8, chrome))
+    if (fanned) {
+      // Up near the top of a tall pane; in the middle of a low one.
+      const [iw, ih] = [sw - 2 * st, h - 2 * f - 2 * st]
+      const size = fanSize(iw, ih)
+      extractorFan(k, p, size, x, Math.max(f + st + ih / 2, f + st + ih - size / 2 - 8), z)
+    } else if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), h / 2 - 6, z + t / 2 + 0.8, chrome))
   }
   if (slides) {
     const track = 1.9
@@ -4510,12 +4812,14 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
     const over = 2.2
     for (let i = 0; i < n; i++) {
       // The one on the room's side runs over the one beside it: over the first of two; of four, the middle two apart.
-      const runs = n === 2 ? i === 1 : i === 1 || i === 2
-      const way = n === 2 || i === 1 ? -1 : 1
+      // (One with a fan in it stays still, on the track outside, the other running over it.)
+      const first = n === 2 && fan === 1
+      const runs = n === 2 ? i === (first ? 0 : 1) : i === 1 || i === 2
+      const way = first ? 1 : n === 2 || i === 1 ? -1 : 1
       const x = -w / 2 + f + (i + 0.5) * pw
       // Each laps the one beside it a little.
       const [from, to] = [x - pw / 2 - (i ? over : 0), x + pw / 2 + (i < n - 1 ? over : 0)]
-      const build = (p: THREE.Group) => sash(p, (from + to) / 2, runs ? track : -track, to - from, 4.4, 3, runs ? -way : 0)
+      const build = (p: THREE.Group) => sash(p, (from + to) / 2, runs ? track : -track, to - from, 4.4, 3, runs ? -way : 0, i === fan)
       if (runs) g.add(sliding(way * (pw - over), build))
       else {
         const still = fixedPanel()
@@ -4530,6 +4834,12 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
       if (i) g.add(box(f, h, fd, x - inner / 2 - f / 2, 0, 0, frame))
       // Hinged at the outer side of a pair.
       const side = i % 2 || (n > 1 && i === n - 1) ? 1 : -1
+      if (i === fan) {
+        const still = fixedPanel()
+        sash(still, x, 1, inner, 3.5, 4.5, 0, true)
+        g.add(still)
+        continue
+      }
       const leaf = new THREE.Group()
       sash(leaf, x, 1, inner, 3.5, 4.5, -side)
       g.add(turning(leaf, { x: x + (side * inner) / 2, z: -1.25 }, (-side * 80 * Math.PI) / 180))
@@ -4585,9 +4895,14 @@ export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: M
 // ---------------------------------------------------------------------------
 
 /** What an item's model is made of, in its colors. */
-export const kitOf = (sym: Pick<PlanSymbol, 'top'>, mats: Materials, hl: boolean): Kit => ({
+export const kitOf = (sym: Pick<PlanSymbol, 'top' | 'fittings'>, mats: Materials, hl: boolean): Kit => ({
   q: (color, finish) => mats.get(color, hl, finish),
   glass: () => mats.glass(),
+  frosted: () => mats.frosted(),
+  fit: (usual) => {
+    const metal = fittingOf(sym)
+    return usual && metal === CHROME ? usual : mats.get(metal.hex, hl, metal.look)
+  },
   emit: (color, level) => mats.emissive(color, level),
   mirror: () => mats.mirror(hl),
   tinted: () => mats.tinted(),
@@ -4842,6 +5157,21 @@ export function symbolModel(
       break
     case 'towel-rail':
       g = towelRail(k, sym, w, d, h)
+      break
+    case WALL_MIRROR:
+      g = wallMirror(k, sym, w, d, h)
+      break
+    case BATH_SHELF:
+      g = bathShelfModel(k, sym, w, d, h)
+      break
+    case 'hand-spray':
+      g = handSpray(k, w, d, h)
+      break
+    case 'paper-holder':
+      g = paperHolder(k, w, d, h)
+      break
+    case HEATER:
+      g = waterHeater(k, w, d, h)
       break
     case 'towel-radiator':
       g = towelRadiator(k, sym, w, d, h)

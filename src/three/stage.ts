@@ -357,6 +357,11 @@ export class Stage {
     this.late = []
     this.drawn = new Drawn(content, this.light.roomOf, this.light.light, old)
     this.drawn.depthFirst = !!this.inside
+    this.frosted = new Set(this.drawn.parts.flatMap((p) => (p.material.userData.gives ? [p.material as THREE.MeshStandardMaterial] : [])))
+    if (this.frosted.size) {
+      this.frost()
+      this.drawn.sync()
+    }
     this.unseen = 2
     this.scene.add(this.drawn.group)
     const changed = this.copy.setParts(this.canProbe ? this.drawn.parts : [])
@@ -486,8 +491,19 @@ export class Stage {
     this.film.day = this.day
     this.sun.intensity = SUNLIGHT * this.day * this.day
     this.sun.color.set('#ff9d57').lerp(new THREE.Color('#fff3e2'), THREE.MathUtils.smoothstep(this.day, 0.15, 0.8))
+    this.frost()
     this.setAmbient()
   }
+
+  /** The scene's frosted glass, as bright as the sky behind it: white by day, warm as the sun goes down, dark by night. */
+  private frost() {
+    for (const m of this.frosted) {
+      m.emissive.copy(FROSTED.night).lerp(FROSTED.dusk, THREE.MathUtils.smoothstep(this.day, 0, 0.3))
+      m.emissive.lerp(FROSTED.day, THREE.MathUtils.smoothstep(this.day, 0.25, 0.85))
+      m.emissiveIntensity = SKY_SEEN * FROSTED_LETS
+    }
+  }
+  private frosted = new Set<THREE.MeshStandardMaterial>()
 
   /** What color the light is here, for the picture to be balanced to: the lamps' that are on, and the daylight. */
   private balance(filled = this.filled()) {
@@ -774,3 +790,7 @@ const SKY_LIGHT = 7
 /** The light from all over the sky, by the time of day: next to none by night. */
 const skylight = (day: number) => 0.008 + 0.85 * day
 const SKY_SEEN = 1.5
+/** How much of the daylight on it frosted glass lets through. */
+const FROSTED_LETS = 0.7
+/** And its color, by the time of day. */
+const FROSTED = { night: new THREE.Color(0.005, 0.006, 0.009), dusk: new THREE.Color(0.42, 0.27, 0.24), day: new THREE.Color(1, 1, 1) }

@@ -949,7 +949,7 @@ export function cabinetLights(
     if (s.candela !== 0) stripLight(ctx, g, s.len, [s.x, s.y, s.z], s.axis, s.way ?? [0, -1, 0], s.candela, s.reach ?? STRIP_REACH)
   }
   for (const geo of leds.lenses ?? []) g.add(lens(ctx, geo))
-  if (leds.trims) for (const geo of leds.trims) g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#c9c7c3', metalness: 0.55, roughness: 0.5 })))
+  if (leds.trims) for (const geo of leds.trims) g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: leds.trim ?? '#c9c7c3', metalness: leds.trim ? 0 : 0.55, roughness: 0.5 })))
   for (const h of leds.halos ?? []) g.add(halo(ctx, h.geo, h.map))
   for (const p of leds.spots) spotLight(ctx, g, p.x, p.y, p.z, p.intensity, p.angle)
   return g

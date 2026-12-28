@@ -236,8 +236,8 @@ export default {
   'The panelling is an item of its own, to size and style as you like.': 'التكسية عنصر مستقل، تختار مقاسها وشكلها كما تحب.',
 
   // Buying materials
-  'Panelling on walls and headboards on it, by its look and what it’s made of. To buy: plus a tenth for cuts. The wall behind it isn’t counted with the walls.':
-    'تكسيات الحوائط وظهور الأسرّة عليها، حسب شكلها وخامتها. للشراء: مع إضافة عُشر للقص. الحائط خلفها لا يُحسب مع الحوائط.',
+  'Panelling on walls, headboards on it and plain panels over doors, by its look and what it’s made of. To buy: plus a tenth for cuts. The wall behind it isn’t counted with the walls.':
+    'تكسيات الحوائط وظهور الأسرّة عليها والألواح السادة فوق الأبواب، حسب شكلها وخامتها. للشراء: مع إضافة عُشر للقص. الحائط خلفها لا يُحسب مع الحوائط.',
   '{length} long': 'بطول {length}',
   'Ledges and top boards': 'الرفوف والألواح العلوية',
   'Furniture tops': 'أسطح الأثاث',

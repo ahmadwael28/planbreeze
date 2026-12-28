@@ -5,6 +5,7 @@
 import { washerCabinetHeight } from './cabinets'
 import { ceilingHeightAt, ceilingOver } from './lighting'
 import { fittedBuilt, FITTED } from './fitted'
+import { HEATER, heaterBottom } from './heater'
 import { PANEL } from './panelling'
 import { personSupport } from './people'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
@@ -55,6 +56,11 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
     const top = seat + (pose === 'stand' ? sym.height : pose === 'sit' ? sym.height * 0.52 : sym.width * 0.45)
     // Always over what they sit or lie on (a bed's headboard may stand higher than someone lying in it).
     return { top: on ? Math.max(top, heightsOf(on.item, floor).top + 0.5) : top, bottom: seat }
+  }
+  // (A water heater's kept clear of the ceiling.)
+  if (sym.type === HEATER) {
+    const low = heaterBottom(bottom, sym.height, ceilingHeightAt(floor, sym))
+    return { top: low + sym.height, bottom: low }
   }
   // Upper cabinets: from the lowest to the top of the highest (one at the ceiling).
   if (sym.type === 'wall-cabinet') {

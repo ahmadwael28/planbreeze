@@ -1,7 +1,7 @@
 import { t } from '@/i18n'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
-import { doorSlats, framedOver, SLATS_BESIDE, slatSideNames, slatStyle } from '@/model/doors'
+import { canPanel, doorSlats, framedOver, panelOver, SLATS_BESIDE, slatSideNames, slatStyle } from '@/model/doors'
 import type { SlatStyle } from '@/model/doors'
 import { FINISHES } from '@/model/finishes'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
@@ -45,6 +45,7 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
   const color = s?.color ?? FINISHES.slats.colors[0].hex
   const ring = 'ring-2 ring-primary ring-offset-2 ring-offset-background'
   const sides = doorSlats(sym, floor)
+  const plain = panelOver(sym)
   const stopped = sides.some((x) => x.stopped)
   const covered = sides.some((x) => x.covered)
   return (
@@ -65,7 +66,11 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
           {style === 'round'
             ? t('Fluted wood on a dark backing, beside the door from the floor and over it, up to the ceiling.')
             : style === 'over'
-              ? framedOver(sym)
+              ? plain
+                ? framedOver(sym)
+                  ? t('A plain panel over the door in its own finish, inside its frame, which goes on up to the ceiling round it.')
+                  : t('A plain panel over the door in its own finish, up to the ceiling.')
+                : framedOver(sym)
                 ? t('Wood slats over the door, inside its frame, which goes on up to the ceiling round them.')
                 : t('Fluted wood on a dark backing over the door, from its frame up to the ceiling.')
               : style === 'beside'
@@ -95,18 +100,22 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
           )}
           <Choice
             label={t('Look')}
-            value={s.look ?? 'acoustic'}
-            onChange={(v) => setSlats(sym.id, (x) => void (v === 'acoustic' ? delete x.look : (x.look = v as 'battens' | 'fluted' | 'wide' | 'fine')))}
+            value={plain ? 'plain' : !s.look || s.look === 'plain' ? 'acoustic' : s.look}
+            onChange={(v) => setSlats(sym.id, (x) => void (v === 'acoustic' ? delete x.look : (x.look = v as 'battens' | 'fluted' | 'wide' | 'fine' | 'plain')))}
             options={[
               { value: 'acoustic', label: t('Acoustic'), title: t('3 cm slats on a dark felt backing') },
               { value: 'battens', label: t('Open battens'), title: t('4 cm battens on the wall, 3 cm apart, the wall showing between them') },
               { value: 'fluted', label: t('Fluted'), title: t('Half-round flutes side by side on a board') },
               { value: 'wide', label: t('Wide slats'), title: t('6 cm slats on a dark felt backing') },
               { value: 'fine', label: t('Fine slats'), title: t('1.6 cm slats, 1 cm apart, on a dark backing') },
+              // Only over a wooden door, in its own finish.
+              ...(style === 'over' && canPanel(sym) ? [{ value: 'plain', label: t('Plain panel'), title: t('No slats: one panel in the door’s own finish') }] : []),
             ]}
           >
             <p className="text-xs text-muted-foreground">
-              {s.look === 'battens'
+              {plain
+                ? t('One flat panel like the door, a fine dark line round it. It takes the door’s finish, and moves with it.')
+                : s.look === 'battens'
                 ? t('Battens fixed to the wall with gaps between them, the wall’s own finish showing through.')
                 : s.look === 'fluted'
                   ? t('Rounded flutes side by side, no gaps, on a board in the same wood.')
@@ -118,7 +127,7 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
             </p>
           </Choice>
           <Choice
-            label={t('Slats on')}
+            label={plain ? t('Panel on') : t('Slats on')}
             value={s.side ?? 'home'}
             onChange={(v) => setSlats(sym.id, (x) => void (v === 'home' ? delete x.side : (x.side = v)))}
             options={[
@@ -127,7 +136,7 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
               { value: 'both', label: t('Both sides') },
             ]}
           />
-          <div data-field className="grid grid-cols-[104px_1fr] items-start gap-2">
+          {!plain && <div data-field className="grid grid-cols-[104px_1fr] items-start gap-2">
             <Label className="pt-1.5 font-normal text-muted-foreground">{t('Wood')}</Label>
             <div className="space-y-1.5 py-1">
               <div className="flex flex-wrap items-center gap-2" role="radiogroup" aria-label={t('Wood')}>
@@ -150,7 +159,7 @@ export function DoorSlats({ sym, floor, units }: { sym: PlanSymbol; floor: Floor
               </div>
               <KeptColors current={color} keep={color} onPick={(hex) => setSlats(sym.id, (x) => void (x.color = hex))} />
             </div>
-          </div>
+          </div>}
         </>
       )}
     </>

@@ -36,9 +36,9 @@ import { symbolPose, uid } from '@/model/project'
 import { crossings, openNow } from '@/model/curtains'
 import { FILL, itemView } from '@/model/itemView'
 import type { Reach } from '@/model/itemView'
-import { givesLight, SYMBOL_MAP } from '@/model/symbols'
+import { givesLight, SYMBOL_MAP, windowOpens } from '@/model/symbols'
 import { refsOf } from '@/model/items'
-import type { Room, Selection } from '@/model/types'
+import type { PlanSymbol, Room, Selection } from '@/model/types'
 import { currentFloor, draftFloor, useEditor, useFloor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { buildProjectGroup, modelsAhead, SLAB } from '@/three/buildScene'
@@ -151,6 +151,9 @@ function openOf(id: string) {
   return 1
 }
 
+/** Whether it opens at all: a window that's one pane with a fan in it doesn't. */
+const opensAt = (s: PlanSymbol) => !s.type.startsWith('window') || windowOpens(s)
+
 /** What Space would do to a door, curtain or blind. */
 function nearLabel(id: string, shut: boolean) {
   const type = currentFloor(useEditor.getState()).symbols.find((s) => s.id === id)?.type
@@ -199,7 +202,7 @@ function doorInReach(ctx: Ctx): string | null {
   let best: string | null = null
   let bestD = DOOR_REACH
   for (const s of floor.symbols) {
-    if (!SYMBOL_MAP.get(s.type)?.opens) continue
+    if (!SYMBOL_MAP.get(s.type)?.opens || !opensAt(s)) continue
     const p = symbolPose(s, floor.rooms)
     const dx = p.x * WORLD_SCALE - cam.x
     const dz = p.y * WORLD_SCALE - cam.z
@@ -1466,7 +1469,7 @@ export default function Viewer3D() {
     }
     // A door opens or shuts (Alt + click selects it instead); a window, once it's selected.
     const chosen = !sym?.type.startsWith('window') || (st.selection?.kind === 'symbol' && st.selection.id === sym.id)
-    if (sym && SYMBOL_MAP.get(sym.type)?.opens && chosen && !e.altKey) {
+    if (sym && SYMBOL_MAP.get(sym.type)?.opens && opensAt(sym) && chosen && !e.altKey) {
       moveDoors([sym.id], !isShut(sym.id))
       return
     }

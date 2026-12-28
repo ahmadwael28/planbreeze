@@ -17,7 +17,8 @@ import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
 import { doorwaySides, hasThreshold, thresholdOf } from '@/model/thresholds'
 import { skirtingMeshes, thresholdMeshes } from './trim'
 import type { Foot } from './trim'
-import { doorCasing, doorFit, doorSlats, HIDDEN_LEAF, SLAT_BACKING, slatLook, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
+import { HEATER, heaterBottom } from '@/model/heater'
+import { doorCasing, doorFit, doorSlats, HIDDEN_LEAF, panelOver, SLAT_BACKING, slatLook, slatsAlong, slatsOnFace, wallFaces } from '@/model/doors'
 import type { SlatSize } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
 import type { Floor, PlanSymbol, Point, Project, Room, Selection, Surface, WallSurface } from '@/model/types'
@@ -27,7 +28,7 @@ import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
 import { laid } from './surfaces'
-import { cabinetLeds, COLORS, personModel, railingModel, symbolModel, woodFinish } from './furniture'
+import { cabinetLeds, COLORS, doorFinish, personModel, railingModel, symbolModel, woodFinish } from './furniture'
 import { isKept, ModelStore } from './modelStore'
 import { personSupport } from '@/model/people'
 import type { LeafFace, Materials } from './furniture'
@@ -839,6 +840,11 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       // A door flush to the wall: its hidden frame and its leaf's two faces finished like the wall on each side. Painted
       // as the wall is (white where it isn't painted); or, integrated, clad like it: its tiles, wallpaper or paint at
       // each height, or the door's slats where it has them on that side (on the same grid as the wall's, so they run on).
+      /** A wooden door's own finish, for a plain panel over it. */
+      const doorMat = () => {
+        const { color, finish } = doorFinish(sym)
+        return mats.get(color, hl, finish)
+      }
       if (sym.wall && doorFit(sym) === 'wall') {
         const integrated = styleOf(sym) === 'integrated'
         const faces = wallFaces(sym, floor)
@@ -874,22 +880,24 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
           // Seen from outside it, left to right; just off the plate.
           const along = v3(0, 0, -lf.out)
           const at = (y: number) => v3(lf.x + lf.out * 0.02, y, lf.out < 0 ? lf.z0 : lf.z1)
-          const look = sym.slats && slatsOnFace(sym, face) ? slatLook(sym.slats) : null
+          const look = sym.slats && slatsOnFace(sym, face) ? slatLook(sym) : null
           if (look) {
             // The door's slats on it, in their look: on a backing (dark felt, or a fluted panel's board), and slats where
             // the wall's grid (across the door, seen) crosses it.
-            const woodMat = mats.get(sym.slats?.color ?? '#c09466', hl, 'wood')
+            const woodMat = panelOver(sym) ? doorMat() : mats.get(sym.slats?.color ?? '#c09466', hl, 'wood')
             const xb = lf.x + lf.out * (look.backing ? SLAT_BACKING : 0)
             if (look.backing) {
               const board = new THREE.BoxGeometry(SLAT_BACKING, lf.y1 - lf.y0, lf.z1 - lf.z0).translate((lf.x + xb) / 2, (lf.y0 + lf.y1) / 2, (lf.z0 + lf.z1) / 2)
               clad(mesh(laid([board]), look.round ? woodMat : mats.get('#1d1c1b', hl, 'matte')))
             }
+            // One plain panel, like the one over the door.
+            if (look.plain) clad(mesh(laid([new THREE.BoxGeometry(look.depth, lf.y1 - lf.y0, lf.z1 - lf.z0).translate(xb + (lf.out * look.depth) / 2, (lf.y0 + lf.y1) / 2, (lf.z0 + lf.z1) / 2)]), woodMat))
             // Where the leaf is across the door, shut: its hinge (z 0) at hx, reaching `side` (out = -side on its own room's face).
             const side = lf.face === 1 ? -lf.out : lf.out
             const hx = sym.type === 'door' || side > 0 ? -sym.width / 2 + HIDDEN_LEAF.side : sym.width / 2 - HIDDEN_LEAF.side
             const pitch = look.slat + look.gap
             const wood: THREE.BufferGeometry[] = []
-            for (let k = Math.ceil(-sym.width / 2 / pitch); k * pitch <= sym.width / 2; k++) {
+            for (let k = Math.ceil(-sym.width / 2 / pitch); !look.plain && k * pitch <= sym.width / 2; k++) {
               const z = side * (sx * k * pitch - hx)
               // Laid as on the wall (across, and out along z), turned to stand out along the leaf's x.
               if (z - look.slat / 2 >= lf.z0 && z + look.slat / 2 <= lf.z1) wood.push(slatGeo(look, 0, lf.y0, lf.y1, 0, lf.out).rotateY(Math.PI / 2).translate(xb, 0, z))
@@ -931,8 +939,12 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
             const back = look.backing ? sd.pieces.map((p) => block(p.x0, p.x1, p.bottom, p.top, wallZ, wallZ + f * SLAT_BACKING)) : []
             const z0 = wallZ + f * (look.backing ? SLAT_BACKING : 0)
             // Slats on a grid from the door's middle, so they're alike either side of it: over the door, only above it.
-            const wood = slatsAlong(sd).map(({ x, bottom, top }) => slatGeo(look, x, bottom, top, z0, f))
-            const woodMat = mats.get(sd.surface.color ?? '#c09466', hl, 'wood')
+            // Or a plain panel over it, in the door's finish, its backing a dark line all round it.
+            const line = 0.3
+            const wood = sd.panel
+              ? sd.pieces.map((p) => block(p.x0 + line, p.x1 - line, p.bottom + line, p.top - line, z0, z0 + f * look.depth))
+              : slatsAlong(sd).map(({ x, bottom, top }) => slatGeo(look, x, bottom, top, z0, f))
+            const woodMat = sd.panel ? doorMat() : mats.get(sd.surface.color ?? '#c09466', hl, 'wood')
             // The door's frame gone on up to the ceiling round them, on this face: its legs from the floor, its head
             // over the door and its top, all standing out a little further than the slats inside it.
             const fr = sd.frame
@@ -1106,6 +1118,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       if (sym.type === 'ac-split') elevation = Math.max(0, Math.min(elevation, ceilingHeightAt(floor, pose) - sym.height - 10))
       // A range hood stays under the ceiling.
       if (sym.type === 'range-hood') elevation = Math.max(0, Math.min(elevation, ceilingHeightAt(floor, pose) - sym.height))
+      if (sym.type === HEATER) elevation = heaterBottom(elevation, sym.height, ceilingHeightAt(floor, pose))
       // Niches in an alcove are built up from the floor: how high is their sill's.
       if (sym.type === 'alcove-niche') elevation = 0
       obj.position.set(pose.x, floorBase + elevation, pose.y)

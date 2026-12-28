@@ -20,7 +20,7 @@ import { LengthInput } from './LengthInput'
 import { metalSwatch, worktopSwatch } from './swatches'
 
 /** Swatches to pick one of (stones, metals), with the picked one's name under them. */
-function Swatches({ label, items, value, onChange }: { label: string; items: { id: string; name: string; background: string }[]; value: string; onChange: (id: string) => void }) {
+export function Swatches({ label, items, value, onChange }: { label: string; items: { id: string; name: string; background: string }[]; value: string; onChange: (id: string) => void }) {
   return (
     <Field label={label}>
       {(id) => (
@@ -75,7 +75,7 @@ function KindSelect<T extends string>({ label, value, kinds, onChange }: { label
 }
 
 /** Puts the same everywhere else, where there's somewhere it isn't. */
-function Everywhere({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+export function Everywhere({ children, onClick }: { children: ReactNode; onClick: () => void }) {
   return (
     <Button variant="outline" size="sm" className="h-auto min-h-8 w-full whitespace-normal" onClick={onClick}>
       {children}

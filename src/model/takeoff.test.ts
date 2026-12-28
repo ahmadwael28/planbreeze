@@ -34,6 +34,12 @@ describe('takeoff', () => {
     expect(surfaces(floorOf(rectPoints(0, 0, 300, 200)))).toEqual({ floor: 6, walls: 25, ceiling: 6 })
   })
 
+  it('leaves the walls whole behind what hangs on them in a bathroom', () => {
+    const f = floorOf(rectPoints(0, 0, 300, 200))
+    for (const type of ['wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater']) f.symbols.push({ ...newSymbol(type, 150, 20) })
+    expect(surfaces(f)).toEqual({ floor: 6, walls: 25, ceiling: 6 })
+  })
+
   it('measures an L-shaped room', () => {
     // 500 × 200 and 250 × 200 under it: 15 m², 18 m round.
     const L = [
@@ -457,6 +463,21 @@ describe('takeoff', () => {
       expect(look()).toEqual({ slats: 23468, walls: 23.11 })
       expect(look('wide')).toEqual({ slats: 23468, walls: 23.11 })
       expect(look('battens')).toEqual({ slats: 23468, walls: 23.11 + 2.3468 })
+    })
+
+    it('or a plain panel in the door’s finish, counted as joinery by what it’s made of', () => {
+      const over = (more: Partial<PlanSymbol> = {}) => {
+        const f = floorOf(rectPoints(0, 0, 300, 200))
+        f.symbols.push(door(f.rooms[0], 0, 150, { slats: { width: 0, style: 'over', look: 'plain' }, ...more }))
+        const panels = takeoff(f).filter((p) => p.what === 'Panels over doors')
+        return { slats: slatted(f, f.rooms[0]), panel: panels.reduce((a, p) => a + p.area, 0), of: [...new Set(panels.map((p) => p.stuff))], walls: surfaces(f).walls }
+      }
+      // Inside its frame, 88 × 27 = 2376 cm². It and the frame round it cover 102 × 34 = 3468 of the wall, and joinery
+      // isn't counted with the walls: 25 − 1.89 − 0.3468 = 22.7632.
+      expect(over()).toEqual({ slats: 0, panel: 2376, of: ['wood:#d6c3a5'], walls: 22.7632 })
+      // Integrated, frameless: 90 × 40 = 3600 over its opening, and its leaf clad like it on that side, 88 × 208.5 =
+      // 18348. The wall loses the opening and the panel: 25 − 1.89 − 0.36.
+      expect(over({ style: 'integrated', frame: '#6e4b33' })).toEqual({ slats: 0, panel: 21948, of: ['wood:#6e4b33'], walls: 22.75 })
     })
 
     it('stop at a niche only on the face it’s cut into', () => {

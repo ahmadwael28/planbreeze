@@ -53,6 +53,9 @@ const LISTS: Record<string, RegExp[]> = {
   'components/FittedProps.tsx': [/^ {2}\w+: \['([^']+)', '([^']+)'\],$/gm, /(?:door|drawer|open|vent): '([^']+)'/g],
   'model/spots.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
   'components/SpotProps.tsx': [/(?:round|square|framed|standard|slim|none|24|38|60|90): '([^']+)'/g],
+  'model/mirrors.ts': [/name: '([^']+)'/g],
+  'model/fittings.ts': [/name: '([^']+)'/g],
+  'components/BathProps.tsx': [/name: '([^']+)'/g, /(?:none|left|right|front): '([A-Z][^']+)'/g],
   'components/MirrorShapes.tsx': [/^ {2}\['\w+', '([^']+)'\],$/gm],
   'components/RenderDialog.tsx': [/id: '(?:draft|good|best|off|soft|strong)', name: '([^']+)'/g],
 }

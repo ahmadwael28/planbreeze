@@ -26,6 +26,7 @@ import {
   FolderOpen,
   Frame,
   Grid2x2,
+  GripHorizontal,
   Group,
   House,
   ImageIcon,
@@ -89,11 +90,15 @@ import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
 import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, WASHER_BAY, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
-import { doorFit, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
+import { doorFit, panelOver, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
 import { builtInLight } from './lightNames'
 import { toiletCabinetSummary } from '@/model/toilet'
+import { BATH_SHELF } from '@/model/bathShelf'
 import { BEDS } from '@/model/bedside'
+import { HAS_FITTINGS } from '@/model/fittings'
+import { HEATER } from '@/model/heater'
+import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
 import { DRESSING, FITTED, keepCorner, MEDIA } from '@/model/fitted'
 import { PANEL } from '@/model/panelling'
 import { ToiletCabinet } from './ToiletCabinet'
@@ -148,7 +153,8 @@ import { RoomSurfaces } from './Surfaces'
 import { HeaderAction, Inspector, Panel } from './Inspector'
 import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControls, LightSection, SwitchSection } from './LightingProps'
 import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize, MediaLines, mediaLightSummary, MediaPanels } from './FittedProps'
-import { mirrorName, MirrorShapes } from './MirrorShapes'
+import { mirrorName } from './MirrorShapes'
+import { Fittings, fittingsSaid, HeaterLitres, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowGlass, windowGlassSaid } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
 import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
@@ -1153,26 +1159,17 @@ function WasherCabinetOptions({ sym, units }: { sym: PlanSymbol; units: Units })
   )
 }
 
-const MIRROR_FRAME_COLORS: [NonNullable<PlanSymbol['mirrorFrame']> | 'none', string, string][] = [
-  ['none', 'Frameless', 'linear-gradient(135deg, #e9eef3, #b9c4cf)'],
-  ['black', 'Black', '#1f1f22'],
-  ['brass', 'Brass', 'linear-gradient(135deg, #e3c27a, #a37b2c)'],
-  ['wood', 'Wood', '#a07850'],
-  ['white', 'White', '#f4f3ef'],
-]
-
 /**
  * A bathroom vanity's options: its basins (built in, bowls on top, under the top, or of the same tiles as a tiled
  * vanity, sunk into its tiled top) and their shape, one or two (a tiled basin: one faucet or two over a trough), where a
  * single one is, a washing machine under the top at one end, how it's mounted; what's on the wall over it (a mirror
- * cabinet, a mirror in its shape and frame, or nothing) and the light there.
+ * cabinet, a mirror in its shape and frame, or nothing), how wide it is and where along it; and its towel rail.
  */
-function VanityOptions({ sym }: { sym: PlanSymbol }) {
+function VanityOptions({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; units: Units }) {
   const lay = vanitySinks(sym)
   // Built in and tiled: bowls on its stone top or sinks under it, no washing machine's bay.
   const tiled = styleOf(sym) === 'tiled'
   const above = sym.mirror ?? 'cabinet'
-  const ring = 'ring-2 ring-primary ring-offset-2 ring-offset-background'
   const basin = vanityBasin(sym)
   const tb = basin === 'tiled' ? tiledBasin(sym) : null
   const single = tb ? tb.faucets.length === 1 : lay.xs.length === 1
@@ -1313,6 +1310,7 @@ function VanityOptions({ sym }: { sym: PlanSymbol }) {
         summary={[
           t({ cabinet: 'Mirror cabinet', plain: 'Mirror', none: 'Nothing above it' }[above]),
           above === 'plain' ? t(mirrorName(sym.mirrorShape ?? 'rect')) : undefined,
+          sym.mirrorWidth !== undefined ? formatLength(mirrorPlace(sym)?.width ?? 0, units) : undefined,
         ]
           .filter(Boolean)
           .join(' · ')}
@@ -1329,11 +1327,7 @@ function VanityOptions({ sym }: { sym: PlanSymbol }) {
         />
         {above === 'plain' && (
           <>
-            <Field label={t('Shape')}>
-              {(id) => (
-                <MirrorShapes id={id} value={sym.mirrorShape ?? 'rect'} onChange={(shape) => updateSymbol(sym.id, (s) => void (shape === 'rect' ? delete s.mirrorShape : (s.mirrorShape = shape)))} />
-              )}
-            </Field>
+            <MirrorLook sym={sym} />
             <Choice
               label={t('Size')}
               value={sym.mirrorSize ?? 'standard'}
@@ -1345,30 +1339,12 @@ function VanityOptions({ sym }: { sym: PlanSymbol }) {
                 { value: 'ceiling', label: t('To ceiling'), title: t('Up to the ceiling, as wide as the vanity') },
               ]}
             />
-            <Field label={t('Frame')}>
-              {(id) => (
-                <div id={id} role="radiogroup" className="flex flex-wrap items-center gap-1.5 py-1">
-                  {MIRROR_FRAME_COLORS.map(([frame, name, look]) => {
-                    const on = (sym.mirrorFrame ?? 'none') === frame
-                    return (
-                      <button
-                        key={frame}
-                        type="button"
-                        role="radio"
-                        aria-checked={on}
-                        title={t(name)}
-                        aria-label={t(name)}
-                        onClick={() => updateSymbol(sym.id, (s) => void (frame === 'none' ? delete s.mirrorFrame : (s.mirrorFrame = frame)))}
-                        className={cn('size-6 rounded-full border shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', on && ring)}
-                        style={{ background: look }}
-                      />
-                    )
-                  })}
-                </div>
-              )}
-            </Field>
           </>
         )}
+        {above !== 'none' && <MirrorPlace sym={sym} units={units} />}
+      </Panel>
+      <Panel id="vanity-rail" icon={GripHorizontal} title={t('Towel rail')} summary={vanityRailSummary(sym)}>
+        <VanityRail sym={sym} floor={floor} units={units} />
       </Panel>
     </>
   )
@@ -2741,6 +2717,9 @@ function ItemActions() {
 }
 
 /** A switch for a light built into an item (an LED strip in a niche, lights under a cabinet…), and the light's settings when it's on. */
+/** What hangs on walls at a height that's set. */
+const HUNG_AT = new Set(['ac-split', 'towel-rail', 'towel-radiator', 'wall-cabinet', 'range-hood', WALL_MIRROR, BATH_SHELF, 'hand-spray', 'paper-holder', HEATER])
+
 function BuiltInLight({ sym, units, label }: { sym: PlanSymbol; units: Units; label: string }) {
   return (
     <>
@@ -2801,6 +2780,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const corner = sym.type === DRESSING
   const media = sym.type === MEDIA
   const spot = sym.type === 'spot'
+  const heater = sym.type === HEATER
+  const wallMirror = sym.type === WALL_MIRROR
   // One plastered in has no frame to color.
   const unframed = spot && isRecessed(sym) && spotOf(sym).rim === 'none'
   const toCeiling = upper === 'tall' || (sym.type === 'washer-cabinet' && !!sym.toCeiling) || (panelling && !!sym.toCeiling && sym.panel?.layout !== 'low')
@@ -2817,7 +2798,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           : undefined
   const dims = (
     [
-      ['width', isRound(sym.type) ? t('Diameter') : corner ? t('Drawer side') : beam || partition || media ? t('Length') : t('Width'), true],
+      ['width', isRound(sym.type) || (wallMirror && sym.mirrorShape === 'round') ? t('Diameter') : corner ? t('Drawer side') : beam || partition || media ? t('Length') : t('Width'), true],
       ['depth', isLabel ? t('Text size') : beam ? t('Width') : partition ? t('Thickness') : panelling ? t('Stands out') : corner ? t('Dressing side') : media ? t('Desk’s depth') : t('Depth'), !sym.wall && !isRound(sym.type)],
       [
         'height',
@@ -2836,6 +2817,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           (!partition || !!sym.partial) &&
           !(sym.type === 'toilet' && sym.mount === 'wall') &&
           !(sym.type === 'shower' && sym.glassToCeiling && sym.walkIn) &&
+          !(wallMirror && sym.mirrorShape === 'round') &&
           !toCeiling,
       ],
     ] as [Dim, string, boolean][]
@@ -2843,6 +2825,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const sizeSummary = [
     isLabel ? sym.label : undefined,
     sym.type === 'tv' ? `${tvInches(sym.width)}″` : undefined,
+    heater ? heaterSaid(sym) : undefined,
     spot ? spotSizeSummary(sym, units) : dims.map(([d]) => formatLength(sym[d], units)).join(' × '),
     def?.fullHeight ? t('floor to ceiling') : undefined,
     toCeiling ? t('up to the ceiling') : undefined,
@@ -3029,6 +3012,18 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
+  if (sym.type === BATH_SHELF) {
+    options.push({
+      key: 'things',
+      said: sym.towel !== false ? t('Towels and bottles') : t('Empty'),
+      node: (
+        <label className="flex items-center justify-between gap-2 text-sm">
+          <span>{t('Towels and bottles on it')}</span>
+          <Switch size="sm" checked={sym.towel !== false} onCheckedChange={(on) => updateSymbol(sym.id, (s) => void (on ? delete s.towel : (s.towel = false)))} />
+        </label>
+      ),
+    })
+  }
   if (sym.type === 'dressing-table') {
     options.push({
       key: 'stool',
@@ -3076,6 +3071,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
+  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'glass', said: windowGlassSaid(sym), node: <WindowGlass sym={sym} /> })
   if (sym.type === 'shower-bench' && styleOf(sym) !== 'fold-down') {
     options.push({
       key: 'base',
@@ -3117,17 +3113,20 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   }
 
   // Its look: its style, its finish (frame), its worktop or stone top.
-  const look = panelling || fitted || !!STYLES[sym.type] || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam
+  const look = panelling || fitted || !!STYLES[sym.type] || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam || wallMirror || HAS_FITTINGS.has(sym.type)
   // A beam: finished like the walls round it (their tiles) or plain like the ceiling, as chosen or by itself.
   const beamClad = beam ? (beamFinish(sym, floor) ? 'walls' : 'ceiling') : undefined
-  // A door flush to the wall is finished like it, in no finish of its own.
-  const hiddenDoor = WOOD_DOORS.has(sym.type) && doorFit(sym) === 'wall'
+  // A door flush to the wall is finished like it, in no finish of its own (unless it's clad like the panel over it).
+  const frameless = WOOD_DOORS.has(sym.type) && doorFit(sym) === 'wall'
+  const hiddenDoor = frameless && !panelOver(sym)
   const lookSummary = [
     panelling ? panelLookSummary(sym) : fitted ? fittedLookSummary(sym) : undefined,
     STYLES[sym.type] && !spot ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
     hiddenDoor ? t('finished like the wall') : def?.frames && !unframed ? t(frameOf(sym)?.name ?? '') : undefined,
     spot ? t('{color} inside', { color: t(SPOT_INSIDES.find((c) => c.hex === insideOf(sym, frameOf(sym)?.hex ?? ''))?.name ?? 'Custom') }) : undefined,
-    sym.casing && !hiddenDoor ? t('White frame') : undefined,
+    sym.casing && !frameless ? t('White frame') : undefined,
+    wallMirror ? [t(mirrorName(sym.mirrorShape ?? 'rect')), mirrorFrameName(sym)].join(' · ') : undefined,
+    fittingsSaid(sym),
     hasWorktop(sym) ? t(worktopOf(sym).name) : undefined,
     sym.type === 'nightstand' ? nightLookSummary(sym) : BEDS.has(sym.type) ? bedLookSummary(sym) : undefined,
     beamClad === 'walls' ? t('Like the walls') : beamClad === 'ceiling' ? t('Like the ceiling') : undefined,
@@ -3137,7 +3136,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
 
   // Its light: a fixture's, a switch's wiring, or the light built into it.
   const vanity = sym.type === 'bath-vanity'
-  const lightLabel = vanity || panelling || media ? undefined : builtInLight(sym)
+  const lightLabel = vanity || panelling || media || wallMirror ? undefined : builtInLight(sym)
   // Which switches turn it on, or that none does.
   const wired = givesLight(sym) ? switchesFor(floor, sym.id) : []
   const lit = [lightSummary(sym), wired.length ? wired.map((s) => s.label || t('Switch')).join(', ') : t('no switch')].join(' · ')
@@ -3166,6 +3165,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           )}
           {sym.type === 'tv' && <TvSize sym={sym} />}
           {spot && <SpotSize sym={sym} units={units} />}
+          {heater && <HeaterLitres sym={sym} />}
           {dims.map(([dim, label]) => {
             const rule = sizeRule(sym, dim)
             return (
@@ -3371,14 +3371,14 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           </label>
         </Panel>
       )}
-      {vanity && <VanityOptions sym={sym} />}
+      {vanity && <VanityOptions sym={sym} floor={floor} units={units} />}
       {hasThreshold(sym) && sym.wall && (
         <Panel id="door-threshold" icon={Rows2} title={t('Threshold')} summary={thresholdSummary(sym, floor, units)}>
           <ThresholdSection sym={sym} units={units} />
         </Panel>
       )}
       {SLATTED_DOORS.has(sym.type) && sym.wall && (
-        <Panel id="door-slats" icon={Columns4} title={t('Wood slats')} summary={slatsSummary(sym, floor, units)}>
+        <Panel id="door-slats" icon={Columns4} title={panelOver(sym) ? t('Panel over it') : t('Wood slats')} summary={slatsSummary(sym, floor, units)}>
           <DoorSlats sym={sym} floor={floor} units={units} />
         </Panel>
       )}
@@ -3485,8 +3485,10 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
             </p>
           )}
           {def?.frames && !hiddenDoor && !unframed && <FramePicker sym={sym} frames={def.frames} label={def.frameLabel && t(def.frameLabel)} />}
+          {wallMirror && <MirrorLook sym={sym} />}
+          {HAS_FITTINGS.has(sym.type) && <Fittings sym={sym} floor={floor} />}
           {spot && <SpotInside sym={sym} />}
-          {(WOOD_DOORS.has(sym.type) || sym.type === 'door-pocket') && !hiddenDoor && (
+          {(WOOD_DOORS.has(sym.type) || sym.type === 'door-pocket') && !frameless && (
             <Choice
               label={t('Its frame')}
               value={sym.casing ? 'white' : 'door'}
@@ -3558,6 +3560,11 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           {sym.led && <LightSection sym={sym} units={units} />}
         </Panel>
       )}
+      {wallMirror && (
+        <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={sym.led ? [wallMirrorLit(sym), lit].join(' · ') : t('Off')}>
+          <WallMirrorLight sym={sym} units={units} />
+        </Panel>
+      )}
       {vanity && (
         <Panel id="light" icon={Lightbulb} title={tc('section', 'Light')} summary={sym.led ? [vanityLit(sym), lit].join(' · ') : t('Off')}>
           <VanityLights sym={sym} units={units} />
@@ -3571,11 +3578,12 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           </Field>
         )}
         {/* (A cabinet alone at the ceiling hangs from it.) */}
-        {def?.elevation !== undefined && !def.fixture && (!def.wallMount || ['ac-split', 'towel-rail', 'towel-radiator', 'wall-cabinet', 'range-hood'].includes(sym.type)) && upper !== 'top' && (
+        {def?.elevation !== undefined && !def.fixture && (!def.wallMount || HUNG_AT.has(sym.type)) && upper !== 'top' && (
           <Field label={t('Above the floor')}>
             {(id) => <LengthInput id={id} value={sym.elevation ?? def.elevation ?? 0} units={units} min={0} onChange={(v) => updateSymbol(sym.id, (s) => void (s.elevation = v))} />}
           </Field>
         )}
+        {heater && <HeaterUnderCeiling sym={sym} floor={floor} units={units} />}
         {sym.wall && (
           <div className="flex items-center justify-between gap-2 rounded-lg bg-primary/10 px-3 py-2 text-sm">
             <span>{t('In wall {n} of {room}', { n: sym.wall.edge + 1, room: wallRoom?.name ?? t('the room') })}</span>

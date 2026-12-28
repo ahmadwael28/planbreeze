@@ -203,7 +203,8 @@ export interface BedOptions {
   frame?: Stuff
 }
 
-export type MirrorShape = 'rect' | 'rounded' | 'round' | 'oval' | 'arch' | 'pill'
+/** (`cut`: a rectangle with its corners cut off.) */
+export type MirrorShape = 'rect' | 'rounded' | 'cut' | 'round' | 'oval' | 'arch' | 'pill'
 
 /** A photo the user added, to show a real tile, plank or wallpaper. */
 export interface ProjectImage {
@@ -472,6 +473,9 @@ export interface PlanSymbol {
   glassToCeiling?: boolean
   /** Walk-in showers: a bar holding their glass panel, from its free top corner across to the wall or up to the ceiling. */
   brace?: 'wall' | 'ceiling'
+  /** Windows: an extractor fan in the pane at this end (as seen from inside), which doesn't open; and frosted glass. */
+  fan?: 'left' | 'right'
+  frosted?: boolean
   /** Showers and wardrobes: hinged or sliding doors (each has its default). */
   doors?: 'hinged' | 'sliding'
   /** Wardrobes and cabinets: glass doors. */
@@ -596,8 +600,10 @@ export interface PlanSymbol {
   raised?: boolean
   /** Washer cabinets: louvred doors, letting the air through. */
   louvred?: boolean
-  /** Towel rails: with a towel on them (unless false). */
+  /** Towel rails: with a towel on them (unless false). Bathroom shelf cabinets: towels and bottles on their shelves (unless false). */
   towel?: boolean
+  /** Bathroom vanities: a towel rail on one of their sides, or along their front, with a towel on it unless that's false (see vanityRail). */
+  towelRail?: { on: 'left' | 'right' | 'front'; towel?: false }
   /**
    * Shower niches: a glass shelf across the middle. Walls standing on their own, lower than the ceiling: a stone shelf
    * on top, as a wall-hung toilet's box has (as high as its, at half height). Alcove niches: a glass shelf in each.
@@ -639,14 +645,14 @@ export interface PlanSymbol {
   sinkAt?: 'left' | 'right'
   /** Bathroom vanities: a washing machine under the top at this end (as seen from the front). */
   washer?: 'left' | 'right'
-  /** A vanity's mirror: its shape (a rectangle if left out). */
+  /** A vanity's mirror, and one hung by itself: its shape (a rectangle if left out). */
   mirrorShape?: MirrorShape
-  /** A vanity's mirror: a frame round it (frameless if left out). */
+  /** A vanity's mirror, and one hung by itself: a frame round it (frameless if left out). */
   mirrorFrame?: 'black' | 'brass' | 'wood' | 'white'
   /**
    * A vanity's mirror light (with `led`): behind it (a halo on the wall), in its glass (a glowing band), or a bar over it;
    * under a mirror cabinet, or behind it. Behind a mirror, under a cabinet, if left out; `none`: only the light under the
-   * vanity itself (`underLight`) is on.
+   * vanity itself (`underLight`) is on. A mirror hung by itself: behind it (if left out), or in its glass, along its edge.
    */
   mirrorLight?: 'back' | 'front' | 'bar' | 'under' | 'none'
   /** Bathroom vanities (with `led`): an LED strip under the unit, washing the floor and the wall below it. */
@@ -656,13 +662,23 @@ export interface PlanSymbol {
    * to the ceiling from there (as wide as the vanity).
    */
   mirrorSize?: 'big' | 'tall' | 'ceiling'
+  /** A vanity's mirror (each of them) or mirror cabinet: how wide it is (cm), by itself if left out. */
+  mirrorWidth?: number
+  /**
+   * A vanity's mirror or mirror cabinet: how far it's been moved along the wall from where it goes by itself, over the
+   * sink (cm, to the right as seen from the front), as far as the vanity's ends (see mirrorsOver).
+   */
+  mirrorShift?: number
+  /** What faucets, shower fittings, towel rails and so on are made of: chrome if left out (see model/fittings). */
+  fittings?: 'black' | 'steel' | 'brass'
   /**
    * Doors: wood slats round them on the wall, `width` beside them each side and over them up to the ceiling (or only
    * over them, `width` past them; only beside them; or over the whole wall, round what's in it); on the face of the wall
    * in the room they're in (`side` left out), the other room's, or both; their wood (a slats color); how they look (on a
-   * dark felt if left out; open battens, fluted, wide or fine: see SLAT_LOOKS).
+   * dark felt if left out; open battens, fluted, wide or fine: see SLAT_LOOKS). Or, only over a wooden door, a plain panel
+   * in the door's own finish instead of slats (`plain`: see panelOver).
    */
-  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' | 'fine' }
+  slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' | 'fine' | 'plain' }
   /** Built-in furniture: what it's made of and how its fronts look (see model/joinery). */
   joinery?: Joinery
   /** A corner dressing table's, and a TV unit with a desk's, own choices (see model/fitted). */

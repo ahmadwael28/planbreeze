@@ -79,6 +79,11 @@ const RULES: Record<string, Rules> = {
   'shower-niche': { width: [15, 150], height: [20, 150] },
   'wall-niche': { width: [15, 300], height: [20, 250] },
   'towel-rail': { width: [30, 120], depth: [6, 15], height: [3, 10] },
+  'wall-mirror': { width: [20, 300], depth: 'fixed', height: [20, 300] },
+  'bath-shelf': { width: [20, 90], depth: [15, 35], height: [40, 220] },
+  'hand-spray': { width: [10, 30], depth: [7, 15], height: [30, 80] },
+  'paper-holder': { width: [15, 40], depth: [9, 16], height: [11, 20] },
+  'water-heater': { width: [30, 60], depth: [30, 62], height: [40, 140] },
   'towel-radiator': { width: [35, 80], depth: [6, 15], height: [50, 180] },
   'wall-cabinet': { width: [30, 150], depth: [25, 45], height: [30, 110] },
   // Into a corner: along each wall.
@@ -148,8 +153,9 @@ const round1 = (v: number) => Math.round(v * 10) / 10
  */
 export function resized(sym: PlanSymbol, size: Partial<Record<Dim, number>>): Pick<PlanSymbol, Dim | 'modules'> {
   let { width = sym.width, depth = sym.depth } = size
-  const { height = sym.height } = size
+  let { height = sym.height } = size
   if (sym.type === 'spot') ({ width, depth } = spotStretched(sym, width, depth))
+  const round = sym.type === 'wall-mirror' && sym.mirrorShape === 'round'
   if (isRound(sym.type)) {
     const d = Math.abs(width - sym.width) >= Math.abs(depth - sym.depth) ? width : depth
     width = depth = d
@@ -158,6 +164,8 @@ export function resized(sym: PlanSymbol, size: Partial<Record<Dim, number>>): Pi
     const r = sizeRule(sym, dim)
     return r ? Math.min(r.max, Math.max(r.min, v)) : v
   }
+  // (A round mirror's as high as it's wide, following whichever's changed.)
+  if (round) width = height = Math.abs(width - sym.width) >= Math.abs(height - sym.height) ? width : height
   width = fit('width', width)
   depth = isRound(sym.type) ? width : fit('depth', depth)
   const out: Pick<PlanSymbol, Dim | 'modules'> = { width, depth, height: fit('height', height) }

@@ -50,7 +50,7 @@ import type { SkirtingLook } from './skirting'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
 import { doorwayDepth, doorwaySides, hasThreshold, thresholdOf, thresholdStone } from './thresholds'
 import { vanityBasin } from './vanity'
-import { doorFit, doorSlats, HIDDEN_LEAF, hiddenLeaf, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
+import { doorFit, doorSlats, doorStuff, HIDDEN_LEAF, hiddenLeaf, panelOver, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
 import { bedsideOf } from './bedside'
 import { areaOf, fittedBuilt } from './fitted'
 import { panelBuilt, partRelief } from './panelling'
@@ -468,8 +468,13 @@ const doorSlatsRule: Rule = (sym, ctx) => {
     const behind = { ...part, what: 'Hidden behind what’s built' }
     const wall = wallOf(side.room, side.edge)
     // (Open battens leave the wall's finish showing between them.)
+    // A plain panel over the door, in its own finish, is joinery: by what it's made of.
+    if (side.panel) {
+      const area = side.pieces.reduce((a, p) => a + (p.x1 - p.x0) * (p.top - p.bottom), 0)
+      if (area > 0.5) ctx.out.push({ ...part, what: 'Panels over doors', place: 'panel', look: 'panels', stuff: side.panel, area })
+    }
     for (const [p, s, sign] of [
-      [part, side.surface, 1],
+      ...(side.panel ? [] : [[part, side.surface, 1] as const]),
       ...(side.look.backing ? [[behind, wall, -1] as const] : []),
     ] as const) {
       for (const { x0, x1, bottom, top } of side.pieces) clad(ctx, p, s, x1 - x0, bottom, top, sign)
@@ -501,10 +506,13 @@ function hiddenLeaves(sym: PlanSymbol, ctx: Ctx) {
     if (!integrated) {
       const paint = wallBands(wall, ctx.H).find((b) => b.surface.finish === 'paint')?.surface as WallSurface | undefined
       clad(ctx, part, paint ?? PLAIN_WALL, leaf.w, y0, y1)
+    } else if (sym.slats && slatsOnFace(sym, f.face) && panelOver(sym)) {
+      // (All in the door's own finish, the leaf like the panel over it.)
+      ctx.out.push({ ...part, what: 'Panels over doors', place: 'panel', look: 'panels', stuff: doorStuff(sym), area: leaf.w * (y1 - y0) })
     } else if (sym.slats && slatsOnFace(sym, f.face)) {
-      clad(ctx, { ...part, what: 'Wood slats round doors' }, slatSurface(sym.slats), leaf.w, y0, y1)
+      clad(ctx, { ...part, what: 'Wood slats round doors' }, slatSurface(sym), leaf.w, y0, y1)
       // Open battens on it: the wall's finish between them, too.
-      if (!slatLook(sym.slats).backing) clad(ctx, part, wall, leaf.w, y0, y1)
+      if (!slatLook(sym).backing) clad(ctx, part, wall, leaf.w, y0, y1)
     } else clad(ctx, part, wall, leaf.w, y0, y1)
   }
 }
@@ -822,6 +830,8 @@ const RULES: Record<string, Rule> = {
   // In a wall: windows' and open doorways' reveals, niches' linings.
   window: reveals,
   'window-wide': reveals,
+  // (A window, placed.)
+  'window-bath': reveals,
   opening: reveals,
   'shower-niche': niche,
   'wall-niche': niche,
@@ -880,6 +890,8 @@ const UNTOUCHED = new Set([
   'bed-double', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant',
+  // (Hung on a wall that's finished behind them, as nobody tiles round a mirror or a heater.)
+  'wall-mirror', 'bath-shelf', 'hand-spray', 'paper-holder', 'water-heater',
   'ac-split', 'ac-floor', 'ac-outdoor',
   'outlet', 'switch', 'light', 'led-profile',
   // (Their holes in the ceiling are too small to take off it, as nobody buys less paint or board for them.)

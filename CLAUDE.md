@@ -49,6 +49,15 @@ A spotlight (`model/spots.ts`) goes by the hole it needs in the ceiling, as they
 - **Its parts are too small to change the light** (`userData.small`): they're drawn, and left out of the light's copy.
 - **All of a fixture is in the shade** (`receiveShadow`, set by `buildFixture`): without it, the sun shines on it through the roof.
 
+## Bathrooms, and the panel over a door
+
+- **Mirrors** (`model/mirrors.ts`): the one on the wall by itself (`wall-mirror`) and the one over a vanity have the same shapes (`MirrorShape`), frames (`MIRROR_FRAMES`) and lights. A vanity's is where `vanityMirrors` says, in the plan and in 3D; `mirrorWidth` and `mirrorShift` are changed through `widenMirror` and `moveMirror` only, which keep it over the vanity and at the end it was put.
+- **Fittings** (`model/fittings.ts`): what's in `HAS_FITTINGS` has its taps, rails and handles in one metal, chrome being the usual and left out of the item. In 3D that's `k.fit()`, or `k.fit(usual)` for what's usually another metal (a vanity's handles): never `k.q` with a chrome of its own. A new item with metal fittings goes in `HAS_FITTINGS` and gets the setting, with its "same all over the floor" button, by itself.
+- **A towel rail** is `railOf` (`furniture.ts`) wherever it is. A vanity's (`towelRail`) is part of the vanity: `vanityRail` says where, for the plan and for 3D.
+- **The shelf cabinet's** open shelves and door are worked out in `bathShelf`, **the water heater's** sizes by its litres in `HEATERS`; `heaterBottom` keeps it clear of the ceiling, gypsum included.
+- **Frosted glass is nearly solid, and glows with the daylight behind it** (`Materials.frosted`, `Stage.frost`): see-through, it would show the sky, far brighter than any room. `userData.gives` is how much more of that light it gives the room than is seen. The pane with the extractor fan (`fan`) never opens.
+- **A plain panel over a door** is a look of `slats` (`look: 'plain'`), not an item: `panelOver` says if a door has one, `canPanel` if it can. It goes by the door's own finish (`doorStuff`), so what asks for a door's slats hands over the whole door (`slatLook(sym)`, `slatSurface(sym)`). The takeoff counts it with the panelling.
+
 ## Lengths and room shapes
 
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.
