@@ -118,7 +118,7 @@ const STEPS: Step[] = [
     target: 'view-mode',
     side: 'bottom',
     title: '2D and 3D',
-    body: 'See your plan built in 3D at any time, with its finishes, furniture and lights. Let’s have a look.',
+    body: 'See your plan built in 3D at any time, with its finishes, furniture and lights. Pick something on the plan first, and 3D takes you to it. Let’s have a look.',
   },
   {
     target: 'lights3d',
@@ -131,7 +131,7 @@ const STEPS: Step[] = [
     target: 'viewpoints',
     side: 'top',
     title: 'Viewpoints',
-    body: 'Fly from room to room, and save views of your own with the bookmark button.',
+    body: 'Go from room to room with the arrows, see each from another angle, or open the list for all of them. You can save views of your own there too.',
     optional: true,
   },
   {

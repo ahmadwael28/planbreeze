@@ -16,6 +16,8 @@ interface UiState {
   importTarget: ImportTarget | null
   /** What the 3D viewer should go to as soon as it's ready: a viewpoint (`saved:<view id>`, `room:<room id>`), or where an item's seen well from (`item:<its id>`). */
   pendingView: string | null
+  /** Go there only if it isn't in the picture already, with the same thing picked as when 3D was left. */
+  pendingIfUnseen: boolean
   /** Library categories the user has folded away (all open by default). */
   libraryCollapsed: string[]
   /** The side panel: shown or not, and its tab. */
@@ -37,7 +39,7 @@ interface UiState {
   openShare: (open: boolean) => void
   openRender: (open: boolean) => void
   openImport: (target: ImportTarget | null) => void
-  setPendingView: (id: string | null) => void
+  setPendingView: (id: string | null, ifUnseen?: boolean) => void
   setLibraryCollapsed: (cats: string[]) => void
   setSidebarOpen: (open: boolean) => void
   setSidebarTab: (tab: SidebarTab) => void
@@ -57,6 +59,7 @@ export const useUi = create<UiState>((set) => ({
   renderOpen: false,
   importTarget: null,
   pendingView: null,
+  pendingIfUnseen: false,
   libraryCollapsed: [],
   // Open from the start only where it sits beside the plan; elsewhere it'd cover it.
   sidebarOpen: getLayout().panel === 'docked',
@@ -72,7 +75,7 @@ export const useUi = create<UiState>((set) => ({
   openShare: (shareOpen) => set({ shareOpen }),
   openRender: (renderOpen) => set({ renderOpen }),
   openImport: (importTarget) => set({ importTarget }),
-  setPendingView: (pendingView) => set({ pendingView }),
+  setPendingView: (pendingView, pendingIfUnseen = false) => set({ pendingView, pendingIfUnseen }),
   setLibraryCollapsed: (libraryCollapsed) => set({ libraryCollapsed }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setSidebarTab: (sidebarTab) => set({ sidebarTab }),

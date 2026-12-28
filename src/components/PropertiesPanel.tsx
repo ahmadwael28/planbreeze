@@ -143,7 +143,6 @@ import { BACK_TO_WALL, backToNearestWall, pushedTo, sideGaps } from '@/model/mag
 import { isRound, resized, sizeRule } from '@/model/sizes'
 import type { Dim } from '@/model/sizes'
 import { useUi } from '@/store/ui'
-import { viewIn3D } from '@/utils/view3d'
 import { LengthInput, NumberInput, TextInput } from './LengthInput'
 import { RoomSurfaces } from './Surfaces'
 import { HeaderAction, Inspector, Panel } from './Inspector'
@@ -452,7 +451,6 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
       icon={House}
       title={room.name || t('Room')}
       kind={<Badge variant="secondary">{room.kind ? t(OUTDOOR[room.kind].name) : t('Room')}</Badge>}
-      view3d={viewIn3D}
       actions={<ItemActions />}
     >
       <Panel id="room" icon={House} title={room.kind ? t(OUTDOOR[room.kind].name) : t('Room')} summary={[use ? t(use.name) : undefined, formatArea(a, units)].filter(Boolean).join(' · ')} open>
@@ -748,7 +746,6 @@ function CoveProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       item={sym.id}
       icon={Lightbulb}
       title={gap ? t('Shadow gap light') : groove ? t('Curtain pocket light') : t('Cove / hidden light')}
-      view3d={viewIn3D}
       kind={room && <Badge variant="secondary">{room.name}</Badge>}
       actions={
         <HeaderAction label={t('Delete')} onClick={deleteSelection} danger>
@@ -2574,7 +2571,6 @@ function ViewProps({ view, units }: { view: SavedView; units: Units }) {
       icon={Video}
       title={view.name}
       kind={<Badge variant="secondary">{t('Saved 3D view')}</Badge>}
-      view3d={viewIn3D}
       actions={
         <HeaderAction label={t('Delete')} onClick={deleteSelection} danger>
           <Trash2 />
@@ -3156,7 +3152,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     .join(' · ')
 
   return (
-    <Inspector item={sym.id} title={t(def?.name ?? sym.type)} kind={def && <Badge variant="secondary">{t(def.category)}</Badge>} view3d={isLabel ? undefined : viewIn3D} actions={<ItemActions />}>
+    <Inspector item={sym.id} title={t(def?.name ?? sym.type)} kind={def && <Badge variant="secondary">{t(def.category)}</Badge>} actions={<ItemActions />}>
       {sym.type === 'person' ? (
         <Panel id="person" icon={PersonStanding} title={t('Person')} summary={`${formatLength(sym.height, units)} · ${t(POSE_NAMES[sym.pose ?? 'stand'])}`} open>
           <PersonControls sym={sym} units={units} />

@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
-import { useEffect, useRef, useState } from 'react'
-import { Bookmark, BookmarkPlus, Camera, ChevronLeft, ChevronRight, Crosshair, MoreHorizontal, Pause, Pencil, Play, Trash2, X } from 'lucide-react'
+import { useState } from 'react'
+import { Bookmark, BookmarkPlus, Camera, ChevronLeft, ChevronRight, ChevronUp, Crosshair, MoreHorizontal, Pause, Pencil, Play, SwitchCamera, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -11,13 +11,15 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { useWhere } from '@/three/viewpoints'
 import type { Viewpoint } from '@/three/viewpoints'
 
 /**
- * Clickable markers drawn over the 3D view. The viewer positions them every frame (and hides the
- * ones behind walls or behind the camera) through the elements passed to `register`.
+ * From a viewpoint outside, a marker over each room and saved view, to go there. The viewer positions them every frame
+ * (and hides the ones behind the camera) through the elements passed to `register`.
  */
 export function ViewpointMarkers({
   points,
@@ -28,35 +30,31 @@ export function ViewpointMarkers({
   onGo: (id: string) => void
   register: (id: string, el: HTMLElement | null) => void
 }) {
+  const at = useWhere((s) => s.id)
+  if (points.find((p) => p.id === at)?.kind !== 'outside') return null
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
-      {points.map((vp) => (
-        <button
-          key={vp.id}
-          ref={(el) => {
-            register(vp.id, el)
-          }}
-          onClick={() => onGo(vp.id)}
-          aria-label={t('Go to {place}', { place: vp.label })}
-          style={{ visibility: 'hidden' }}
-          className="group pointer-events-auto absolute top-0 left-0 flex flex-col items-center gap-1 rounded-full outline-none"
-        >
-          <span className="grid size-10 place-items-center rounded-full border-2 border-white bg-primary text-primary-foreground shadow-lg ring-4 ring-primary/25 transition-transform group-hover:scale-110 group-focus-visible:ring-ring">
-            {vp.kind === 'room' ? (
-              <Camera className="size-4.5" />
-            ) : vp.kind === 'saved' ? (
-              <Bookmark className="size-4.5" />
-            ) : (
-              <span className="text-lg leading-none">{vp.arrow}</span>
-            )}
-          </span>
-          {vp.kind !== 'outside' && (
-            <span className="rounded-full bg-background/90 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-foreground shadow">
+      {points.map((vp) =>
+        vp.kind === 'outside' ? null : (
+          <button
+            key={vp.id}
+            ref={(el) => {
+              register(vp.id, el)
+            }}
+            onClick={() => onGo(vp.id)}
+            aria-label={t('Go to {place}', { place: vp.label })}
+            style={{ visibility: 'hidden' }}
+            className="group pointer-events-auto absolute top-0 left-0 flex max-w-36 items-center gap-1.5 rounded-full border bg-background/90 py-1 ps-1 pe-2.5 text-foreground shadow-md backdrop-blur outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground transition-transform group-hover:scale-110">
+              {vp.kind === 'room' ? <Camera className="size-3.5" /> : <Bookmark className="size-3.5" />}
+            </span>
+            <span dir="auto" className="truncate text-xs font-medium">
               {vp.label}
             </span>
-          )}
-        </button>
-      ))}
+          </button>
+        ),
+      )}
     </div>
   )
 }
@@ -69,165 +67,181 @@ export interface SavedViewActions {
   onDelete: (savedId: string) => void
 }
 
-/** Room names, saved views and outside corners to jump between, with previous / next, save, an automatic tour and exit. */
+const heading = 'mb-1.5 text-xs font-medium text-muted-foreground'
+
+/**
+ * Where the camera is, and everywhere else it can go: a small bar that's always the same size and in the same place, so
+ * its arrows can be tapped again and again. Its name opens the list of rooms, saved views and sides of the home.
+ */
 export function ViewpointBar({
   points,
-  active,
   playing,
   onGo,
   onStep,
+  onAngle,
   onTogglePlay,
-  onExit,
   saved: actions,
+  className,
 }: {
   points: Viewpoint[]
-  active: string | null
   playing: boolean
   onGo: (id: string) => void
   onStep: (dir: 1 | -1) => void
+  /** See the room from elsewhere in it. */
+  onAngle: () => void
   onTogglePlay: () => void
-  onExit: () => void
   saved: SavedViewActions
+  className?: string
 }) {
   const rooms = points.filter((p) => p.kind === 'room')
   const saved = points.filter((p) => p.kind === 'saved')
   const outside = points.filter((p) => p.kind === 'outside')
-  const listRef = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
   const [renaming, setRenaming] = useState<Viewpoint | null>(null)
+  const at = useWhere((s) => s.id)
+  const inRoom = useWhere((s) => !!s.room)
+  const here = points.find((p) => p.id === at)
+  const go = (id: string) => {
+    setOpen(false)
+    onGo(id)
+  }
 
-  // Keep the current place in view when the list scrolls (narrow screens).
-  useEffect(() => {
-    listRef.current?.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
-  }, [active])
+  const tip = (label: string, button: React.ReactElement) => (
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  )
+  const round = 'shrink-0 rounded-full'
 
   return (
-    <div
-      role="toolbar"
-      aria-label={t('Viewpoints')}
-      className="absolute bottom-16 left-1/2 z-10 flex max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-1 rounded-full border bg-background/95 p-1 shadow-lg backdrop-blur"
-    >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon" className="shrink-0 rounded-full" onClick={() => onStep(-1)} aria-label={t('Previous viewpoint')}>
-            <ChevronLeft />
+    <div role="toolbar" aria-label={t('Viewpoints')} data-tour="viewpoints" className={cn('flex items-center rounded-full border bg-background/95 p-1 shadow-lg backdrop-blur', className)}>
+      {tip(
+        t('Previous (Page Up)'),
+        <Button variant="ghost" size="icon" className={round} onClick={() => onStep(-1)} aria-label={t('Previous viewpoint')}>
+          <ChevronLeft className="rtl-flip" />
+        </Button>,
+      )}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button variant="ghost" className="w-[calc(100vw-12.5rem)] max-w-44 gap-1.5 rounded-full px-2" data-sheet={t('Viewpoints')} aria-label={here ? t('Viewpoints: {place}', { place: here.label }) : t('Viewpoints')}>
+            {here?.kind === 'saved' ? <Bookmark className="text-primary" /> : <Camera className="text-primary" />}
+            <span dir="auto" className="min-w-0 truncate">
+              {!here ? t('Viewpoints') : here.kind === 'outside' ? `${t('Outside')} ${here.arrow}` : here.label}
+            </span>
+            <ChevronUp className={cn('text-muted-foreground transition-transform', open && 'rotate-180')} />
           </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('Previous (Page Up)')}</TooltipContent>
-      </Tooltip>
-      <div ref={listRef} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-        {rooms.map((vp) => (
-          <Button
-            key={vp.id}
-            variant={vp.id === active ? 'default' : 'ghost'}
-            className="shrink-0 rounded-full"
-            aria-pressed={vp.id === active}
-            onClick={() => onGo(vp.id)}
-          >
-            {vp.label}
-          </Button>
-        ))}
-        {saved.length > 0 && (
-          <div className={cn('flex shrink-0 items-center gap-1', rooms.length > 0 && 'ml-1 border-l pl-2')}>
-            {saved.map((vp) => {
-              const on = vp.id === active
-              return (
-                <div key={vp.id} className="flex shrink-0 items-center">
-                  <Button
-                    variant={on ? 'default' : 'ghost'}
-                    className={cn('rounded-full', on && 'rounded-r-none pr-2')}
-                    aria-pressed={on}
-                    onClick={() => onGo(vp.id)}
-                  >
-                    <Bookmark /> {vp.label}
+        </PopoverTrigger>
+        <PopoverContent side="top" align="center" sideOffset={10} collisionPadding={12} className="flex max-h-[min(30rem,60dvh)] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-0 p-0">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+            {rooms.length > 0 && (
+              <div className="grid grid-cols-2 gap-1">
+                {rooms.map((vp) => (
+                  <Button key={vp.id} variant={vp.id === at ? 'default' : 'secondary'} className="min-w-0 justify-start px-2.5" aria-pressed={vp.id === at} onClick={() => go(vp.id)}>
+                    <span dir="auto" className="truncate">
+                      {vp.label}
+                    </span>
                   </Button>
-                  {on && (
+                ))}
+              </div>
+            )}
+            {outside.length > 0 && (
+              <div>
+                <div className={heading}>{t('Outside')}</div>
+                {/* (The corners of the plan they're at: the same way round in Arabic.) */}
+                <div dir="ltr" className="grid grid-cols-4 gap-1">
+                  {outside.map((vp) => (
+                    <Button key={vp.id} variant={vp.id === at ? 'default' : 'secondary'} className="text-lg" aria-pressed={vp.id === at} aria-label={vp.label} title={vp.label} onClick={() => go(vp.id)}>
+                      {vp.arrow}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {saved.length > 0 && (
+              <div>
+                <div className={heading}>{t('Saved views')}</div>
+                {saved.map((vp) => (
+                  <div key={vp.id} className="flex items-center gap-1">
+                    <Button variant={vp.id === at ? 'default' : 'ghost'} className="min-w-0 flex-1 justify-start px-2.5" aria-pressed={vp.id === at} onClick={() => go(vp.id)}>
+                      <Bookmark />
+                      <span dir="auto" className="truncate">
+                        {vp.label}
+                      </span>
+                    </Button>
                     <DropdownMenu modal={false}>
                       <DropdownMenuTrigger asChild>
-                        <Button size="icon" className="rounded-l-none rounded-r-full border-l border-primary-foreground/25" aria-label={t('Options for {name}', { name: vp.label })}>
+                        <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={t('Options for {name}', { name: vp.label })}>
                           <MoreHorizontal />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent side="top" align="end">
-                        <DropdownMenuItem onSelect={() => setRenaming(vp)}>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            setOpen(false)
+                            setRenaming(vp)
+                          }}
+                        >
                           <Pencil /> {t('Rename…')}
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => actions.onUpdate(vp.savedId!)}>
+                        <DropdownMenuItem onSelect={() => actions.onUpdate(vp.of!)}>
                           <Crosshair /> {t('Keep the current angle')}
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
-                        <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(vp.savedId!)}>
+                        <DropdownMenuItem variant="destructive" onSelect={() => actions.onDelete(vp.of!)}>
                           <Trash2 /> {t('Delete')}
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                  )}
-                </div>
-              )
-            })}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
-        )}
-        {outside.length > 0 && (
-          <div className={cn('flex shrink-0 items-center gap-0.5', rooms.length + saved.length > 0 && 'ml-1 border-l pl-2')}>
-            <span className="pr-1 text-xs text-muted-foreground">{t('Outside')}</span>
-            {outside.map((vp) => (
-              <Tooltip key={vp.id}>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant={vp.id === active ? 'default' : 'ghost'}
-                    size="icon"
-                    className="rounded-full text-lg"
-                    aria-pressed={vp.id === active}
-                    aria-label={vp.label}
-                    onClick={() => onGo(vp.id)}
-                  >
-                    {vp.arrow}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{vp.label}</TooltipContent>
-              </Tooltip>
-            ))}
+          <div className="flex gap-1 border-t p-2">
+            <Button
+              variant="ghost"
+              className="min-w-0 flex-1 px-2"
+              onClick={() => {
+                setOpen(false)
+                actions.onSave()
+              }}
+            >
+              <BookmarkPlus /> <span className="truncate">{t('Save this view')}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              className="min-w-0 flex-1 px-2"
+              onClick={() => {
+                setOpen(false)
+                onTogglePlay()
+              }}
+            >
+              {playing ? <Pause /> : <Play />} <span className="truncate">{playing ? t('Pause the tour') : t('Play a tour')}</span>
+            </Button>
           </div>
-        )}
-      </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon" className="shrink-0 rounded-full" onClick={() => onStep(1)} aria-label={t('Next viewpoint')}>
-            <ChevronRight />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('Next (Page Down)')}</TooltipContent>
-      </Tooltip>
-      <div className="mx-0.5 h-6 w-px shrink-0 bg-border" />
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon" className="shrink-0 rounded-full" onClick={actions.onSave} aria-label={t('Save this view')}>
-            <BookmarkPlus />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('Save this view')}</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant={playing ? 'secondary' : 'ghost'}
-            size="icon"
-            className="shrink-0 rounded-full"
-            onClick={onTogglePlay}
-            aria-label={playing ? t('Pause the tour') : t('Play a tour of every viewpoint')}
-          >
-            {playing ? <Pause /> : <Play />}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{playing ? t('Pause the tour') : t('Tour every viewpoint automatically')}</TooltipContent>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="icon" className="shrink-0 rounded-full" onClick={onExit} aria-label={t('Leave viewpoints')}>
-            <X />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t('Leave viewpoints (Esc)')}</TooltipContent>
-      </Tooltip>
+        </PopoverContent>
+      </Popover>
+      {tip(
+        t('Next (Page Down)'),
+        <Button variant="ghost" size="icon" className={round} onClick={() => onStep(1)} aria-label={t('Next viewpoint')}>
+          <ChevronRight className="rtl-flip" />
+        </Button>,
+      )}
+      <div className="mx-0.5 h-5 w-px shrink-0 bg-border" />
+      {playing
+        ? tip(
+            t('Pause the tour'),
+            <Button size="icon" className={round} onClick={onTogglePlay} aria-label={t('Pause the tour')}>
+              <Pause />
+            </Button>,
+          )
+        : tip(
+            t('See this room from another angle'),
+            <Button variant="ghost" size="icon" className={round} onClick={onAngle} disabled={!inRoom} aria-label={t('See this room from another angle')}>
+              <SwitchCamera />
+            </Button>,
+          )}
       <Dialog open={!!renaming} onOpenChange={(o) => !o && setRenaming(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -238,7 +252,7 @@ export function ViewpointBar({
               onSubmit={(e) => {
                 e.preventDefault()
                 const name = String(new FormData(e.currentTarget).get('name') ?? '').trim()
-                if (name) actions.onRename(renaming.savedId!, name)
+                if (name) actions.onRename(renaming.of!, name)
                 setRenaming(null)
               }}
             >

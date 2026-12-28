@@ -20,8 +20,14 @@ export interface Spot extends Point {
   h: number
 }
 
+/** What a picture takes in: how far it reaches to a side and up from its middle, at 1 away. */
+export interface Reach {
+  h: number
+  v: number
+}
+
 /** An upright box: its middle, which way it's turned, half its size, and how high it goes. */
-interface Block {
+export interface Block {
   x: number
   y: number
   cos: number
@@ -51,7 +57,7 @@ const GLASS = new Set(['shower', 'shower-quadrant'])
 const ASIDE = 32
 
 /** An item's box as it stands, up to its top. */
-function blockOf(sym: PlanSymbol, floor: Floor): Block {
+export function blockOf(sym: PlanSymbol, floor: Floor): Block {
   const p = symbolPose(sym, floor.rooms)
   const r = (p.rotation * Math.PI) / 180
   const { top, bottom } = heightsOf(sym, floor)
@@ -66,17 +72,18 @@ function blockOf(sym: PlanSymbol, floor: Floor): Block {
 }
 
 /** A point as a box has it: across it, and through it. */
-const inBlock = (b: Block, p: Point): Point => {
+export const inBlock = (b: Block, p: Point): Point => {
   const [dx, dy] = [p.x - b.x, p.y - b.y]
   return { x: dx * b.cos + dy * b.sin, y: dy * b.cos - dx * b.sin }
 }
-const holds = (b: Block, p: Spot, by = 0) => {
+/** Whether a place is in a box, or this close to it. */
+export const holds = (b: Block, p: Spot, by = 0) => {
   const at = inBlock(b, p)
   return Math.abs(at.x) < b.w + by && Math.abs(at.y) < b.d + by && p.h > b.z0 - by && p.h < b.z1 + by
 }
 
 /** Whether a box is in the way from one place to another. */
-function between(b: Block, from: Spot, to: Spot): boolean {
+export function between(b: Block, from: Spot, to: Spot): boolean {
   const [p, q] = [inBlock(b, from), inBlock(b, to)]
   let [t0, t1] = [0, 1]
   for (const [a, z, lo, hi] of [
@@ -95,6 +102,43 @@ function between(b: Block, from: Spot, to: Spot): boolean {
     if (t0 >= t1) return false
   }
   return true
+}
+
+/** What stands or hangs about a place, and may be in the way of seeing it. */
+export interface Round {
+  /** What can't be seen through, by the item it is. */
+  others: { block: Block; sym: PlanSymbol }[]
+  /** Showers: seen through. */
+  glass: Block[]
+  /** Curtains and blinds: over their windows from everywhere, only not to be stood in. */
+  cloth: Block[]
+  /** Doors standing open. */
+  leaves: { block: Block; id: string }[]
+}
+
+/** What's in the way on a floor: what else than an item (`but`) stands or hangs there, near enough (`near`: with this much to spare). */
+export function whatsRound(floor: Floor, near: (p: Point, by: number) => boolean, closed: Record<string, boolean>, but?: string): Round {
+  const round: Round = { others: [], glass: [], cloth: [], leaves: [] }
+  for (const s of floor.symbols) {
+    const def = SYMBOL_MAP.get(s.type)
+    if (def?.opens && def.wall && openNow(s, floor, closed)) {
+      for (const { hinge, tip } of leavesOf(s, floor.rooms)) {
+        const l = Math.hypot(tip.x - hinge.x, tip.y - hinge.y)
+        const block = { x: (hinge.x + tip.x) / 2, y: (hinge.y + tip.y) / 2, cos: (tip.x - hinge.x) / l, sin: (tip.y - hinge.y) / l, w: l / 2, d: 4, z0: 0, z1: s.height }
+        if (near(block, 100)) round.leaves.push({ block, id: s.id })
+      }
+    }
+    if (s.id === but || s.type === 'label' || s.type === PANEL || def?.wall || s.room || def?.fixture === 'switch' || s.type === 'outlet') continue
+    const block = blockOf(s, floor)
+    if (GLASS.has(s.type)) {
+      round.glass.push(block)
+      continue
+    }
+    if (block.z1 - block.z0 < 2 || block.z1 < 10 || !near(block, block.w + block.d)) continue
+    if (s.type === 'curtain' || s.type === 'blind') round.cloth.push(block)
+    else round.others.push({ block, sym: s })
+  }
+  return round
 }
 
 /** Whether a room's wall is in the way (the one the item's in, or against, isn't: `to` is as good as on it). */
@@ -123,10 +167,10 @@ function facing(sym: PlanSymbol, floor: Floor, block: Block): { front: Point; ro
 }
 
 /**
- * Where to look at an item from, and at what. `lens`: how far the picture reaches to a side and up from its middle, at 1
- * away; `closed`: the doors that are shut, by id (as toggled in 3D). None for what's nowhere to be seen (a label).
+ * Where to look at an item from, and at what. `lens`: what the picture takes in; `closed`: the doors that are shut, by
+ * id (as toggled in 3D). None for what's nowhere to be seen (a label).
  */
-export function itemView(sym: PlanSymbol, floor: Floor, lens: { h: number; v: number }, closed: Record<string, boolean> = {}): { eye: Spot; look: Spot } | null {
+export function itemView(sym: PlanSymbol, floor: Floor, lens: Reach, closed: Record<string, boolean> = {}): { eye: Spot; look: Spot } | null {
   if (sym.type === 'label' || ROOM_LIGHTS.includes(sym.type)) return null
   const own = blockOf(sym, floor)
   const { front, room } = facing(sym, floor, own)
@@ -147,31 +191,9 @@ export function itemView(sym: PlanSymbol, floor: Floor, lens: { h: number; v: nu
   const near = (p: Point, by: number) => p.x > b.minX - by && p.x < b.maxX + by && p.y > b.minY - by && p.y < b.maxY + by
 
   // What may be in the way: what else stands or hangs there, and doors standing open.
-  const others: Block[] = []
-  const glass: Block[] = []
-  const cloth: Block[] = []
-  const leaves: { block: Block; own: boolean }[] = []
-  for (const s of floor.symbols) {
-    const def = SYMBOL_MAP.get(s.type)
-    if (def?.opens && def.wall && openNow(s, floor, closed)) {
-      for (const { hinge, tip } of leavesOf(s, floor.rooms)) {
-        const l = Math.hypot(tip.x - hinge.x, tip.y - hinge.y)
-        const block = { x: (hinge.x + tip.x) / 2, y: (hinge.y + tip.y) / 2, cos: (tip.x - hinge.x) / l, sin: (tip.y - hinge.y) / l, w: l / 2, d: 4, z0: 0, z1: s.height }
-        if (near(block, 100)) leaves.push({ block, own: s.id === sym.id })
-      }
-    }
-    if (s.id === sym.id || s.type === 'label' || s.type === PANEL || def?.wall || s.room || def?.fixture === 'switch' || s.type === 'outlet') continue
-    const block = blockOf(s, floor)
-    if (GLASS.has(s.type)) {
-      glass.push(block)
-      continue
-    }
-    if (block.z1 - block.z0 < 2 || block.z1 < 10 || !near(block, block.w + block.d)) continue
-    // A curtain or a blind covers its window from everywhere: only not to be stood in.
-    if (s.type === 'curtain' || s.type === 'blind') cloth.push(block)
-    else others.push(block)
-  }
-  const blocks = [...others, ...leaves.filter((l) => !l.own).map((l) => l.block)]
+  const { glass, cloth, leaves, ...rest } = whatsRound(floor, near, closed, sym.id)
+  const others = rest.others.map((o) => o.block)
+  const blocks = [...others, ...leaves.filter((l) => l.id !== sym.id).map((l) => l.block)]
 
   // What has to be seen of it: its middle, and round its top and half way up it. Of something small, only itself; but it's
   // shown with some of what's round it.
@@ -185,7 +207,7 @@ export function itemView(sym: PlanSymbol, floor: Floor, lens: { h: number; v: nu
   const score = (eye: Spot, against: number, clear: number, least: number): number => {
     // Not in a wall, in or up against anything, or right over it (but under what's on the ceiling).
     if (room && room.points.some((a, i) => projectOnSegment(eye, a, room.points[(i + 1) % room.points.length]).dist < clear)) return Infinity
-    if (blocks.some((x) => holds(x, eye, clear)) || cloth.some((x) => holds(x, eye, clear)) || leaves.some((l) => l.own && holds(l.block, eye, clear))) return Infinity
+    if (blocks.some((x) => holds(x, eye, clear)) || cloth.some((x) => holds(x, eye, clear)) || leaves.some((l) => l.id === sym.id && holds(l.block, eye, clear))) return Infinity
     if (own.z0 < eye.h && holds({ ...own, z0: 0, z1: 1000 }, eye, clear)) return Infinity
     let bad = against
     const to = { x: look.x - eye.x, y: look.y - eye.y, h: look.h - eye.h }

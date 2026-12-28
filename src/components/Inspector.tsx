@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentType, ReactNode } from 'react'
-import { Box, ChevronDown, ChevronsDownUp, ChevronsUpDown, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronsDownUp, ChevronsUpDown, Search, X } from 'lucide-react'
 import { t } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -45,7 +45,6 @@ export function Inspector({
   kind,
   icon: Icon,
   actions,
-  view3d,
   item,
   children,
 }: {
@@ -55,8 +54,6 @@ export function Inspector({
   icon?: ComponentType<{ className?: string }>
   /** Buttons for what can be done with it (duplicate, delete…). */
   actions?: ReactNode
-  /** Shows it in 3D: the first thing under its name. */
-  view3d?: () => void
   /** What's picked: a new one starts the search afresh. */
   item: string
   children: ReactNode
@@ -92,13 +89,6 @@ export function Inspector({
           {kind}
           <div className="ms-auto flex shrink-0 items-center gap-0.5">{actions}</div>
         </div>
-        {view3d && (
-          <Button className="w-full" onClick={view3d}>
-            <Box />
-            {/* Its capitals in line with the icon's middle: a line of text has room for tails under it, and sits high. */}
-            <span className="[text-box:trim-both_cap_alphabetic]">{t('View in 3D')}</span>
-          </Button>
-        )}
         <div className="flex items-center gap-1.5">
           <label className="relative flex min-w-0 flex-1 items-center">
             <Search className="pointer-events-none absolute start-2 size-3.5 text-muted-foreground" />

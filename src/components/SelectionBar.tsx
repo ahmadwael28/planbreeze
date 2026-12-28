@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
-import { Box, Check, Copy, ListPlus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Box, Check, Copy, Focus, ListPlus, RotateCw, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useLayout } from '@/hooks/use-layout'
 import { cn } from '@/lib/utils'
 import { SYMBOL_MAP } from '@/model/symbols'
+import type { Floor, Selection } from '@/model/types'
 import { currentFloor, deleteSelection, draftFloor, duplicateSelection, isViewOnly, removeVertices, rotateSelection, useEditor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { t } from '@/i18n'
@@ -26,6 +27,30 @@ function Action({ label, onClick, active, danger, children }: { label: string; o
   )
 }
 
+/** What what's picked is called. */
+export function selectionName(selection: Selection | null, floor: Floor): string {
+  if (!selection) return ''
+  if (selection.kind === 'multi') return t('{n} items', { n: selection.items.length })
+  if (selection.kind === 'dimension') return t('Dimension line')
+  if (selection.kind === 'view') return floor.views?.find((v) => v.id === selection.id)?.name ?? t('Saved view')
+  if (selection.kind === 'room') return floor.rooms.find((r) => r.id === selection.id)?.name ?? t('Room')
+  const sym = floor.symbols.find((s) => s.id === selection.id)
+  const def = sym && SYMBOL_MAP.get(sym.type)
+  return sym?.label || (def ? t(def.name) : '')
+}
+
+/** Whether the bar for what's picked is there: what else is along the bottom makes way for it. */
+export function useSelectionBar(): boolean {
+  const { touch, panel } = useLayout()
+  const picked = useEditor((s) => !!s.selection)
+  // While drawing by touch, the drawing tool's bar is there instead (see Canvas).
+  const drawing = useEditor((s) => s.viewMode === '2d' && s.tool !== 'select')
+  const open = useUi((s) => s.sidebarOpen)
+  if (!picked || (touch && drawing)) return false
+  // With a mouse and the panel beside the plan, the panel and keyboard do all this; over the plan, it shows it all already.
+  return panel === 'docked' ? touch : !open
+}
+
 /**
  * What's picked and what can be done with it, along the bottom: what a keyboard and the panel do on a computer
  * (delete, duplicate, turn, pick more, let go), for touch screens and wherever the panel isn't beside the plan.
@@ -34,48 +59,31 @@ export function SelectionBar() {
   const selection = useEditor((s) => s.selection)
   const floor = useEditor(currentFloor)
   const viewOnly = useEditor((s) => isViewOnly(s.project))
-  const { touch, panel } = useLayout()
+  const { panel, bottomBar } = useLayout()
   const open = useUi((s) => s.sidebarOpen)
   const multiPick = useUi((s) => s.multiPick)
   const setMultiPick = useUi((s) => s.setMultiPick)
-  const tool = useEditor((s) => s.tool)
   const is2d = useEditor((s) => s.viewMode === '2d')
+  const shown = useSelectionBar()
 
-  if (!selection) return null
-  // While drawing by touch, the drawing tool's bar is there instead (see Canvas).
-  if (touch && is2d && tool !== 'select') return null
-  // With a mouse and the panel beside the plan, the panel and keyboard do all this.
-  if (!touch && panel === 'docked') return null
-  // The panel over the plan shows it all already.
-  if (open && panel !== 'docked') return null
+  if (!selection || !shown) return null
 
   const done = () => {
     setMultiPick(false)
     useEditor.getState().select(null)
   }
 
-  let title = ''
+  let title = selectionName(selection, floor)
   let corners: number[] = []
-  let turnable = false
-  if (selection.kind === 'multi') {
-    title = t('{n} items', { n: selection.items.length })
-    turnable = true
-  } else if (selection.kind === 'room') {
-    const room = floor.rooms.find((r) => r.id === selection.id)
+  let turnable = selection.kind === 'multi'
+  if (selection.kind === 'room') {
     corners = selection.vertices ?? (selection.vertex !== undefined ? [selection.vertex] : [])
-    title = room?.name ?? t('Room')
     if (corners.length === 1) title = `${title} · ${t('Corner {n}', { n: corners[0] + 1 })}`
     else if (corners.length > 1) title = `${title} · ${t('{n} corners', { n: corners.length })}`
     else if (selection.edge !== undefined) title = `${title} · ${t('Wall {n}', { n: selection.edge + 1 })}`
   } else if (selection.kind === 'symbol') {
     const sym = floor.symbols.find((s) => s.id === selection.id)
-    const def = sym && SYMBOL_MAP.get(sym.type)
-    title = sym?.label || (def ? t(def.name) : '')
     turnable = !!sym && !sym.wall && !sym.room
-  } else if (selection.kind === 'dimension') {
-    title = t('Dimension line')
-  } else {
-    title = floor.views?.find((v) => v.id === selection.id)?.name ?? t('Saved view')
   }
 
   const remove = () => {
@@ -107,14 +115,21 @@ export function SelectionBar() {
           <div className="line-clamp-2 max-w-44 text-xs leading-tight font-medium md:line-clamp-1 md:text-sm">{title}</div>
           {multiPick && <div className="truncate text-xs text-primary">{t('Tap to add or take out')}</div>}
         </div>
-        {!(panel === 'docked' && open) && (
+        {viewOf(selection) &&
+          (is2d ? (
+            <Button variant="secondary" size="lg" className="shrink-0 text-primary" onClick={() => viewIn3D()} aria-label={t('View in 3D')}>
+              <Box />
+              3D
+            </Button>
+          ) : (
+            <Action label={t('Go to {place}', { place: selectionName(selection, floor) })} onClick={() => viewIn3D()}>
+              <Focus className="text-primary" />
+            </Action>
+          ))}
+        {/* (On a phone, the plan's bar right under this has it.) */}
+        {!(panel === 'docked' && open) && !(is2d && bottomBar) && (
           <Action label={t('Properties')} onClick={showPanel}>
             <SlidersHorizontal />
-          </Action>
-        )}
-        {viewOf(selection) && (
-          <Action label={t('View in 3D')} onClick={viewIn3D}>
-            <Box />
           </Action>
         )}
         {!viewOnly && (

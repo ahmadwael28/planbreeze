@@ -56,9 +56,11 @@ import { openProjectFile } from '@/store/backup'
 import { openDesign } from '@/store/design'
 import { currentFloor, isViewOnly, useEditor } from '@/store/editor'
 import { useUi } from '@/store/ui'
+import { switchView, viewOf } from '@/utils/view3d'
 import { AccountButton, AccountMenuItems, SaveStatus } from './AccountControls'
 import { ShareControls, share } from './ShareControls'
 import { PhoneMenu } from './PhoneMenu'
+import { selectionName } from './SelectionBar'
 import { startTour } from './tour'
 import { Logo } from './Logo'
 import type { ViewMode } from '@/store/editor'
@@ -295,13 +297,18 @@ function MoreMenu({ compact, openFile }: { compact: boolean; openFile: () => voi
  * The 2D / 3D switch's icons, played as the view's chosen and on hover (see index.css): a plan drawing itself, a
  * square rising into a cube.
  */
-function ViewModeIcon({ mode }: { mode: '2d' | '3d' }) {
+function ViewModeIcon({ mode, aim }: { mode: '2d' | '3d'; aim?: boolean }) {
   const line = { fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' } as const
   return mode === '2d' ? (
     <svg viewBox="0 0 24 24" className="vm-icon vm-2d size-4" aria-hidden>
       <path d="M4 4h16v16H4z" pathLength={100} data-draw="" {...line} />
       <path d="M4 12h7v8" pathLength={100} data-draw="" {...line} />
       <path d="M15 20a5 5 0 0 0-5-5" pathLength={100} data-draw="" {...line} strokeWidth={1.5} />
+    </svg>
+  ) : aim ? (
+    <svg viewBox="0 0 24 24" className="vm-icon size-4" aria-hidden>
+      <path d="M2 7V4a2 2 0 0 1 2-2h3M17 2h3a2 2 0 0 1 2 2v3M22 17v3a2 2 0 0 1-2 2h-3M7 22H4a2 2 0 0 1-2-2v-3" pathLength={100} {...line} />
+      <path d="M12 6.5l5 2.7v5.6l-5 2.7-5-2.7V9.2zM7.2 9.3l4.8 2.6 4.8-2.6M12 12v5.3" {...line} strokeWidth={1.7} />
     </svg>
   ) : (
     <svg viewBox="0 0 24 24" className="vm-icon vm-3d size-4" aria-hidden>
@@ -311,6 +318,45 @@ function ViewModeIcon({ mode }: { mode: '2d' | '3d' }) {
       <path d="M3 9l6-6M15 9l6-6M15 21l6-6" pathLength={100} data-grow="" {...line} />
       <path d="M3 9h12v12H3z" {...line} />
     </svg>
+  )
+}
+
+/** 2D or 3D. With something picked, 3D goes to it (its icon's then a cube in a finder): see `switchView`. */
+function ViewSwitch({ compact, phone }: { compact: boolean; phone: boolean }) {
+  const viewMode = useEditor((s) => s.viewMode)
+  const selection = useEditor((s) => s.selection)
+  const floor = useEditor(currentFloor)
+  const aim = !!viewOf(selection)
+  return (
+    <ToggleGroup
+      type="single"
+      variant={phone ? 'default' : 'outline'}
+      size="sm"
+      value={viewMode}
+      onValueChange={(v) => switchView(v as ViewMode | '')}
+      aria-label={t('View mode')}
+      data-tour="view-mode"
+      className={cn(phone && 'gap-0 rounded-[11px] bg-foreground/8 p-[3px] dark:bg-foreground/12')}
+    >
+      {(['2d', '3d'] as const).map((m) => (
+        <ToggleGroupItem
+          key={m}
+          value={m}
+          title={m === '3d' && aim ? t('See “{name}” in 3D', { name: selectionName(selection, floor) }) : undefined}
+          className={cn(
+            'font-semibold',
+            phone
+              ? 'h-[30px] min-h-0! rounded-[9px]! border-0 px-4 text-[14px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-[0_1px_4px_rgb(0_0_0/0.18)] dark:data-[state=on]:bg-foreground/25'
+              : cn('data-[state=on]:bg-primary data-[state=on]:text-primary-foreground', compact ? 'px-2.5' : 'px-3'),
+            // Something to go to: it stands out, where the hand goes for it.
+            m === '3d' && aim && viewMode === '2d' && 'text-primary',
+          )}
+        >
+          <ViewModeIcon mode={m} aim={m === '3d' && aim} />
+          {m.toUpperCase()}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
   )
 }
 
@@ -327,7 +373,6 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
   const units = useEditor((s) => s.project.units)
   const commit = useEditor((s) => s.commit)
   const viewMode = useEditor((s) => s.viewMode)
-  const setViewMode = useEditor((s) => s.setViewMode)
   const fileRef = useRef<HTMLInputElement>(null)
   const viewOnly = useEditor((s) => isViewOnly(s.project))
   const layout = useLayout()
@@ -369,32 +414,7 @@ export function TopBar({ onToggleSidebar, sidebarOpen }: Props) {
       </div>
 
       <div className="flex flex-1 justify-center">
-        <ToggleGroup
-          type="single"
-          variant={phone ? 'default' : 'outline'}
-          size="sm"
-          value={viewMode}
-          onValueChange={(v) => v && setViewMode(v as ViewMode)}
-          aria-label={t('View mode')}
-          data-tour="view-mode"
-          className={cn(phone && 'gap-0 rounded-[11px] bg-foreground/8 p-[3px] dark:bg-foreground/12')}
-        >
-          {(['2d', '3d'] as const).map((m) => (
-            <ToggleGroupItem
-              key={m}
-              value={m}
-              className={cn(
-                'font-semibold',
-                phone
-                  ? 'h-[30px] min-h-0! rounded-[9px]! border-0 px-4 text-[14px] text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-[0_1px_4px_rgb(0_0_0/0.18)] dark:data-[state=on]:bg-foreground/25'
-                  : cn('data-[state=on]:bg-primary data-[state=on]:text-primary-foreground', compact ? 'px-2.5' : 'px-3'),
-              )}
-            >
-              <ViewModeIcon mode={m} />
-              {m.toUpperCase()}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <ViewSwitch compact={compact} phone={phone} />
       </div>
 
       <div className="flex shrink-0 items-center">

@@ -27,9 +27,6 @@ const CODE_ACTIONS = new Map<string, Action[]>()
 for (const a of Object.keys(ACTIONS) as Action[]) {
   for (const c of ACTIONS[a]) CODE_ACTIONS.set(c, [...(CODE_ACTIONS.get(c) ?? []), a])
 }
-const LOOK_ACTIONS = new Set<Action>(['turnLeft', 'turnRight', 'lookUp', 'lookDown', 'level'])
-/** When only looking around, the up / down arrows look up / down instead of walking. */
-const LOOK_ONLY_ARROWS: Record<string, Action[]> = { ArrowUp: ['lookUp'], ArrowDown: ['lookDown'] }
 
 const UP = new THREE.Vector3(0, 1, 0)
 const WALK = 1.6 // m/s
@@ -63,7 +60,6 @@ export class KeyboardNav {
   private camera: THREE.PerspectiveCamera
   private controls: OrbitControls
   private opts: KeyboardNavOptions
-  private lookOnly = false
   /** The on-screen stick, by touch: `y` walks forward (+) or back (−), `x` turns right (+) or left (−); each −1 … 1. */
   private stick = { x: 0, y: 0 }
 
@@ -71,19 +67,6 @@ export class KeyboardNav {
     this.camera = camera
     this.controls = controls
     this.opts = opts
-  }
-
-  /** Only look around (turn and tilt) without moving, e.g. while standing at a viewpoint. */
-  setLookOnly(on: boolean) {
-    this.lookOnly = on
-    this.held.clear()
-    this.pressed.clear()
-  }
-
-  private actionsFor(code: string): Action[] | undefined {
-    if (!this.lookOnly) return CODE_ACTIONS.get(code)
-    const look = LOOK_ONLY_ARROWS[code] ?? CODE_ACTIONS.get(code)?.filter((a) => LOOK_ACTIONS.has(a))
-    return look?.length ? look : undefined
   }
 
   /** Walk with the on-screen stick (see `stick`); 0, 0 when it's let go. */
@@ -96,7 +79,7 @@ export class KeyboardNav {
   attach() {
     const down = (e: KeyboardEvent) => {
       this.fast = e.shiftKey
-      if (!this.actionsFor(e.code) || e.ctrlKey || e.metaKey || e.altKey || isEditing(e.target)) return
+      if (!CODE_ACTIONS.has(e.code) || e.ctrlKey || e.metaKey || e.altKey || isEditing(e.target)) return
       e.preventDefault() // no page scrolling on arrow keys
       if (!this.held.size) this.opts.onStart?.()
       this.held.add(e.code)
@@ -151,7 +134,7 @@ export class KeyboardNav {
     this.pressed.clear()
     const stick = this.stick
     if (!codes.size && !stick.x && !stick.y) return false
-    const h = new Set([...codes].flatMap((c) => this.actionsFor(c) ?? []))
+    const h = new Set([...codes].flatMap((c) => CODE_ACTIONS.get(c) ?? []))
     dt = tapped ? Math.max(dt, TAP) : Math.min(dt, 0.1) // don't jump after a stall
     const cam = this.camera.position
     const target = this.controls.target
@@ -173,7 +156,7 @@ export class KeyboardNav {
     if (h.has('left')) move.sub(right)
     if (move.lengthSq()) move.normalize().multiplyScalar(speed)
     // The stick walks as far forward as it's pushed.
-    if (stick.y && !this.lookOnly) move.addScaledVector(forward, stick.y * WALK * scale * dt)
+    if (stick.y) move.addScaledVector(forward, stick.y * WALK * scale * dt)
     const step = this.collide(cam, move)
     if (h.has('up')) step.y += speed
     if (h.has('down')) step.y -= speed
@@ -207,6 +190,7 @@ export const KEY_HELP: [string, string][] = [
   ['R / F', 'Look up / down'],
   ['Shift', 'Move faster'],
   ['Space', 'Open or close the door in front of you'],
+  ['PgUp / PgDn', 'Previous / next viewpoint'],
 ]
 
 /** Numpad keys in their physical layout, with the direction each one looks. */

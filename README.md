@@ -47,7 +47,8 @@ Built with React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui (Radix), zusta
 - Distance guides to the surrounding walls while moving or resizing anything
 - Hidden LED strips per room: on all walls or only some, along the walls or inside a tray / stepped ceiling; remove from the room's ceiling settings
 - Shadow gaps: a recessed groove where chosen walls meet the ceiling, shown on the ceiling plan and in 3D
-- Viewpoints: one tap takes the camera to a spot in any room or around the home, then drag to look around (no steering needed); an automatic tour visits every spot
+- Viewpoints: one tap takes the camera to any room, standing where it sees the room best (never inside a wardrobe or right up against someone), with another angle a tap away; or to a corner outside the home. An automatic tour visits every spot
+- Pick anything on the plan and press 3D: the camera goes and stands in front of it
 - Save your own views in 3D (rename, re-aim or delete them later); they're stored with the project
 - Detailed 3D furniture and fittings: cushions, drawers and handles, taps and basins, door and window frames, skirting boards
 - Camera lens: normal, wide or ultra-wide, to see more of a room at once

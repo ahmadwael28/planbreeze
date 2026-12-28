@@ -16,7 +16,7 @@ export function usePhone() {
 
 /** A name for a sheet from what opened it: its accessible name, its tooltip, or its text. */
 export function nameOf(el: HTMLElement): string | undefined {
-  const label = el.getAttribute('aria-label') ?? el.getAttribute('title') ?? el.textContent
+  const label = el.dataset.sheet ?? el.getAttribute('aria-label') ?? el.getAttribute('title') ?? el.textContent
   return label?.trim() || undefined
 }
 

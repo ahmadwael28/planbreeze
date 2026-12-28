@@ -1,55 +1,61 @@
 /**
- * Viewpoints: ready-made camera spots inside each room and around the home, so people can look
- * around the 3D model without steering the camera themselves. Plus the camera lens presets.
+ * Viewpoints: places to see the home from, in each room and around it, so people can look around the 3D model without
+ * steering the camera themselves. Where exactly is worked out on going there (see `viewsFrom`), from how the room is
+ * then. Plus the camera lens presets.
  */
 import * as THREE from 'three'
-import { bbox, labelPoint, pointInPolygon } from '@/model/geometry'
-import type { Point, Project } from '@/model/types'
+import { create } from 'zustand'
+import { bbox, labelPoint } from '@/model/geometry'
+import type { Reach, Spot } from '@/model/itemView'
+import { roomViews } from '@/model/roomView'
+import type { View } from '@/model/roomView'
+import type { Floor, Project } from '@/model/types'
 import { SLAB } from '@/three/buildScene'
 import { t } from '@/i18n'
 
 /** Plan units (cm) to 3D world units (m). */
 const M = 0.01
-const EYE = 160 // cm
 const UP = new THREE.Vector3(0, 1, 0)
-/** Distance from the camera to the orbit target while standing at a viewpoint: turning happens in place. */
-export const LOOK_RADIUS = 0.05
+
+/**
+ * The viewpoint the camera's at (or on its way to): one gone to, or the room it's walked into since; and the room it
+ * stands in, if it's in one. Apart from the viewer, which walking from room to room would otherwise render again.
+ */
+export const useWhere = create<{ id: string | null; room: string | null }>(() => ({ id: null, room: null }))
 
 export interface Viewpoint {
   id: string
   label: string
   kind: 'room' | 'saved' | 'outside'
-  /** For saved views: the id of the SavedView. */
-  savedId?: string
+  /** The room it's in, or the SavedView it is. */
+  of?: string
   /** Arrow showing which corner of the plan an outside viewpoint is at. */
   arrow?: string
-  /** World positions (m). */
-  eye: THREE.Vector3
-  look: THREE.Vector3
-  /** Where its marker is drawn: on the floor inside, at the eye outside. */
+  /** Where its marker is drawn (world, m), from outside: over the walls of its room, where one looks in from above. */
   marker: THREE.Vector3
+  /** Where it's seen from, best first: what the picture takes in, and the doors shut by hand, may change it. */
+  views: (lens: Reach, closed: Record<string, boolean>) => Seen[]
 }
 
-/** A spot near the room's deepest corner, looking across the room: the classic "whole room" shot. */
-function roomSpot(pts: Point[]): { eye: Point; look: Point } {
-  const c = labelPoint(pts)
-  let best: Point | null = null
-  let bestD = -1
-  for (const v of pts) {
-    const d = Math.hypot(c.x - v.x, c.y - v.y)
-    if (d < 1) continue
-    const inset = Math.min(60, d * 0.35)
-    const p = { x: v.x + ((c.x - v.x) / d) * inset, y: v.y + ((c.y - v.y) / d) * inset }
-    if (d > bestD + 1 && pointInPolygon(p, pts)) {
-      best = p
-      bestD = d
-    }
-  }
-  if (!best) return { eye: c, look: { x: c.x + 100, y: c.y } }
-  return { eye: best, look: c }
+/** Where the camera stands, and what it looks at (world, m). */
+export interface Seen {
+  eye: THREE.Vector3
+  look: THREE.Vector3
+}
+
+/** A room's views, kept until something on its floor changes. */
+const kept = new WeakMap<Floor, Map<string, View[]>>()
+function viewsFrom(floor: Floor, roomId: string, lens: Reach, closed: Record<string, boolean>): View[] {
+  const key = [roomId, lens.h.toFixed(2), lens.v.toFixed(2), JSON.stringify(closed)].join()
+  let mine = kept.get(floor)
+  if (!mine) kept.set(floor, (mine = new Map()))
+  let views = mine.get(key)
+  if (!views) mine.set(key, (views = roomViews(floor.rooms.find((r) => r.id === roomId)!, floor, lens, closed)))
+  return views
 }
 
 const CORNERS = [
+  // (Which side of the home, across and down the plan.)
   { sx: 1, sz: 1, arrow: '↘', name: 'bottom-right', label: 'Outside, bottom-right' },
   { sx: -1, sz: 1, arrow: '↙', name: 'bottom-left', label: 'Outside, bottom-left' },
   { sx: -1, sz: -1, arrow: '↖', name: 'top-left', label: 'Outside, top-left' },
@@ -70,29 +76,25 @@ export function computeViewpoints(project: Project, floorId: string): Viewpoint[
   const floor = project.floors.find((f) => f.id === floorId) ?? project.floors[0]
   if (!floor) return []
   const base = floorBase(project, floor.id)
+  const at = (p: Spot) => new THREE.Vector3(p.x * M, (base + p.h) * M, p.y * M)
   const rooms = floor.rooms.filter((r) => r.points.length >= 3)
-  const out: Viewpoint[] = rooms.map((room, i) => {
-    const { eye, look } = roomSpot(room.points)
-    return {
-      id: `room:${room.id}`,
-      label: room.name.trim() || t('Room {n}', { n: i + 1 }),
-      kind: 'room',
-      eye: new THREE.Vector3(eye.x * M, (base + EYE) * M, eye.y * M),
-      look: new THREE.Vector3(look.x * M, (base + 125) * M, look.y * M),
-      marker: new THREE.Vector3(eye.x * M, (base + 3) * M, eye.y * M),
-    }
-  })
+  const out: Viewpoint[] = rooms.map((room, i) => ({
+    id: `room:${room.id}`,
+    of: room.id,
+    label: room.name.trim() || t('Room {n}', { n: i + 1 }),
+    kind: 'room',
+    marker: at({ ...labelPoint(room.points), h: floor.height }),
+    views: (lens, closed) => viewsFrom(floor, room.id, lens, closed).map((v) => ({ eye: at(v.eye), look: at(v.look) })),
+  }))
   for (const v of floor.views ?? []) {
-    const eye = new THREE.Vector3(v.eye.x * M, (base + v.eye.h) * M, v.eye.y * M)
-    const inside = v.eye.h < floor.height
     out.push({
       id: `saved:${v.id}`,
-      savedId: v.id,
+      of: v.id,
       label: v.name,
       kind: 'saved',
-      eye,
-      look: new THREE.Vector3(v.look.x * M, (base + v.look.h) * M, v.look.y * M),
-      marker: inside ? new THREE.Vector3(eye.x, (base + 3) * M, eye.z) : eye.clone(),
+      marker: at({ ...v.eye, h: Math.max(v.eye.h, floor.height) }),
+      // Just as it was saved.
+      views: () => [{ eye: at(v.eye), look: at(v.look) }],
     })
   }
   if (!rooms.length) return out
@@ -104,15 +106,33 @@ export function computeViewpoints(project: Project, floorId: string): Viewpoint[
   const cx = (b.minX + b.maxX) / 2
   const cz = (b.minY + b.maxY) / 2
   const look = new THREE.Vector3(cx * M, (base + floor.height * 0.3) * M, cz * M)
+  const corners = [b.minX, b.maxX].flatMap((x) => [b.minY, b.maxY].flatMap((y) => [0, floor.height].map((h) => at({ x, y, h }))))
   for (const c of CORNERS) {
-    const eye = new THREE.Vector3(
-      (cx + c.sx * (w / 2 + r * 0.6)) * M,
-      (base + floor.height + r * 0.75) * M,
-      (cz + c.sz * (d / 2 + r * 0.6)) * M,
-    )
-    out.push({ id: `out:${floor.id}:${c.name}`, label: t(c.label), kind: 'outside', arrow: c.arrow, eye, look: look.clone(), marker: eye })
+    const eye = new THREE.Vector3((cx + c.sx * (w / 2 + r * 0.6)) * M, (base + floor.height + r * 0.75) * M, (cz + c.sz * (d / 2 + r * 0.6)) * M)
+    out.push({
+      id: `out:${floor.id}:${c.name}`,
+      label: t(c.label),
+      kind: 'outside',
+      arrow: c.arrow,
+      marker: eye,
+      views: (lens) => [{ eye: farEnough(eye, look, corners, lens), look: look.clone() }],
+    })
   }
   return out
+}
+
+/** Back from what's looked at, the way `eye` is, as far as it takes for all of these to be in the picture. */
+function farEnough(eye: THREE.Vector3, look: THREE.Vector3, all: THREE.Vector3[], lens: Reach): THREE.Vector3 {
+  const ahead = look.clone().sub(eye).normalize()
+  const side = new THREE.Vector3().crossVectors(ahead, UP).normalize()
+  const up = new THREE.Vector3().crossVectors(side, ahead)
+  let back = 0
+  for (const p of all) {
+    const o = p.clone().sub(look)
+    // (A little room round it.)
+    back = Math.max(back, Math.max(Math.abs(o.dot(side)) / lens.h, Math.abs(o.dot(up)) / lens.v) / 0.9 - o.dot(ahead))
+  }
+  return look.clone().addScaledVector(ahead, -back)
 }
 
 // ---------- camera flights ----------
@@ -126,8 +146,8 @@ export interface Flight {
   lift: number
   start: number
   duration: number
-  /** How far ahead what's looked at is, on arriving: to turn about it, and zoom to it (else, turning happens in place). */
-  reach?: number
+  /** How far ahead what's looked at is, on arriving: to turn about it, and zoom to it. */
+  reach: number
 }
 
 export function planFlight(camera: THREE.Camera, walls: THREE.Object3D[], wallTop: number, eye: THREE.Vector3, look: THREE.Vector3): Flight {
@@ -147,6 +167,7 @@ export function planFlight(camera: THREE.Camera, walls: THREE.Object3D[], wallTo
     lift,
     start: performance.now(),
     duration: reduceMotion ? 0 : THREE.MathUtils.clamp(500 + dist * 90, 700, 1600),
+    reach: eye.distanceTo(look),
   }
 }
 
@@ -157,7 +178,7 @@ export function stepFlight(f: Flight, camera: THREE.Camera, target: THREE.Vector
   camera.position.lerpVectors(f.fromPos, f.toPos, e)
   camera.position.y += Math.sin(Math.PI * e) * f.lift
   const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(f.fromQ.clone().slerp(f.toQ, e))
-  target.copy(camera.position).addScaledVector(forward, t < 1 ? 1 : (f.reach ?? LOOK_RADIUS))
+  target.copy(camera.position).addScaledVector(forward, t < 1 ? 1 : f.reach)
   return t >= 1
 }
 

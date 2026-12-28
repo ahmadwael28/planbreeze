@@ -26,6 +26,7 @@ export function FloorBar() {
   const setFloor = useEditor((s) => s.setFloor)
   const viewOnly = useEditor((s) => isViewOnly(s.project))
   const selected = useEditor((s) => !!s.selection)
+  const in3d = useEditor((s) => s.viewMode === '3d')
   const { compact, touch, panel } = useLayout()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const current = floors.find((f) => f.id === floorId)
@@ -49,16 +50,21 @@ export function FloorBar() {
   // It makes way for what's picked, along the bottom (see SelectionBar).
   if (selected && (touch || panel !== 'docked')) return confirm
 
-  // On a phone: the floor's name, with the others and what can be done with floors in a menu.
+  // On a phone: the floor's name (in 3D only a button, beside the viewpoints), with the others and what can be done
+  // with floors in a menu.
   if (compact) {
     return (
       <div className="absolute start-3 bottom-3" data-tour="floors">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="max-w-48 rounded-full bg-background/95 shadow-md backdrop-blur">
-              <Layers className="text-muted-foreground" />
-              <span className="truncate">{current?.name}</span>
-              <ChevronUp className="text-muted-foreground" />
+            <Button variant="outline" className={cn('rounded-full bg-background/95 shadow-md backdrop-blur dark:bg-background/95', in3d ? 'size-10 p-0' : 'max-w-48')} aria-label={in3d ? t('Floor: {name}', { name: current?.name ?? '' }) : undefined}>
+              <Layers className={cn(!in3d && 'text-muted-foreground')} />
+              {!in3d && (
+                <>
+                  <span className="truncate">{current?.name}</span>
+                  <ChevronUp className="text-muted-foreground" />
+                </>
+              )}
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" className="w-60">

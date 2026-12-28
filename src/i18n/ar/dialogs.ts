@@ -172,12 +172,13 @@ export default {
     'خفّت أنواعًا كاملة من العناصر (الأثاث، الإضاءة، الأبعاد…) لتعمل على ما يهمك الآن.',
   'Add a floor above, copy one to start the next, and switch between them.': 'أضف طابقًا أعلى، أو انسخ طابقًا لتبدأ التالي، وتنقّل بينها.',
   '2D and 3D': 'ثنائي وثلاثي الأبعاد',
-  'See your plan built in 3D at any time, with its finishes, furniture and lights. Let’s have a look.':
-    'شاهد مخططك مبنيًا ثلاثي الأبعاد في أي وقت، بتشطيباته وأثاثه وإضاءته. لنلقِ نظرة.',
+  'See your plan built in 3D at any time, with its finishes, furniture and lights. Pick something on the plan first, and 3D takes you to it. Let’s have a look.':
+    'شاهد مخططك مبنيًا ثلاثي الأبعاد في أي وقت، بتشطيباته وأثاثه وإضاءته. وإن حددت شيئًا على المخطط أولًا، ينقلك زر 3D إليه. لنلقِ نظرة.',
   'Flip the switches, set the time of day, pick how warm each light is, and step inside with Walk inside.':
     'شغّل المفاتيح، واضبط وقت اليوم، واختر دفء كل إضاءة، وادخل بالضغط على «التجول بالداخل».',
   Viewpoints: 'نقاط المشاهدة',
-  'Fly from room to room, and save views of your own with the bookmark button.': 'انتقل من غرفة لأخرى، واحفظ لقطاتك الخاصة بزر الإشارة المرجعية.',
+  'Go from room to room with the arrows, see each from another angle, or open the list for all of them. You can save views of your own there too.':
+    'انتقل من غرفة لأخرى بالأسهم، وشاهد كل غرفة من زاوية أخرى، أو افتح القائمة لتراها كلها. ويمكنك حفظ لقطاتك الخاصة منها أيضًا.',
   Camera: 'الكاميرا',
   'Top view, reset the camera, open all the doors, or go wide with the lens. Walk with WASD or the arrow keys.':
     'منظر علوي، وإعادة ضبط الكاميرا، وفتح كل الأبواب، أو عدسة واسعة. تحرك بـ WASD أو الأسهم.',
@@ -537,13 +538,10 @@ export default {
   'Open the door': 'فتح الباب',
   'Lower the blind': 'إنزال الستارة',
   'Raise the blind': 'رفع الستارة',
-  'Drag to look around · tap a marker or a name to go there': 'اسحب للتجول بنظرك · انقر على علامة أو اسم للانتقال إليه',
   'Find it under Viewpoints.': 'ستجدها ضمن نقاط المشاهدة.',
   'Saved “{name}”': 'تم حفظ «{name}»',
   'View updated': 'تم تحديث اللقطة',
   'Hide lighting panel': 'إخفاء لوحة الإضاءة',
-  'In Viewpoints, the arrow keys and numpad look around, PgUp / PgDn go to the previous / next spot and Esc leaves.':
-    'في نقاط المشاهدة، تستخدم الأسهم ولوحة الأرقام للنظر حولك، وPgUp / PgDn للانتقال للنقطة السابقة / التالية، وEsc للخروج.',
   'Keyboard controls': 'التحكم بلوحة المفاتيح',
   'Walk with the keyboard': 'التحرك بلوحة المفاتيح',
   'Lights without a switch': 'إضاءة بلا مفتاح',
@@ -578,16 +576,18 @@ export default {
   // Viewpoints
   'Go to {place}': 'الانتقال إلى {place}',
   'Keep the current angle': 'حفظ الزاوية الحالية',
-  'Leave viewpoints': 'مغادرة نقاط المشاهدة',
-  'Leave viewpoints (Esc)': 'مغادرة نقاط المشاهدة (Esc)',
+  'Viewpoints: {place}': 'نقاط المشاهدة: {place}',
+  'Saved views': 'اللقطات المحفوظة',
+  'See this room from another angle': 'مشاهدة الغرفة من زاوية أخرى',
+  'See “{name}” in 3D': 'مشاهدة «{name}» ثلاثي الأبعاد',
+  'Floor: {name}': 'الطابق: {name}',
   'Next (Page Down)': 'التالي (Page Down)',
   'Next viewpoint': 'نقطة المشاهدة التالية',
   'Previous (Page Up)': 'السابق (Page Up)',
   'Previous viewpoint': 'نقطة المشاهدة السابقة',
   Outside: 'الخارج',
   'Pause the tour': 'إيقاف الجولة مؤقتًا',
-  'Play a tour of every viewpoint': 'تشغيل جولة على كل نقاط المشاهدة',
-  'Tour every viewpoint automatically': 'جولة تلقائية على كل نقاط المشاهدة',
+  'Play a tour': 'تشغيل جولة',
   'Rename view': 'إعادة تسمية اللقطة',
   'Rename…': 'إعادة تسمية…',
   Save: 'حفظ',
@@ -612,6 +612,7 @@ export default {
   'Look up / down': 'النظر لأعلى / لأسفل',
   'Move faster': 'التحرك أسرع',
   'Open or close the door in front of you': 'فتح أو إغلاق الباب أمامك',
+  'Previous / next viewpoint': 'نقطة المشاهدة السابقة / التالية',
   // Import: zoom, scale line and eraser
   "Click a detected wall whose length you know (one with a written dimension is ideal), or drag the ends of the dashed line onto the drawing's own marks. Zoom in (scroll, pinch or the + button) to place them exactly. Then enter the length.":
     'انقر على حائط مكتشف تعرف طوله (والأفضل حائط مكتوب عليه بُعده)، أو اسحب طرفي الخط المتقطع إلى علامات الرسم نفسه. كبّر العرض (بالتمرير أو بإصبعين أو بزر +) لتضعهما بدقة. ثم أدخل الطول.',

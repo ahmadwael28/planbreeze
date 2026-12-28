@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import { Aperture, BookmarkPlus, Camera, DoorClosed, DoorOpen, Keyboard, Lightbulb, LightbulbOff, Moon, RotateCcw, SquareDashed, Sun, X } from 'lucide-react'
+import { Aperture, DoorClosed, DoorOpen, Focus, Keyboard, Lightbulb, LightbulbOff, Moon, RotateCcw, SquareDashed, Sun, X } from 'lucide-react'
 import { ViewpointBar, ViewpointMarkers } from '@/components/Viewpoints'
 import {
   DropdownMenu,
@@ -27,16 +27,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { usePlanTheme } from '@/hooks/use-plan-theme'
 import { getLayout, useLayout } from '@/hooks/use-layout'
 import { LightGroups } from './LightGroups'
+import { selectionName, useSelectionBar } from './SelectionBar'
 import { TouchStick } from './TouchStick'
 import { cn } from '@/lib/utils'
-import { bbox, labelPoint, pointInPolygon } from '@/model/geometry'
+import { bbox, labelPoint, pointInPolygon, projectOnSegment } from '@/model/geometry'
 import { lightsOn } from '@/model/lighting'
 import { symbolPose, uid } from '@/model/project'
 import { crossings, openNow } from '@/model/curtains'
 import { FILL, itemView } from '@/model/itemView'
+import type { Reach } from '@/model/itemView'
 import { givesLight, SYMBOL_MAP } from '@/model/symbols'
 import { refsOf } from '@/model/items'
-import type { Selection } from '@/model/types'
+import type { Room, Selection } from '@/model/types'
 import { currentFloor, draftFloor, useEditor, useFloor } from '@/store/editor'
 import { useUi } from '@/store/ui'
 import { buildProjectGroup, modelsAhead, SLAB } from '@/three/buildScene'
@@ -48,9 +50,10 @@ import { applyLightState } from '@/three/lighting3d'
 import { roomStoodIn } from '@/three/inView'
 import type { Doorway } from '@/three/lamps'
 import type { LightHandle } from '@/three/lighting3d'
-import { computeViewpoints, floorBase, LENSES, planFlight, stepFlight, verticalFov } from '@/three/viewpoints'
+import { computeViewpoints, floorBase, LENSES, planFlight, stepFlight, useWhere, verticalFov } from '@/three/viewpoints'
 import type { Flight, Lens, Viewpoint } from '@/three/viewpoints'
 import { setCapture3d } from '@/utils/snapshot'
+import { viewIn3D, viewOf } from '@/utils/view3d'
 import { setRenderSource } from '@/three/renderSource'
 import { ModelStore } from '@/three/modelStore'
 import { Stage } from '@/three/stage'
@@ -89,9 +92,15 @@ interface Ctx {
   wallTop: number
   nav: KeyboardNav | null
   lens: Lens
-  /** Set while showing viewpoints: their markers are positioned after each render. */
-  tour: { points: Viewpoint[]; active: string | null } | null
+  /** The viewpoints, and the markers shown for them (from outside), which are positioned after each render. */
+  points: Viewpoint[]
   markers: Map<string, HTMLElement>
+  /** The viewpoint last gone to, and where that is (see updatePlace). */
+  at: { id: string; eye: THREE.Vector3 } | null
+  /** What was picked when it was last left for the plan (see `pendingIfUnseen`). */
+  leftWith: string | null
+  /** Told as someone starts to walk, with the keys or the stick. */
+  onSteer: () => void
   flight: Flight | null
   /** The camera swinging round to the top view or back (see glideTo). */
   glide: Glide | null
@@ -116,7 +125,7 @@ interface Ctx {
   pivot?: THREE.Vector3 | null
   /** The project last built, to frame a newly opened one. */
   projectId: string | null
-  /** Standing in a room (not at a viewpoint): dragging looks around instead of orbiting (see updateWalking). */
+  /** Standing in a room: dragging looks around instead of orbiting (see updateWalking). */
   walking: boolean
   onWalking: (walking: boolean) => void
   /** When the camera last moved (ms). */
@@ -223,16 +232,15 @@ function roomOfCamera(ctx: Ctx) {
 const UP = new THREE.Vector3(0, 1, 0)
 
 /**
- * Walking inside: the camera stands in a room (not at a viewpoint). Then, as at a viewpoint, a drag turns the view where
- * you stand, as you'd turn your head (see lookAround), instead of swinging the camera round a point across the room;
- * the controls keep zooming and moving sideways.
+ * Walking inside: the camera stands in a room. Then a drag turns the view where you stand, as you'd turn your head (see
+ * lookAround), instead of swinging the camera round a point across the room; the controls keep zooming and moving
+ * sideways.
  */
 function updateWalking(ctx: Ctx) {
-  const walking = !ctx.tour && !!roomOfCamera(ctx)
-  const looking = walking || !!ctx.tour
-  if (ctx.controls.enableRotate === looking) {
-    ctx.controls.enableRotate = !looking
-    ctx.renderer.domElement.style.cursor = looking ? 'grab' : ''
+  const walking = !!roomOfCamera(ctx)
+  if (ctx.controls.enableRotate === walking) {
+    ctx.controls.enableRotate = !walking
+    ctx.renderer.domElement.style.cursor = walking ? 'grab' : ''
   }
   if (walking === ctx.walking) return
   ctx.walking = walking
@@ -241,7 +249,7 @@ function updateWalking(ctx: Ctx) {
   ctx.onWalking(walking)
 }
 
-/** Looking around (walking inside, or at a viewpoint): a drag across the screen's height turns by this many fields of view. */
+/** Looking around, walking inside: a drag across the screen's height turns by this many fields of view. */
 const LOOK_SPEED = 1.5
 
 /**
@@ -267,7 +275,10 @@ function lookAround(ctx: Ctx, dx: number, dy: number) {
   ctx.movedAt = performance.now()
 }
 
-/** What goes with where the camera is: the room it's in, and the door in reach. */
+/** Whether the camera's as good as there. */
+const standsAt = (ctx: Ctx, eye: THREE.Vector3) => ctx.camera.position.distanceTo(eye) < 0.3
+
+/** What goes with where the camera is: the room it's in, the viewpoint that is, and the door in reach. */
 function updatePlace(ctx: Ctx) {
   ctx.placeDirty = false
   ctx.placeAt = performance.now()
@@ -275,6 +286,10 @@ function updatePlace(ctx: Ctx) {
   if (!content) return
   const inside = roomOfCamera(ctx)
   ctx.stage.setPlace(inside?.id ?? null)
+  // At (or on its way to) the viewpoint it was sent to; else in a room; and from outside, still about the home.
+  const at = ctx.at && (ctx.flight || standsAt(ctx, ctx.at.eye) || (!inside && ctx.at.id.startsWith('out:'))) ? ctx.at.id : inside ? `room:${inside.id}` : null
+  const was = useWhere.getState()
+  if (at !== was.id || (inside?.id ?? null) !== was.room) useWhere.setState({ id: at, room: inside?.id ?? null })
   const door = inside ? doorInReach(ctx) : null
   if (door !== useReach.getState().door) useReach.setState({ door })
   ctx.dirty = true
@@ -359,7 +374,7 @@ const _shift = new THREE.Vector3()
  * `before`: the camera's rotation before the controls moved it.
  */
 function orbitAboutSelection(ctx: Ctx, before: THREE.Quaternion) {
-  if (ctx.tour || !ctx.highlighted.length) return
+  if (!ctx.highlighted.length) return
   const after = ctx.camera.quaternion
   if (Math.abs(before.dot(after)) > 1 - 1e-10) return
   if (ctx.pivot === undefined) {
@@ -462,32 +477,30 @@ function applyInset(ctx: Ctx) {
 const eased = (now: number, to: number, dt: number) => (Math.abs(to - now) < 0.5 ? to : now + (to - now) * Math.min(1, dt * 9))
 
 const _p = new THREE.Vector3()
-const _ray = new THREE.Raycaster()
 
-/** Put each viewpoint marker over its spot, hiding it when it's behind the camera or a wall. */
+/** Put each viewpoint's marker over its room, or its spot, where there's room for it. */
 function placeMarkers(ctx: Ctx) {
-  if (!ctx.tour) return
+  if (!ctx.markers.size) return
   const { camera } = ctx
   const { clientWidth: w, clientHeight: h } = ctx.renderer.domElement
-  const inside = camera.position.y < ctx.wallTop
-  const ws = walls(ctx)
-  for (const vp of ctx.tour.points) {
-    const el = ctx.markers.get(vp.id)
-    if (!el) continue
-    const dist = camera.position.distanceTo(vp.marker)
-    // Markers floating above the walls (outside views) would only confuse from inside a room.
-    let show = !ctx.flight && vp.id !== ctx.tour.active && dist > 0.3 && !(inside && vp.marker.y > ctx.wallTop)
-    if (show) {
-      _p.copy(vp.marker).project(camera)
-      show = _p.z < 1 && Math.abs(_p.x) < 1.05 && Math.abs(_p.y) < 1.05
-    }
-    if (show && inside && ws.length) {
-      _ray.set(camera.position, vp.marker.clone().sub(camera.position).normalize())
-      _ray.far = dist - 0.05
-      show = !_ray.intersectObjects(ws, false).length
-    }
+  // Once the camera's there, and from above the walls.
+  const ready = !ctx.flight && camera.position.y > ctx.wallTop
+  // Where one would cover another, a room's is shown before a saved view's, and the nearer one.
+  const taken: { x: number; y: number; w: number }[] = []
+  const nearest = ctx.points
+    .flatMap((vp) => {
+      const el = ctx.markers.get(vp.id)
+      return el ? [{ vp, el, far: camera.position.distanceTo(vp.marker) }] : []
+    })
+    .sort((a, b) => Number(a.vp.kind === 'saved') - Number(b.vp.kind === 'saved') || a.far - b.far)
+  for (const { vp, el } of nearest) {
+    _p.copy(vp.marker).project(camera)
+    const at = { x: ((_p.x + 1) / 2) * w, y: ((1 - _p.y) / 2) * h, w: el.offsetWidth }
+    const show = ready && _p.z < 1 && Math.abs(_p.x) < 1 && Math.abs(_p.y) < 1 && !taken.some((o) => Math.abs(o.x - at.x) < (o.w + at.w) / 2 && Math.abs(o.y - at.y) < 32)
     el.style.visibility = show ? 'visible' : 'hidden'
-    if (show) el.style.transform = `translate(${((_p.x + 1) / 2) * w}px, ${((1 - _p.y) / 2) * h}px) translate(-50%, -20px)`
+    if (!show) continue
+    taken.push(at)
+    el.style.transform = `translate(${at.x}px, ${at.y}px) translate(-50%, -50%)`
   }
 }
 
@@ -502,14 +515,14 @@ function plainGround(like: THREE.Mesh) {
 }
 
 /** What Space does to the door in reach; by touch, a button for it. */
-function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, closed: boolean) => void }) {
+function NearDoor({ touch, className, onSwing }: { touch: boolean; className?: string; onSwing: (id: string, closed: boolean) => void }) {
   const id = useReach((s) => s.door)
   useEditor((s) => s.doorsClosed)
   if (!id) return null
   const shut = isShut(id)
   if (touch) {
     return (
-      <Button size="lg" className="absolute bottom-20 left-1/2 z-10 -translate-x-1/2 rounded-full shadow-lg" onClick={() => onSwing(id, !shut)}>
+      <Button size="lg" className={cn('absolute end-3 z-10 rounded-full shadow-lg', className)} onClick={() => onSwing(id, !shut)}>
         {shut ? <DoorOpen /> : <DoorClosed />} {nearLabel(id, shut)}
       </Button>
     )
@@ -521,6 +534,31 @@ function NearDoor({ touch, onSwing }: { touch: boolean; onSwing: (id: string, cl
     </div>
   )
 }
+
+/** What the picture takes in, beside the lighting panel. */
+function lensOf(ctx: Ctx): Reach {
+  const v = Math.tan(THREE.MathUtils.degToRad(verticalFov(ctx.lens, ctx.camera.aspect)) / 2)
+  return { h: v * ctx.camera.aspect * besidePanel(ctx), v }
+}
+
+/** Whether what's picked is in the picture, from where the camera stands: in the same room, or from outside. */
+function inPicture(ctx: Ctx, view: string): boolean {
+  const st = useEditor.getState()
+  const floor = currentFloor(st)
+  const id = view.slice(view.indexOf(':') + 1)
+  const inside = roomOfCamera(ctx)
+  const room = view.startsWith('room:') ? floor.rooms.find((r) => r.id === id) : undefined
+  if (room && inside) return room.id === inside.id
+  const sym = view.startsWith('item:') ? floor.symbols.find((s) => s.id === id) : undefined
+  const at = room ? labelPoint(room.points) : sym && symbolPose(sym, floor.rooms)
+  if (!at) return false
+  // (An item on or in a wall is a little way out of its room.)
+  if (inside && !(pointInPolygon(at, inside.points) || sym?.wall?.roomId === inside.id || nearEdge(inside.points, at))) return false
+  _p.set(at.x, floorBase(st.project, floor.id) + (sym ? (sym.elevation ?? 0) + sym.height / 2 : 0), at.y).multiplyScalar(WORLD_SCALE)
+  _p.project(ctx.camera)
+  return _p.z < 1 && Math.abs(_p.x) < 0.85 && Math.abs(_p.y) < 0.9
+}
+const nearEdge = (pts: { x: number; y: number }[], p: { x: number; y: number }) => pts.some((a, i) => projectOnSegment(p, a, pts[(i + 1) % pts.length]).dist < 15)
 
 /** How much of the picture is seen beside the lighting panel, across: all of it (1) with the panel put away. */
 function besidePanel(ctx: Ctx): number {
@@ -722,8 +760,7 @@ export default function Viewer3D() {
   /** What the scene was last built from, so showing the view again doesn't rebuild an unchanged scene. */
   const builtFrom = useRef<unknown[]>([])
   const [photos, setPhotos] = useState(0)
-  const [tour, setTour] = useState(false)
-  const [active, setActive] = useState<string | null>(null)
+  /** Going from one viewpoint to the next by itself. */
   const [playing, setPlaying] = useState(false)
   const viewpoints = useMemo(() => computeViewpoints(project, floorId), [project, floorId])
 
@@ -765,8 +802,11 @@ export default function Viewer3D() {
       wallTop: -Infinity,
       nav: null,
       lens: useEditor.getState().settings.lens3d,
-      tour: null,
+      points: [],
       markers: new Map(),
+      at: null,
+      leftWith: null,
+      onSteer: () => {},
       flight: null,
       glide: null,
       doorAnims: [],
@@ -819,7 +859,8 @@ export default function Viewer3D() {
       collideBelow: () => ctx.wallTop,
       // Allow looking up at ceilings while walking.
       onStart: () => {
-        if (!ctx.tour) controls.maxPolarAngle = Math.PI - 0.05
+        controls.maxPolarAngle = Math.PI - 0.05
+        ctx.onSteer()
       },
     })
     ctx.nav = nav
@@ -952,6 +993,7 @@ export default function Viewer3D() {
     if (!visible) {
       // (Coming back, what's selected shows itself off again.)
       ctx.picked = ''
+      ctx.leftWith = viewOf(useEditor.getState().selection)
       return
     }
     ctx.dirty = true
@@ -992,101 +1034,82 @@ export default function Viewer3D() {
     ctx.dirty = true
   }, [])
 
-  /** Stand inside the selected room (or the biggest one) at eye level. */
-  const walkInside = useCallback(() => {
+  // ---------- viewpoints ----------
+  /** Fly to where something's seen from, to look about, walk or zoom from there. `at`: the viewpoint it is, if it's one. */
+  const fly = useCallback((eye: THREE.Vector3, look: THREE.Vector3, at?: string) => {
     const ctx = ctxRef.current
     if (!ctx) return
-    const st = useEditor.getState()
-    const floor = currentFloor(st)
-    const sel = st.selection
-    const selSym = sel?.kind === 'symbol' ? floor.symbols.find((x) => x.id === sel.id) : undefined
-    const byArea = [...floor.rooms].sort((a, b) => {
-      const A = bbox(a.points)
-      const B = bbox(b.points)
-      return (B.maxX - B.minX) * (B.maxY - B.minY) - (A.maxX - A.minX) * (A.maxY - A.minY)
-    })
-    const room =
-      (sel?.kind === 'room' ? floor.rooms.find((r) => r.id === sel.id) : undefined) ??
-      (selSym ? floor.rooms.find((r) => pointInPolygon({ x: selSym.x, y: selSym.y }, r.points)) : undefined) ??
-      byArea[0]
-    if (!room) return
-    const idx = st.project.floors.findIndex((f) => f.id === floor.id)
-    const base = st.project.floors.slice(0, idx).reduce((s, f) => s + f.height + SLAB, 0)
-    const b = bbox(room.points)
-    const c = labelPoint(room.points)
-    // Stand near a corner, looking across the room.
-    const eye = new THREE.Vector3(b.minX + (b.maxX - b.minX) * 0.15, base + 160, b.maxY - (b.maxY - b.minY) * 0.15)
-    const look = new THREE.Vector3(c.x, base + 130, c.y)
-    ctx.camera.position.copy(eye.multiplyScalar(WORLD_SCALE))
-    ctx.controls.target.copy(look.multiplyScalar(WORLD_SCALE))
-    ctx.controls.maxPolarAngle = Math.PI - 0.1
-    ctx.controls.update()
+    ctx.at = at ? { id: at, eye: eye.clone() } : null
+    if (at) useWhere.setState({ id: at })
+    ctx.glide = null
+    ctx.controls.enabled = false
+    ctx.controls.maxPolarAngle = Math.PI - 0.05
+    ctx.flight = planFlight(ctx.camera, walls(ctx), ctx.wallTop, eye, look)
     ctx.dirty = true
-    if (st.settings.daylight > 0.3) setSettings({ daylight: 0.03 })
-    if (!st.settings.showCeilings) setSettings({ showCeilings: true })
-  }, [setSettings])
+  }, [])
 
-  // ---------- viewpoints ----------
+  /** Go to a viewpoint; to the room it's shown already, from another angle. */
   const goTo = useCallback(
     (id: string) => {
       const ctx = ctxRef.current
       const vp = viewpoints.find((v) => v.id === id)
       if (!ctx || !vp) return
-      ctx.flight = planFlight(ctx.camera, walls(ctx), ctx.wallTop, vp.eye, vp.look)
-      ctx.controls.enabled = false
-      ctx.dirty = true
-      setActive(id)
+      const [first, second] = vp.views(lensOf(ctx), useEditor.getState().doorsClosed)
+      const there = ctx.at?.id === id && ctx.at.eye.distanceTo(first.eye) < 0.05 && (!!ctx.flight || standsAt(ctx, first.eye))
+      const { eye, look } = second && there ? second : first
+      // (A saved view says which way it looks, not how far: about what's in front, or the floor, seen from above.)
+      const dir = look.clone().sub(eye).normalize()
+      const far = vp.kind !== 'saved' ? eye.distanceTo(look) : dir.y < -0.15 ? Math.min(30, Math.max(1, (eye.y - 1) / -dir.y)) : 3
+      fly(eye, eye.clone().addScaledVector(dir, far), id)
     },
-    [viewpoints],
+    [viewpoints, fly],
   )
 
   const step = useCallback(
     (dir: 1 | -1) => {
       if (!viewpoints.length) return
-      const i = viewpoints.findIndex((v) => v.id === active)
+      const i = viewpoints.findIndex((v) => v.id === useWhere.getState().id)
       const next = i < 0 ? (dir > 0 ? 0 : viewpoints.length - 1) : (i + dir + viewpoints.length) % viewpoints.length
       goTo(viewpoints[next].id)
     },
-    [viewpoints, active, goTo],
+    [viewpoints, goTo],
   )
 
-  const startTour = () => {
-    setTour(true)
-    // Start outside, looking over the whole home with a marker in every room.
-    const first = viewpoints.find((v) => v.kind === 'outside') ?? viewpoints[0]
-    if (first) goTo(first.id)
+  /** Stand inside the selected room (or the biggest one), its ceiling on and its lights showing. */
+  const walkInside = useCallback(() => {
+    const st = useEditor.getState()
+    const floor = currentFloor(st)
+    const sel = st.selection
+    const selSym = sel?.kind === 'symbol' ? floor.symbols.find((x) => x.id === sel.id) : undefined
+    const size = (r: Room) => {
+      const b = bbox(r.points)
+      return (b.maxX - b.minX) * (b.maxY - b.minY)
+    }
+    const room =
+      (sel?.kind === 'room' ? floor.rooms.find((r) => r.id === sel.id) : undefined) ??
+      (selSym ? floor.rooms.find((r) => pointInPolygon({ x: selSym.x, y: selSym.y }, r.points)) : undefined) ??
+      [...floor.rooms].sort((a, b) => size(b) - size(a))[0]
+    if (!room) return
+    setPlaying(false)
+    goTo(`room:${room.id}`)
+    if (st.settings.daylight > 0.3) setSettings({ daylight: 0.03 })
+    if (!st.settings.showCeilings) setSettings({ showCeilings: true })
+  }, [goTo, setSettings])
+
+  /** The whole home, from above or at an angle. */
+  const overview = (mode: 'perspective' | 'top') => {
+    setPlaying(false)
+    if (ctxRef.current) ctxRef.current.at = null
+    frame(mode, true)
   }
 
-  /** Back to free orbiting, keeping the current view. */
-  const exitTour = useCallback(() => {
-    setTour(false)
-    setActive(null)
-    setPlaying(false)
-    const ctx = ctxRef.current
-    if (!ctx) return
-    ctx.flight = null
-    ctx.controls.enabled = true
-    const cam = ctx.camera.position
-    const dir = ctx.controls.target.clone().sub(cam).normalize()
-    // Orbit around what's in front: the floor when looking down from above, else a few meters ahead.
-    const reach = dir.y < -0.15 ? Math.min(30, (cam.y - 1) / -dir.y) : 3
-    ctx.controls.target.copy(cam).addScaledVector(dir, Math.max(1, reach))
-    ctx.controls.maxPolarAngle = Math.PI - 0.05
-    ctx.dirty = true
-  }, [])
-
+  // Where their markers go, placed as it's drawn.
   useEffect(() => {
     const ctx = ctxRef.current
     if (!ctx) return
-    ctx.tour = tour ? { points: viewpoints, active } : null
-    updateWalking(ctx)
-    ctx.nav?.setLookOnly(tour)
-    const c = ctx.controls
-    c.enableZoom = c.enablePan = !tour
-    c.minPolarAngle = tour ? 0.15 : 0
-    if (tour) c.maxPolarAngle = Math.PI - 0.15
-    applyLens(ctx)
-  }, [tour, viewpoints, active])
+    ctx.points = viewpoints
+    ctx.dirty = true
+  }, [viewpoints])
 
   useEffect(() => {
     const ctx = ctxRef.current
@@ -1097,19 +1120,23 @@ export default function Viewer3D() {
 
   useEffect(() => ctxRef.current?.stage.setSetting(quality), [quality])
 
-  // Automatic tour: move on to the next viewpoint every few seconds.
+  // Automatic tour: on to the next viewpoint every few seconds, until someone takes over (walks, or looks round).
   useEffect(() => {
     if (!playing || !visible) return
-    const t = setTimeout(() => step(1), active ? 6500 : 0)
-    return () => clearTimeout(t)
-  }, [playing, active, step, visible])
-
-  // Page Up / Page Down (also what presentation clickers send) step through viewpoints; Esc leaves.
+    step(1)
+    const t = setInterval(() => step(1), 6500)
+    return () => clearInterval(t)
+  }, [playing, step, visible])
   useEffect(() => {
-    if (!tour || !visible) return
+    if (ctxRef.current) ctxRef.current.onSteer = () => setPlaying(false)
+  }, [])
+
+  // Page Up / Page Down (also what presentation clickers send) step through viewpoints; Esc stops the tour.
+  useEffect(() => {
+    if (!visible) return
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof Element && e.target.closest('input, textarea, select, [role="dialog"]:not([data-slot="popover-content"]), [role="menu"], [role="listbox"]')) return
-      if (e.key === 'Escape') exitTour()
+      if (e.key === 'Escape') setPlaying(false)
       else if (e.key === 'PageDown' || e.key === 'PageUp') {
         e.preventDefault()
         step(e.key === 'PageDown' ? 1 : -1)
@@ -1117,7 +1144,7 @@ export default function Viewer3D() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [tour, step, exitTour, visible])
+  }, [step, visible])
 
   // ---------- saved views ----------
   const savedActions = {
@@ -1138,8 +1165,9 @@ export default function Viewer3D() {
         const f = draftFloor(d)
         f.views = [...(f.views ?? []), { id, name, ...view }]
       })
-      if (tour) setActive(`saved:${id}`)
-      toast.success(t('Saved “{name}”', { name }), { description: tour ? undefined : t('Find it under Viewpoints.') })
+      ctx.at = { id: `saved:${id}`, eye: ctx.camera.position.clone() }
+      ctx.placeDirty = true
+      toast.success(t('Saved “{name}”', { name }), { description: t('Find it under Viewpoints.') })
     },
     onRename: (savedId: string, name: string) =>
       useEditor.getState().commit((d) => {
@@ -1162,11 +1190,13 @@ export default function Viewer3D() {
         const f = draftFloor(d)
         f.views = (f.views ?? []).filter((x) => x.id !== savedId)
       })
-      if (active === `saved:${savedId}`) setActive(null)
+      const ctx = ctxRef.current
+      if (ctx?.at?.id === `saved:${savedId}`) ctx.at = null
+      if (ctx) ctx.placeDirty = true
     },
   }
 
-  /** Fly to where an item's seen well from (see itemView), and look about, walk or zoom from there. */
+  /** Fly to where an item's seen well from (see itemView). */
   const goToItem = useCallback(
     (id: string) => {
       const ctx = ctxRef.current
@@ -1176,24 +1206,16 @@ export default function Viewer3D() {
       if (!ctx || !sym) return
       const base = floorBase(st.project, floor.id)
       const at = (p: { x: number; y: number; h: number }) => new THREE.Vector3(p.x, base + p.h, p.y).multiplyScalar(WORLD_SCALE)
-      const v = Math.tan(THREE.MathUtils.degToRad(verticalFov(ctx.lens, ctx.camera.aspect)) / 2)
+      const lens = lensOf(ctx)
+      const { v } = lens
       const seen = itemView(sym, floor, { h: v * ctx.camera.aspect * Math.min(1, besidePanel(ctx) / FILL), v }, st.doorsClosed)
-      let [eye, look] = seen ? [at(seen.eye), at(seen.look)] : []
-      if (!eye || !look) {
-        // A light all round a room's ceiling: from the room's own viewpoint, up at it.
-        const vp = viewpoints.find((p) => p.id === `room:${sym.room}`)
-        if (!vp) return
-        eye = vp.eye.clone()
-        look = vp.look.clone().setY((base + floor.height - 30) * WORLD_SCALE)
-      }
-      exitTour()
-      ctx.glide = null
-      ctx.controls.enabled = false
-      ctx.controls.maxPolarAngle = Math.PI - 0.05
-      ctx.flight = { ...planFlight(ctx.camera, walls(ctx), ctx.wallTop, eye, look), reach: eye.distanceTo(look) }
-      ctx.dirty = true
+      setPlaying(false)
+      if (seen) return fly(at(seen.eye), at(seen.look))
+      // A light all round a room's ceiling: from the room's own viewpoint, up at it.
+      const all = viewpoints.find((p) => p.id === `room:${sym.room}`)?.views(lens, st.doorsClosed)[0]
+      if (all) fly(all.eye.clone(), all.look.clone().setY((base + floor.height - 30) * WORLD_SCALE))
     },
-    [viewpoints, exitTour],
+    [viewpoints, fly],
   )
 
   // "View in 3D" on a room, a saved view or an item: go there once the scene is ready.
@@ -1201,11 +1223,17 @@ export default function Viewer3D() {
   useEffect(() => {
     if (!pendingView || !built || !visible) return
     const t = setTimeout(() => {
+      const { pendingIfUnseen } = useUi.getState()
       useUi.getState().setPendingView(null)
       const id = pendingView
+      const ctx = ctxRef.current
+      if (!ctx) return
+      // Back from the plan with the same thing picked, and it's in the picture: as it was left.
+      const same = pendingIfUnseen && ctx.leftWith === id && !id.startsWith('saved:') && inPicture(ctx, id)
+      ctx.leftWith = null
+      if (same) return
       if (id.startsWith('item:')) return goToItem(id.slice(5))
-      if (!viewpoints.some((v) => v.id === id)) return
-      setTour(true)
+      setPlaying(false)
       goTo(id)
     })
     return () => clearTimeout(t)
@@ -1329,10 +1357,13 @@ export default function Viewer3D() {
     if (ctxRef.current) ctxRef.current.aside = px
   }, [])
 
-  const goInside = useCallback(() => {
-    exitTour()
-    walkInside()
-  }, [exitTour, walkInside])
+  /** Go to a viewpoint by hand: the automatic tour stops there. */
+  const visit = (id: string) => {
+    setPlaying(false)
+    goTo(id)
+  }
+  /** The bar for what's picked is along the bottom: what's there makes way for it. */
+  const picking = useSelectionBar()
 
   /** Swing or slide these doors open or shut. */
   const moveDoors = (ids: string[], closed: boolean) => swingDoors(ctxRef.current, ids, closed)
@@ -1391,17 +1422,16 @@ export default function Viewer3D() {
     if (look.current?.id !== e.pointerId) return
     look.current = null
     const ctx = ctxRef.current
-    if (ctx && (ctx.walking || ctx.tour)) ctx.renderer.domElement.style.cursor = 'grab'
+    if (ctx?.walking) ctx.renderer.domElement.style.cursor = 'grab'
   }
   const onPointerDown = (e: RPointerEvent) => {
     down.current = { x: e.clientX, y: e.clientY }
     if (e.pointerType === 'touch' && !touched) setTouched(true)
     if (e.pointerType === 'touch') fingers.current.add(e.pointerId)
-    // Walking inside or at a viewpoint, one finger or the main button looks around; a second finger pinches or moves
-    // instead.
+    // Walking inside, one finger or the main button looks around; a second finger pinches or moves instead.
     const ctx = ctxRef.current
     const one = e.pointerType === 'touch' ? fingers.current.size === 1 : e.button === 0
-    look.current = ctx && (ctx.walking || ctx.tour) && ctx.controls.enabled && one ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
+    look.current = ctx?.walking && ctx.controls.enabled && one ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
     // Looking around by hand pauses the automatic tour.
     if (playing) setPlaying(false)
   }
@@ -1453,7 +1483,7 @@ export default function Viewer3D() {
         onPointerUp={onPointerUp}
         onPointerCancel={onLookEnd}
       />
-      {!compiling && <NearDoor touch={touch} onSwing={(id, closed) => swingDoors(ctxRef.current, [id], closed)} />}
+      {!compiling && <NearDoor touch={touch} className={picking ? 'bottom-31' : 'bottom-17'} onSwing={(id, closed) => swingDoors(ctxRef.current, [id], closed)} />}
       {compiling === 'rough' && (
         <div className="pointer-events-none absolute bottom-20 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border bg-background/90 px-3 py-1.5 text-xs text-muted-foreground shadow-sm backdrop-blur">
           <Loader className="size-3.5" label={t('Adding the materials')} />
@@ -1468,8 +1498,8 @@ export default function Viewer3D() {
           </div>
         </div>
       )}
-      {tour && <ViewpointMarkers points={viewpoints} onGo={goTo} register={registerMarker} />}
-      <LightingPanel onCover={cover} onAside={besideIt} onInside={goInside} />
+      <ViewpointMarkers points={viewpoints} onGo={visit} register={registerMarker} />
+      <LightingPanel onCover={cover} onAside={besideIt} onInside={walkInside} />
       <div className="absolute top-3 right-3 flex items-center gap-1.5 rounded-lg border bg-background/90 p-1 shadow-sm backdrop-blur" data-tour="camera3d">
         {floorCount > 1 && (
           <Select value={filter} onValueChange={(v) => setSettings({ floors3d: v as FloorFilter })}>
@@ -1483,15 +1513,23 @@ export default function Viewer3D() {
             </SelectContent>
           </Select>
         )}
+        {/* (Where there's a bar for what's picked, it's in that.) */}
+        {!picking && viewOf(selection) && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon-sm" className="text-primary" onClick={() => viewIn3D()} aria-label={t('Go to {place}', { place: selectionName(selection, currentFloor(useEditor.getState())) })}>
+                <Focus />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{t('Go to {place}', { place: selectionName(selection, currentFloor(useEditor.getState())) })}</TooltipContent>
+          </Tooltip>
+        )}
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => {
-                exitTour()
-                frame('top', true)
-              }}
+              onClick={() => overview('top')}
               aria-label={t('Top view')}
             >
               <SquareDashed />
@@ -1504,10 +1542,7 @@ export default function Viewer3D() {
             <Button
               variant="ghost"
               size="icon-sm"
-              onClick={() => {
-                exitTour()
-                frame('perspective', true)
-              }}
+              onClick={() => overview('perspective')}
               aria-label={t('Reset camera')}
             >
               <RotateCcw />
@@ -1615,64 +1650,41 @@ export default function Viewer3D() {
             <p className="mt-3 text-xs text-muted-foreground">
               {t('Walls stop you when you walk inside; go through doorways. Fly above the walls to move freely. Try “Walk inside” in the Lighting panel first.')}
             </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {t('In Viewpoints, the arrow keys and numpad look around, PgUp / PgDn go to the previous / next spot and Esc leaves.')}
-            </p>
           </PopoverContent>
         </Popover>
         )}
       </div>
-      {tour ? (
+      {touch ? (
         <>
-          <ViewpointBar
-            points={viewpoints}
-            active={active}
-            playing={playing}
-            onGo={goTo}
-            onStep={step}
-            onTogglePlay={() => setPlaying((p) => !p)}
-            onExit={exitTour}
-            saved={savedActions}
-          />
-          <div className="pointer-events-none absolute bottom-30 left-1/2 -translate-x-1/2 rounded-full bg-foreground/80 px-3 py-1.5 text-xs whitespace-nowrap text-background max-md:hidden">
-            {t('Drag to look around · tap a marker or a name to go there')}
-          </div>
-        </>
-      ) : (
-        <>
-          {touch ? (
-            <>
-              {!compiling && (!touched || (walking && !looked)) && (
-                <div className="pointer-events-none absolute bottom-36 left-1/2 max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-2xl bg-foreground/80 px-3 py-1.5 text-center text-xs text-background">
-                  {walking ? t('Drag to look around · the stick walks') : t('Drag to turn around · pinch to zoom · two fingers to move · the stick walks')}
-                </div>
-              )}
-              <TouchStick className="absolute start-4 bottom-18 z-10" onMove={(x, y) => ctxRef.current?.nav?.setStick(x, y)} />
-            </>
-          ) : (
-            <div className="pointer-events-none absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground/80 px-3 py-1.5 text-xs whitespace-nowrap text-background max-md:hidden">
-              <Keyboard className="size-3.5" />
-              {walking
-                ? t('Drag to look around · WASD / arrows to walk · Q / E down / up · Shift faster')
-                : t('WASD / arrows to walk · numpad to look around · Q / E down / up · Shift faster')}
+          {!compiling && (!touched || (walking && !looked)) && (
+            <div className={cn('pointer-events-none absolute left-1/2 max-w-[calc(100%-1.5rem)] -translate-x-1/2 rounded-2xl bg-foreground/80 px-3 py-1.5 text-center text-xs text-background', picking ? 'bottom-62' : 'bottom-49')}>
+              {walking ? t('Drag to look around · the stick walks') : t('Drag to turn around · pinch to zoom · two fingers to move · the stick walks')}
             </div>
           )}
-          <div className="absolute end-3 bottom-3 flex items-center gap-2">
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="secondary" size="icon-lg" className="rounded-full shadow-lg" onClick={savedActions.onSave} aria-label={t('Save this view')}>
-                  <BookmarkPlus />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{t('Save this view')}</TooltipContent>
-            </Tooltip>
-            {viewpoints.length > 0 && (
-              <Button size="lg" className="rounded-full shadow-lg" onClick={startTour} data-tour="viewpoints">
-                <Camera /> {t('Viewpoints')}
-              </Button>
-            )}
-          </div>
+          <TouchStick className={cn('absolute start-4 z-10', picking ? 'bottom-31' : 'bottom-18')} onMove={(x, y) => ctxRef.current?.nav?.setStick(x, y)} />
         </>
+      ) : (
+        <div className="pointer-events-none absolute bottom-16 left-1/2 flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-foreground/80 px-3 py-1.5 text-xs whitespace-nowrap text-background max-md:hidden">
+          <Keyboard className="size-3.5" />
+          {walking
+            ? t('Drag to look around · WASD / arrows to walk · Q / E down / up · Shift faster')
+            : t('WASD / arrows to walk · numpad to look around · Q / E down / up · Shift faster')}
+        </div>
+      )}
+      {viewpoints.length > 0 && (
+        <ViewpointBar
+          className={cn('absolute end-3 z-10', picking ? 'bottom-17' : 'bottom-3')}
+          points={viewpoints}
+          playing={playing}
+          onGo={visit}
+          onStep={(dir) => {
+            setPlaying(false)
+            step(dir)
+          }}
+          onAngle={() => visit(`room:${useWhere.getState().room}`)}
+          onTogglePlay={() => setPlaying((p) => !p)}
+          saved={savedActions}
+        />
       )}
     </div>
   )
