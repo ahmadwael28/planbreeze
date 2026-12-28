@@ -451,6 +451,9 @@ function chevron(w: number, len: number): Omit<Layout, 'angle'> {
   return { block: [2 * X, rows * h], pieces }
 }
 
+/** The piece a skirting board is drawn as: one that's neither lighter nor darker than its color. */
+const BOARD = 65
+
 /** How a finish's pieces are laid (in the plan's or the wall's own coordinates). Null for seamless finishes. */
 export function surfaceLayout(s: Surface, place: Place = 'floor'): Layout | null {
   const { def, size, pattern } = finishOf(s, place)
@@ -458,6 +461,8 @@ export function surfaceLayout(s: Surface, place: Place = 'floor'): Layout | null
   const turn = s.turned ? 90 : 0
   const along = { x: 1, y: 0 }
   const [w, len] = [Math.min(...size), Math.max(...size)]
+  // Planks on a wall are only ever its skirting: one board after another, all alike (this one's shade is the color's own).
+  if (def.kind === 'plank' && place === 'wall') return { block: [len, w], pieces: [{ pts: rect(0, 0, len, w), axis: along, id: BOARD }], angle: turn }
   if (def.kind === 'slats') {
     // Upright slats with grooves between them.
     const [slat, gap] = size

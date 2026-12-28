@@ -151,6 +151,28 @@ describe('takeoff', () => {
     expect(skirtingTotals(f).find((x) => x.look.style === 'gap')?.look).toMatchObject({ of: 'metal', height: 2 })
   })
 
+  it('has skirting like the floor, whatever the floor is, but round a carpet', () => {
+    // 300 × 200 each: 10 m round.
+    const f = floorOf(rectPoints(0, 0, 300, 200), rectPoints(310, 0, 300, 200), rectPoints(620, 0, 300, 200), rectPoints(930, 0, 300, 200))
+    const [wood, parquet, cement, carpet] = f.rooms
+    wood.floor = { finish: 'hdf', color: '#c9a27a', pattern: 'chevron' }
+    parquet.floor = { finish: 'parquet', color: '#b88a5a' }
+    parquet.skirting = { height: 12 }
+    cement.floor = { finish: 'concrete', color: '#c9c7c2' }
+    carpet.floor = { finish: 'carpet' }
+    // Planks as boards 2.4 m long, as high as it is; microcement has no pieces.
+    expect(skirtingTotals(f).map(({ look, length }) => [look.of, look.surface, look.color, length])).toEqual([
+      ['floor', { finish: 'hdf', color: '#c9a27a', size: [8, 240], pattern: 'straight' }, undefined, 1000],
+      ['floor', { finish: 'parquet', color: '#b88a5a', size: [12, 240], pattern: 'straight' }, undefined, 1000],
+      ['floor', { finish: 'concrete', color: '#c9c7c2' }, undefined, 1000],
+      ['paint', undefined, '#fafaf9', 1000],
+    ])
+    // Painted, where that's been chosen; and carpet, if it's wanted.
+    wood.skirting = { of: 'paint' }
+    carpet.skirting = { of: 'floor' }
+    expect(skirtingTotals(f).map(({ look }) => look.surface?.finish ?? look.color)).toEqual(['#fafaf9', 'parquet', 'concrete', 'carpet'])
+  })
+
   describe('the floor in a doorway', () => {
     /** Two rooms side by side, a 90 cm door in the 10 cm wall between them. */
     const joined = (more: Partial<PlanSymbol> = {}, same = false) => {

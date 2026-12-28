@@ -8,7 +8,7 @@
 - ceilings, with gypsum levels, bulkhead sides, coves, pockets, gaps, boxes and beams;
 - stair openings (`stairOpenings`: stairs that reach the floor above), off the ceiling below and the floor above, with the gypsum faces round them; `takeoff(floor, below, above)` needs the floors round it;
 - the floor in doorways (`doorwayFloor`, `model/thresholds.ts`): each side's room's own up to the middle of the wall, or a slab of stone across it; metal strips over the joint are `stripTotals`;
-- skirting (`skirting`, `skirtingTotals`), from the same stretches the 3D view builds (`skirtingRuns` in `model/skirting.ts`);
+- skirting (`skirting`, `skirtingTotals`), from the same stretches the 3D view builds (`skirtingRuns` in `model/skirting.ts`). It's usually in its floor's own finish, whatever that is, but round a carpet (`skirtingOf`): tiles as strips, planks as boards 2.4 m long (`SKIRTING_BOARD`), so a new floor finish needs to look right as skirting too;
 - stone (place `'stone'`): worktops, vanity and bench tops, door thresholds, niche sills, and the shelves on toilet boxes and half walls. Each piece is counted in its stone (a `WORKTOPS` id, or `SHELF_STONE`), with its front-edge length.
 
 The Summary panel and each room's "Surfaces to finish" are built from it. It measures what the 3D view builds, from the same model helpers: `builtBox` and `halfWallBoxes` in `model/built.ts`, the `ceilingZones`/`bandEdge` functions in `model/lighting.ts`, and `wallBands`. When a 3D shape changes, the takeoff follows it.

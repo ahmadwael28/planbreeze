@@ -1,7 +1,8 @@
 /**
  * Skirting: what runs along the foot of the walls, between them and the floor. Each room has its own (Room.skirting), or
- * what's usual: strips cut from the floor's own tiles where it's tiled, a white board elsewhere. The 3D view builds it (see
- * three/trim) and the takeoff counts it, from the same stretches.
+ * what's usual, the same as its floor: strips cut from its tiles, long boards in its wood, its microcement carried on up;
+ * and round a carpet, a white board. The 3D view builds it (see three/trim) and the takeoff counts it, from the same
+ * stretches.
  */
 import { FINISHES, finishOf, startsAtFloor, wallSurfaceAt } from './finishes'
 import { add, dist, dot, mul, signedArea, sub } from './geometry'
@@ -29,6 +30,8 @@ export const SKIRTING_WOODS = FINISHES.hdf.colors
 /** How high it usually is (cm); a shadow gap. */
 export const SKIRTING_HEIGHT = 8
 export const GAP_HEIGHT = 2
+/** How long a board of it is, in the finish of a floor of planks (cm): they're sold like that, not cut from the planks. */
+export const SKIRTING_BOARD = 240
 /** How far a board stands out from the wall, and the shadow line over one that's level with it (cm). */
 export const SKIRTING_THICK = 1.2
 export const SHADOW_LINE = 1
@@ -42,14 +45,18 @@ export interface SkirtingLook {
   color?: string
   stone?: Worktop
   metal?: Metal
-  /** Of the floor's own finish: laid along the wall in strips. */
+  /** Of the floor's own finish: laid along the wall in strips, or boards. */
   surface?: Surface
 }
 
-/** The floor's finish as strips along the foot of the wall: its tile (or plank), the long way along, one after another. */
-function strips(s: Surface): Surface {
+/**
+ * The floor's finish along the foot of the wall: its tile, the long way along, one after another; or, of planks, boards
+ * as high as the skirting (but in a photo of the plank, that's as big as it is).
+ */
+function strips(s: Surface, height: number): Surface {
   const f = finishOf(s, 'floor')
-  return { finish: s.finish, color: f.color, ...(s.gloss && { gloss: s.gloss }), ...(s.image && { image: s.image }), ...(f.size && { size: f.size, pattern: 'straight' as const }) }
+  const size: [number, number] | undefined = f.def.kind === 'plank' && !s.image ? [height, SKIRTING_BOARD] : f.size
+  return { finish: s.finish, color: f.color, ...(s.gloss && { gloss: s.gloss }), ...(s.image && { image: s.image }), ...(size && { size, pattern: 'straight' as const }) }
 }
 
 /** What a room's skirting is: as chosen, or as usual (see the top of this file). */
@@ -57,12 +64,13 @@ export function skirtingOf(room: Room, floor: Floor): SkirtingLook {
   const s = room.skirting ?? {}
   const style = s.style ?? 'on'
   const under = room.floor ?? usualFloor(room, floor)
-  const of = style === 'gap' ? 'metal' : (s.of ?? (finishOf(under, 'floor').def.kind === 'tile' ? 'floor' : 'paint'))
+  const of = style === 'gap' ? 'metal' : (s.of ?? (under.finish === 'carpet' ? 'paint' : 'floor'))
+  const height = s.height ?? (style === 'gap' ? GAP_HEIGHT : SKIRTING_HEIGHT)
   return {
     style,
     of,
-    height: s.height ?? (style === 'gap' ? GAP_HEIGHT : SKIRTING_HEIGHT),
-    ...(of === 'floor' && { surface: strips(under) }),
+    height,
+    ...(of === 'floor' && { surface: strips(under, height) }),
     ...(of === 'paint' && { color: s.color ?? SKIRTING_WHITE }),
     ...(of === 'wood' && { color: s.color ?? SKIRTING_WOODS[0].hex }),
     ...(of === 'stone' && { stone: WORKTOPS.find((w) => w.id === s.top) ?? WORKTOPS[0] }),
