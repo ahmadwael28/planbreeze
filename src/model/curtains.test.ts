@@ -54,6 +54,32 @@ describe('a divided window whose sash tilts into a curtain', () => {
   })
 })
 
+describe('a window that opens into the room, through a curtain', () => {
+  // 120 × 120, 90 up, in the same wall: its sashes 51 wide, hinged 54 from its middle.
+  const win = (more: Partial<PlanSymbol> = {}): PlanSymbol => ({ ...newSymbol('window', 200, 305), id: 'w', width: 120, height: 120, elevation: 90, swingIn: true, wall: { roomId: 'r', edge: 2, offset: 200 }, ...more })
+
+  it('has a sash standing across it at each side, as high as its top', () => {
+    // 4.5 thick and 1.5 clear either side: from 48 to 55.5; 90 + 114 = 204 high.
+    const found = doorsAcross(curtain(), [room], [win()]).sort((a, b) => a.stands[0] - b.stands[0])
+    expect(found).toEqual([
+      { id: 'w', stands: [expect.closeTo(-55.5), expect.closeTo(-48)], top: 204 },
+      { id: 'w', stands: [expect.closeTo(48), expect.closeTo(55.5)], top: 204 },
+    ])
+  })
+
+  it('isn’t in its way if it opens out, or slides', () => {
+    expect(doorsAcross(curtain(), [room], [win({ swingIn: undefined })])).toEqual([])
+    expect(doorsAcross(curtain(), [room], [win({ doors: 'sliding' })])).toEqual([])
+  })
+
+  it('starts shut, and has the curtain drawn clear once it’s opened', () => {
+    const f = plan(win(), curtain({ open: 0 }))
+    const [w, c] = f.symbols
+    expect([openNow(w, f, {}), openNow(c, f, {})]).toEqual([0, 0])
+    expect([openNow(w, f, { w: false }), openNow(c, f, { w: false })]).toEqual([1, 2])
+  })
+})
+
 describe('drawn clear of the door', () => {
   const across = [{ stands: [-41.5, -34] as [number, number] }]
   it('a panel is gathered beyond the leaf, where the curtain goes on past it', () => {

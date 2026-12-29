@@ -4,7 +4,7 @@ import { newSymbol } from './project'
 import { fanSize, frameOf, startsShut, SYMBOL_MAP, windowOpens, windowSashes } from './symbols'
 import { resized } from './sizes'
 import type { PlanSymbol } from './types'
-import { canDivide, dividedPanes, tiltOf, windowRail } from './windows'
+import { canDivide, dividedPanes, hasPair, sashesIn, tiltOf, windowPanes, windowRail } from './windows'
 
 const window = (type: string, width: number, more: Partial<PlanSymbol> = {}): PlanSymbol => ({ ...newSymbol(type, 0, 0), width, ...more })
 
@@ -44,6 +44,48 @@ describe('a window’s sashes', () => {
     expect(frameOf(window('window', 120))).toBe(white)
     expect(white.name).toBe('White')
     expect(frameOf(window('window', 120, { frame: other.hex }))).toBe(other)
+  })
+})
+
+describe('a hinged window’s sashes', () => {
+  /** 120 × 120: 54 either side of its middle inside its 6 cm frame, 6 to 114 up. */
+  const plain = (more: Partial<PlanSymbol> = {}) => window('window', 120, { height: 120, ...more })
+  const across = (sym: PlanSymbol) => windowPanes(sym).map((p) => [p.x0, p.x1])
+
+  it('have a post between them: 108 less 6, so 51 each', () => {
+    expect(windowPanes(plain())).toEqual([
+      { x0: -54, x1: -3, y0: 6, y1: 114, hinge: 'left' },
+      { x0: 3, x1: 54, y0: 6, y1: 114, hinge: 'right' },
+    ])
+  })
+
+  it('or close on each other, 54 each, one over the other', () => {
+    expect(windowPanes(plain({ meet: true }))).toEqual([
+      { x0: -54, x1: 0, y0: 6, y1: 114, hinge: 'left', meets: 'under' },
+      { x0: 0, x1: 54, y0: 6, y1: 114, hinge: 'right', meets: 'over' },
+    ])
+  })
+
+  it('keep a post where one’s hinged on it, or beside a fan', () => {
+    // 300 wide: 288 inside, less the one post, is 94 each. The last two are both hinged at their right.
+    expect(across(window('window', 300, { meet: true }))).toEqual([[-144, -50], [-50, 44], [50, 144]])
+    expect(windowPanes(plain({ meet: true, fan: 'right' }))).toEqual([
+      { x0: -54, x1: -3, y0: 6, y1: 114, hinge: 'left' },
+      { x0: 3, x1: 54, y0: 6, y1: 114, fan: true },
+    ])
+    expect([hasPair(plain()), hasPair(plain({ fan: 'right' })), hasPair(window('window', 80)), hasPair(plain({ doors: 'sliding' }))]).toEqual([true, false, false, false])
+  })
+
+  it('close on each other over the rail of a divided one: 58 inside is 29 each', () => {
+    expect(across(window('window', 70, { height: 70, divided: {}, meet: true })).slice(1)).toEqual([[-29, 0], [0, 29]])
+  })
+
+  it('turn into the room only if they’re set to', () => {
+    expect(sashesIn(plain())).toEqual([])
+    expect(sashesIn(plain({ swingIn: true })).map((p) => p.hinge)).toEqual(['left', 'right'])
+    expect(sashesIn(plain({ swingIn: true, doors: 'sliding' }))).toEqual([])
+    // (A divided one's: only those over its rail that open. The one under it tilts.)
+    expect(sashesIn(window('window', 70, { height: 70, fan: 'left', divided: {}, swingIn: true })).map((p) => p.hinge)).toEqual(['right'])
   })
 })
 

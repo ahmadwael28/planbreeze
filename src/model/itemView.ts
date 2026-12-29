@@ -122,9 +122,9 @@ export function whatsRound(floor: Floor, near: (p: Point, by: number) => boolean
   for (const s of floor.symbols) {
     const def = SYMBOL_MAP.get(s.type)
     if (def?.opens && def.wall && openNow(s, floor, closed)) {
-      for (const { hinge, tip } of leavesOf(s, floor.rooms)) {
+      for (const { hinge, tip, bottom, top } of leavesOf(s, floor.rooms)) {
         const l = Math.hypot(tip.x - hinge.x, tip.y - hinge.y)
-        const block = { x: (hinge.x + tip.x) / 2, y: (hinge.y + tip.y) / 2, cos: (tip.x - hinge.x) / l, sin: (tip.y - hinge.y) / l, w: l / 2, d: 4, z0: 0, z1: s.height }
+        const block = { x: (hinge.x + tip.x) / 2, y: (hinge.y + tip.y) / 2, cos: (tip.x - hinge.x) / l, sin: (tip.y - hinge.y) / l, w: l / 2, d: 4, z0: bottom, z1: top }
         if (near(block, 100)) round.leaves.push({ block, id: s.id })
       }
     }

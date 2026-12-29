@@ -33,7 +33,7 @@ import {
   cutLine,
   NEO,
 } from '@/model/shower'
-import { dividedPanes, tiltOf, WINDOW_BAR } from '@/model/windows'
+import { SASH_FACE, SASH_T, tiltOf, WINDOW_BAR, windowPanes } from '@/model/windows'
 import type { ColumnBox, GlassRun, HeadPlace, Stretch, WallPoint } from '@/model/shower'
 import { cmUVs, dress, roundOf } from './surfaces'
 import type { Feel } from './surfaces'
@@ -4968,10 +4968,13 @@ function extractorFan(k: Kit, p: THREE.Group, size: number, x: number, y: number
 
 /**
  * A window, its inside toward +z: its sashes in their frame, opening as chosen (see windowSashes). Hinged ones turn out
- * of the room, clear of curtains and what stands at the window; sliding ones run on two tracks, the room's side over the other.
+ * of the room, clear of curtains and what stands at the window, or into it, a post between two or none (see model/windows);
+ * sliding ones run on two tracks, the room's side over the other.
  * One divided in height has a rail across it, a sash tilting into the room under it and its panes over it (see model/windows).
  */
 function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number) {
+  /** Two sashes that close on each other: half of what's between them, and how wide the strip is that laps it. */
+  const [SEAM, LAP] = [0.15, 2.6]
   const g = new THREE.Group()
   const color = frameOf(sym)
   const frame = k.q(color?.hex ?? COLORS.frame, color?.metal ? 'metal' : 'satin')
@@ -4996,27 +4999,36 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
     } else if (grip === 'top') p.add(box(11, 1.4, 1.6, x, y1 - st / 2 - 0.7, z + t / 2 + 0.8, chrome))
     else if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), (y0 + y1) / 2 - 6, z + t / 2 + 0.8, chrome))
   }
-  if (sym.divided) {
-    const [low, ...over] = dividedPanes(sym)
-    g.add(box(w - 2 * f, WINDOW_BAR, fd, 0, low.y1, 0, frame))
-    for (const p of over.slice(1)) g.add(box(WINDOW_BAR, p.y1 - p.y0, fd, p.x0 - WINDOW_BAR / 2, p.y0, 0, frame))
-    for (const p of [low, ...over]) {
-      const [x, sw] = [(p.x0 + p.x1) / 2, p.x1 - p.x0]
+  if (!slides) {
+    const panes = windowPanes(sym)
+    // (A divided one's lower pane is by itself, under its rail.)
+    const over = sym.divided ? panes.slice(1) : panes
+    if (sym.divided) g.add(box(w - 2 * f, WINDOW_BAR, fd, 0, panes[0].y1, 0, frame))
+    over.slice(1).forEach((p, i) => {
+      const post = p.x0 - over[i].x1
+      if (post > 0.1) g.add(box(post, p.y1 - p.y0, fd, p.x0 - post / 2, p.y0, 0, frame))
+    })
+    for (const p of panes) {
+      // (Two that close on each other have a hair between them.)
+      const [x0, x1] = [p.x0 + (p.meets === 'over' ? SEAM : 0), p.x1 - (p.meets === 'under' ? SEAM : 0)]
+      const [x, sw] = [(x0 + x1) / 2, x1 - x0]
       if (p.hinge === 'bottom') {
         // Hinged at its face to the room, so its bottom edge lifts clear of the frame as it tilts.
-        g.add(tilting(p.y0, 3.25, tiltOf(sym)!.angle, (leaf) => sash(leaf, x, 1, sw, 3.5, 4.5, 'top', false, p.y0, p.y1)))
+        g.add(tilting(p.y0, SASH_FACE, tiltOf(sym)!.angle, (leaf) => sash(leaf, x, 1, sw, 3.5, SASH_T, 'top', false, p.y0, p.y1)))
       } else if (p.hinge) {
         const side = p.hinge === 'right' ? 1 : -1
         const leaf = new THREE.Group()
-        sash(leaf, x, 1, sw, 3.5, 4.5, -side, false, p.y0, p.y1)
-        g.add(turning(leaf, { x: side > 0 ? p.x1 : p.x0, z: -1.25 }, (-side * 80 * Math.PI) / 180))
+        sash(leaf, x, 1, sw, 3.5, SASH_T, p.meets === 'under' ? 0 : -side, false, p.y0, p.y1)
+        // The one that opens first laps the other, on the side they open to.
+        if (p.meets === 'over') leaf.add(box(LAP, p.y1 - p.y0, 0.7, p.x0, p.y0, sym.swingIn ? SASH_FACE + 0.35 : SASH_FACE - SASH_T - 0.35, frame))
+        g.add(turning(leaf, { x: side > 0 ? p.x1 : p.x0, z: sym.swingIn ? SASH_FACE : SASH_FACE - SASH_T }, sym.swingIn ? (side * Math.PI) / 2 : (-side * 80 * Math.PI) / 180))
       } else {
         const still = fixedPanel()
-        sash(still, x, 1, sw, 3.5, 4.5, 0, p.fan, p.y0, p.y1)
+        sash(still, x, 1, sw, 3.5, SASH_T, 0, p.fan, p.y0, p.y1)
         g.add(still)
       }
     }
-  } else if (slides) {
+  } else {
     const track = 1.9
     const pw = (w - 2 * f) / n
     const over = 2.2
@@ -5036,23 +5048,6 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
         build(still)
         g.add(still)
       }
-    }
-  } else {
-    const inner = (w - f * (n + 1)) / n
-    for (let i = 0; i < n; i++) {
-      const x = -w / 2 + f + inner / 2 + i * (inner + f)
-      if (i) g.add(box(f, h, fd, x - inner / 2 - f / 2, 0, 0, frame))
-      // Hinged at the outer side of a pair.
-      const side = i % 2 || (n > 1 && i === n - 1) ? 1 : -1
-      if (i === fan) {
-        const still = fixedPanel()
-        sash(still, x, 1, inner, 3.5, 4.5, 0, true)
-        g.add(still)
-        continue
-      }
-      const leaf = new THREE.Group()
-      sash(leaf, x, 1, inner, 3.5, 4.5, -side)
-      g.add(turning(leaf, { x: x + (side * inner) / 2, z: -1.25 }, (-side * 80 * Math.PI) / 180))
     }
   }
   g.add(rbox(w + 8, 3, wallT / 2 + 4, 0.8, 0, -3, wallT / 4 + 2, k.q(COLORS.white, 'satin'))) // inside sill

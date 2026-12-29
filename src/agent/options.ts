@@ -207,6 +207,7 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   },
   leaves: { of: ['door-barn', 'door-pocket'], says: 'two leaves, parting', shape: z.literal(2) },
   fan: { of: WINDOWS, says: 'an extractor fan in the pane at this end', shape: side },
+  meet: { of: WINDOWS, says: 'a hinged one’s two sashes close on each other, with no post between them', shape: on },
   frosted: { of: WINDOWS, says: 'frosted glass', shape: on },
   divided: {
     of: WINDOWS,
@@ -426,7 +427,7 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   fixedLength: { of: ['shower'], says: 'how long the fixed part of the side with the way in is (cm)', shape: cm(10, 200) },
   fixedAtEnd: { of: ['shower'], says: 'that fixed part at the other end', shape: on },
   doorWidth: { of: ['shower'], says: 'how wide its door or way in is (cm)', shape: cm(40, 120) },
-  swingIn: { of: ['shower', 'shower-neo'], says: 'its hinged door opens inward', shape: on },
+  swingIn: { of: ['shower', 'shower-neo', ...WINDOWS], says: 'its hinged door (a window’s sashes hinged at a side) opens inward, not outward', shape: on },
   hingeFar: { of: ['shower', 'shower-neo'], says: 'hinged at the far end', shape: on },
   glassToCeiling: { of: ['shower'], says: 'its glass up to the ceiling', shape: on },
   brace: { of: ['shower'], says: 'a bar holding a walk-in’s panel', shape: oneOf('wall', 'ceiling') },

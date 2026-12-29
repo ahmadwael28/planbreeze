@@ -473,6 +473,11 @@ export interface PlanSymbol {
   glassToCeiling?: boolean
   /** Walk-in showers: a bar holding their glass panel, from its free top corner across to the wall or up to the ceiling. */
   brace?: 'wall' | 'ceiling'
+  /**
+   * Windows: two sashes hinged at opposite sides close on each other, with no post between them. (`swingIn`: their sashes
+   * hinged at a side open into the room, not out of it.) See model/windows.
+   */
+  meet?: boolean
   /** Windows: an extractor fan in the pane at this end (as seen from inside), which doesn't open; and frosted glass. */
   fan?: 'left' | 'right'
   frosted?: boolean

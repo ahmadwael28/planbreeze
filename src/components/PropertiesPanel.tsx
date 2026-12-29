@@ -102,6 +102,7 @@ import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
 import { DRESSING, FITTED, MEDIA } from '@/model/fitted'
 import { PANEL } from '@/model/panelling'
 import { ToiletCabinet } from './ToiletCabinet'
+import { WindowPicture } from './WindowPicture'
 import { upperCabinets } from '@/model/stacking'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, resizeItem, setUpperKind, shapeUpper, shapeWasherCabinet, upperKind, washerUnder } from '@/model/choices'
@@ -156,7 +157,7 @@ import { HeaderAction, Inspector, Panel } from './Inspector'
 import { CeilingSection, GroupLightSection, GrooveLightWalls, HiddenLightControls, LightSection, SwitchSection } from './LightingProps'
 import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize, MediaLines, mediaLightSummary, MediaPanels } from './FittedProps'
 import { mirrorName } from './MirrorShapes'
-import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, flueSaid, HeaterFlue, HeaterKind, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, windowGlassSaid } from './BathProps'
+import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, flueSaid, HeaterFlue, HeaterKind, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, sashesSaid, windowGlassSaid, WindowSashes } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
 import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
@@ -2955,13 +2956,13 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       ),
     })
   }
-  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'divided', said: dividedSaid(sym, units), node: <WindowDivided sym={sym} units={units} /> })
+  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'divided', said: sym.divided && [dividedSaid(sym, units), sashesSaid(sym)].filter(Boolean).join(' · '), node: <WindowDivided sym={sym} units={units} /> })
   if (DOOR_DEFAULT[sym.type] && sym.type !== 'shower' && !sym.divided) {
     const doors = sym.doors ?? DOOR_DEFAULT[sym.type]
     const window = sym.type.startsWith('window')
     options.push({
       key: 'doors',
-      said: doors === 'sliding' ? t('Sliding') : t('Hinged'),
+      said: doors === 'sliding' ? t('Sliding') : [t('Hinged'), sashesSaid(sym)].filter(Boolean).join(' · '),
       node: (
         <>
           <Choice
@@ -2973,6 +2974,8 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
               { value: 'sliding', label: t('Sliding') },
             ]}
           />
+          {window && doors === 'hinged' && <WindowPicture sym={sym} />}
+          {window && <WindowSashes sym={sym} />}
           {window && <p className="text-xs text-muted-foreground">{t('In 3D, click it once it’s selected to open it or shut it.')}</p>}
         </>
       ),

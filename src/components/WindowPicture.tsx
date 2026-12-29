@@ -1,6 +1,6 @@
 import { frameOf } from '@/model/symbols'
 import type { PlanSymbol } from '@/model/types'
-import { dividedPanes, WINDOW_BAR, WINDOW_FRAME } from '@/model/windows'
+import { WINDOW_BAR, WINDOW_FRAME, windowPanes } from '@/model/windows'
 import type { WindowPane } from '@/model/windows'
 import { shade } from './shade'
 
@@ -26,22 +26,22 @@ function Pane({ p, frame, glass }: { p: WindowPane; frame: string; glass: string
         </g>
       )}
       {p.hinge === 'bottom' && <rect x={x - 5.5} y={-p.y1 + SASH / 2 - 0.8} width={11} height={1.6} rx={0.8} fill={METAL} />}
-      {(p.hinge === 'left' || p.hinge === 'right') && <rect x={(p.hinge === 'left' ? p.x1 - SASH / 2 : p.x0 + SASH / 2) - 0.8} y={y - 5.5} width={1.6} height={11} rx={0.8} fill={METAL} />}
+      {(p.hinge === 'left' || p.hinge === 'right') && p.meets !== 'under' && <rect x={(p.hinge === 'left' ? p.x1 - SASH / 2 : p.x0 + SASH / 2) - 0.8} y={y - 5.5} width={1.6} height={11} rx={0.8} fill={METAL} />}
     </g>
   )
 }
 
-/** A divided window from inside: its frame, the rail and posts in it, and its panes, drawn from the model (see model/windows). */
+/** A hinged window from inside: its frame, the rail and posts in it, and its panes, drawn from the model (see model/windows). */
 export function WindowPicture({ sym }: { sym: PlanSymbol }) {
   const [w, h] = [sym.width, sym.height]
   const frame = frameOf(sym)?.hex ?? '#f5f5f4'
-  const panes = dividedPanes(sym)
+  const panes = windowPanes(sym)
   const glass = sym.frosted ? '#d5dde0' : '#bcd6e6'
   return (
     <svg viewBox={`${-w / 2 - 6} ${-h - 2} ${w + 12} ${h + 8}`} className="h-32 w-full rounded-md bg-muted/60 p-1" aria-hidden="true">
       <g transform={sym.flipX ? 'scale(-1 1)' : undefined}>
         <rect x={-w / 2} y={-h} width={w} height={h} fill={frame} stroke={shade(frame, -0.35)} strokeWidth={0.8} />
-        <rect x={-w / 2 + WINDOW_FRAME} y={-panes[0].y1 - WINDOW_BAR} width={w - 2 * WINDOW_FRAME} height={WINDOW_BAR} fill={shade(frame, -0.06)} />
+        {sym.divided && <rect x={-w / 2 + WINDOW_FRAME} y={-panes[0].y1 - WINDOW_BAR} width={w - 2 * WINDOW_FRAME} height={WINDOW_BAR} fill={shade(frame, -0.06)} />}
         {panes.map((p, i) => (
           <Pane key={i} p={p} frame={frame} glass={glass} />
         ))}

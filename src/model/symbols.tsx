@@ -23,7 +23,7 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
-import { dividedPanes, tiltOf } from './windows'
+import { dividedPanes, SASH_FACE, sashesIn, tiltOf } from './windows'
 import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
 import { flueOf, GAS_HEATERS, HEATER, HEATERS, isGas } from './heater'
 import type { HeaterSize } from './heater'
@@ -637,7 +637,7 @@ const WINDOW_FRAMES: FrameColor[] = [{ name: 'White', hex: '#f5f5f4' }, ...ALU_F
 const FAN_AND_SASH = 50
 
 /**
- * A window's sashes: how many, and how they open: hinged (each by itself, out of the room) or sliding (two on two
+ * A window's sashes: how many, and how they open: hinged (out of the room, or into it: see model/windows) or sliding (two on two
  * tracks; four across a wide one, the middle two sliding apart). With an extractor fan in one (the first or the last,
  * `fan`), that one stays still and there's always another beside it, unless the window's too narrow for two. In a window
  * divided in height, these are the panes over its rail: hinged, and two if there's room (see model/windows).
@@ -712,6 +712,15 @@ function windowFan(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSy
   )
 }
 
+/** Sashes that open into the room, on the plan: how far each reaches, and its way there (dashed). */
+function sashesSwung(k: ReturnType<typeof kit>, w: number, sym?: PlanSymbol) {
+  return sashesIn({ ...sym, width: w } as PlanSymbol).map((p) => {
+    const wide = p.x1 - p.x0
+    const [x, free, sweep] = p.hinge === 'left' ? [p.x0, p.x1, 0] : [p.x1, p.x0, 1]
+    return <path key={x} data-swing="" d={`M${x},${SASH_FACE} V${SASH_FACE + wide} A${wide},${wide} 0 0 ${sweep} ${free},${SASH_FACE}`} {...k.thin} strokeDasharray="4 3" />
+  })
+}
+
 /**
  * A window divided in height, on the plan: the posts between the panes over its rail, its fan, and (dashed) how far the
  * top of the sash under it tilts into the room.
@@ -730,6 +739,7 @@ function dividedWindow(k: ReturnType<typeof kit>, w: number, d: number, sym: Pla
         return <line key={i} x1={x} y1={-d / 2} x2={x} y2={d / 2} {...k.line} />
       })}
       {tilt && <path data-tilt="" d={`M${low.x0},0 L${low.x0 + 1},${tilt.out} L${low.x1 - 1},${tilt.out} L${low.x1},0`} {...k.thin} strokeDasharray="4 3" />}
+      {sashesSwung(k, w, at)}
       {windowFan(k, w, d, at)}
     </>
   )
@@ -1693,6 +1703,7 @@ export const SYMBOLS: SymbolDef[] = [
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
           {sym?.doors === 'sliding' ? slidingSashes(k, w, d, windowSashes(sym).n, windowSashes(sym).fan) : <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />}
+          {sashesSwung(k, w, sym)}
           {windowFan(k, w, d, sym)}
         </>
       )
@@ -1725,6 +1736,7 @@ export const SYMBOLS: SymbolDef[] = [
               <line x1={0} y1={-d / 2} x2={0} y2={d / 2} {...k.line} />
             </>
           )}
+          {sashesSwung(k, w, sym)}
           {windowFan(k, w, d, sym)}
         </>
       )

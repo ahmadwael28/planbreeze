@@ -13,7 +13,7 @@ import { heaterHung } from '@/model/stacking'
 import { HEATER_KINDS, styleOf, vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
 import { formatLength } from '@/model/units'
-import { canDivide, dividedPanes, railRange, windowRail } from '@/model/windows'
+import { canDivide, dividedPanes, hasPair, railRange, sashesIn, sideHung, windowPanes, windowRail } from '@/model/windows'
 import { draftFloor, useEditor } from '@/store/editor'
 import { Choice } from './Choice'
 import { Field } from './FinishProps'
@@ -344,8 +344,65 @@ export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units })
               { value: 'fixed', label: t('Fixed') },
             ]}
           />
+          <WindowSashes sym={sym} />
           {windowOpens(sym) && <Hint>{t('In 3D, click it once it’s selected to open it or shut it.')}</Hint>}
         </>
+      )}
+    </>
+  )
+}
+
+const isWindow = (sym: PlanSymbol) => sym.type === 'window' || sym.type === 'window-wide'
+
+/** How a hinged window's sashes open, where that's not as usual. */
+export const sashesSaid = (sym: PlanSymbol) => (isWindow(sym) && sashesIn(sym).length ? t('Opens inwards') : undefined)
+
+/** Which way a window's sashes hinged at a side open, and whether two of them have a post between; and the same for its floor's other hinged windows. */
+export function WindowSashes({ sym }: { sym: PlanSymbol }) {
+  const floor = useEditor((s) => s.project.floors.find((f) => f.id === s.floorId))
+  if (!windowPanes(sym).some(sideHung)) return null
+  const pair = hasPair(sym)
+  /** Whether another window opens in another way, in what it has a choice of. */
+  const differs = (o: PlanSymbol) => o.id !== sym.id && isWindow(o) && windowPanes(o).some(sideHung) && (!!o.swingIn !== !!sym.swingIn || (pair && hasPair(o) && !!o.meet !== !!sym.meet))
+  return (
+    <>
+      <Choice
+        label={t('Opens')}
+        value={sym.swingIn ? 'in' : 'out'}
+        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'in' ? (s.swingIn = true) : delete s.swingIn))}
+        options={[
+          { value: 'out', label: t('Outwards') },
+          { value: 'in', label: t('Inwards') },
+        ]}
+      />
+      {pair && (
+        <Choice
+          label={t('Between two sashes')}
+          value={sym.meet ? 'meet' : 'post'}
+          onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'meet' ? (s.meet = true) : delete s.meet))}
+          options={[
+            { value: 'post', label: t('A post') },
+            { value: 'meet', label: t('Nothing'), title: t('They close on each other') },
+          ]}
+        />
+      )}
+      {floor?.symbols.some(differs) && (
+        <Everywhere
+          onClick={() =>
+            useEditor.getState().commit((d) => {
+              for (const s of draftFloor(d).symbols) {
+                if (!differs(s)) continue
+                if (sym.swingIn) s.swingIn = true
+                else delete s.swingIn
+                if (!pair || !hasPair(s)) continue
+                if (sym.meet) s.meet = true
+                else delete s.meet
+              }
+            })
+          }
+        >
+          {t('All hinged windows on this floor open like this')}
+        </Everywhere>
       )}
     </>
   )
