@@ -11,6 +11,8 @@ export interface ChoiceOption<T extends string> {
   /** The label as plain text, for the dropdown it becomes when there's no room (when `label` isn't text). */
   text?: string
   title?: string
+  /** There is one, but it can't be chosen here (say why under it). */
+  disabled?: boolean
 }
 
 interface Base<T extends string> {
@@ -66,7 +68,7 @@ export function Choice<T extends string>(props: Props<T>) {
   }, [label, stacked])
 
   const items = options.map((o) => (
-    <ToggleGroupPrimitive.Item key={o.value} value={o.value} title={o.title} className={ITEM}>
+    <ToggleGroupPrimitive.Item key={o.value} value={o.value} title={o.title} disabled={o.disabled} className={ITEM}>
       {o.label}
     </ToggleGroupPrimitive.Item>
   ))
@@ -80,7 +82,7 @@ export function Choice<T extends string>(props: Props<T>) {
         </SelectTrigger>
         <SelectContent>
           {options.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
+            <SelectItem key={o.value} value={o.value} disabled={o.disabled}>
               {o.text ?? o.label}
             </SelectItem>
           ))}

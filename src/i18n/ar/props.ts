@@ -412,6 +412,7 @@ export default {
   'Its ring is {across} across, over a {through} hole in the glass.': 'قطر إطاره {across}، فوق فتحة قطرها {through} في الزجاج.',
   'Its face is {across} each way, and its body goes through an opening of {through}.': 'واجهته {across} في كل اتجاه، وجسمه يمر من فتحة {through}.',
   'Its pane is too small for one: even a {size} fan is {across} across. It’s drawn smaller, to fit.': 'المكان أصغر من أن يتسع لشفاط: حتى مقاس {size} عرضه {across}. مرسوم أصغر من الحقيقة ليناسبه.',
+  'A {size} one needs a pane at least {need} each way. This one is {wide} wide and {high} high.': 'مقاس {size} يحتاج ضلفة لا تقل عن {need} في كل اتجاه. هذه عرضها {wide} وارتفاعها {high}.',
   'It takes all of the upper part, which stays shut: it’s too narrow for a pane beside it.': 'يأخذ الجزء العلوي كله ويبقى مغلقًا: أضيق من أن يتسع لضلفة بجانبه.',
   Panes: 'التقسيم',
   'Full height': 'بكامل الارتفاع',

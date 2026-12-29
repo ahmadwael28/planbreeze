@@ -1,6 +1,6 @@
 /** Extractor fans in windows, by hand-worked numbers: which fit, where they are, and what's round them. */
 import { describe, expect, it } from 'vitest'
-import { FAN_KINDS, fanBuilt, fanChanged, fanPane, fanSize, fanSizes, slidesBy } from './fans'
+import { FAN_KINDS, fanBuilt, fanChanged, fanPane, fanSize, fanSizes, fanTooBig, slidesBy } from './fans'
 import type { FanBuilt, Rect } from './fans'
 import { upgrade } from './migrate'
 import { newProject, newSymbol } from './project'
@@ -25,13 +25,24 @@ describe('the fan that fits', () => {
   })
 
   it('is the biggest that fits, up to 20, unless it’s asked to be another', () => {
-    // 100 × 100: two panes of (88 − 6) / 2 = 41 by 88. 38 of glass takes a 29 ring; 41 takes the biggest face, 40.
-    expect([fanSizes(window(100, 100)), fanSizes(window(100, 100, square()))]).toEqual([[15, 20], [15, 20, 25, 30]])
+    // 100 × 100: two panes of (88 − 6) / 2 = 41 by 88. 38 of glass takes the biggest ring, 38; 41 takes the biggest face, 40.
+    expect([fanSizes(window(100, 100)), fanSizes(window(100, 100, square()))]).toEqual([[15, 20, 25, 30], [15, 20, 25, 30]])
     expect([fanSize(window(100, 100)), fanSize(window(100, 100, square())), fanSize(window(100, 100, square(30)))]).toEqual([20, 20, 30])
+    expect(fanBuilt(window(100, 100, { fanOf: { size: 30 } }))).toMatchObject({ kind: 'round', size: 30, scale: 1, across: 38, through: 33.7 })
     expect(fanSize(window(100, 100, { fanOf: { size: 15 } }))).toBe(15)
-    // Asked for one that doesn't fit, the biggest under it that does; for one the kind isn't made in, as usual.
+    // Asked for one that doesn't fit, the biggest under it that does: 90 wide has panes of 36, 33 of it glass, just short
+    // of a 25's ring; 91 has 33.5.
     expect(fanSize(window(90, 100, square(30)))).toBe(25)
-    expect(fanSize(window(100, 100, { fanOf: { size: 30 } }))).toBe(20)
+    expect([90, 91].map((w) => fanSize(window(w, 100, { fanOf: { size: 30 } })))).toEqual([20, 25])
+  })
+
+  it('says how big a pane the next one up needs', () => {
+    // The 70 × 70 one's pane is 27 each way: a 20's ring is 29, and 3 of bead round it; its face is 30, over the bead.
+    expect(fanTooBig(seventy())).toEqual({ size: 20, need: 32, wide: 27, high: 27 })
+    expect(fanTooBig(seventy(square()))).toEqual({ size: 20, need: 30, wide: 27, high: 27 })
+    // 36 by 88: a 25's ring is 33.5, and 3. Where all of them fit, there's none.
+    expect(fanTooBig(window(90, 100))).toEqual({ size: 25, need: 36.5, wide: 36, high: 88 })
+    expect([fanTooBig(window(100, 100)), fanTooBig(window(100, 100, square())), fanTooBig(window(100, 100, { fan: undefined }))]).toEqual([null, null, null])
   })
 
   it('is drawn smaller where none does', () => {
@@ -46,7 +57,7 @@ describe('the fan that fits', () => {
     const w = window(100, 100)
     expect([fanChanged(w, { size: 20 }), fanChanged(w, { size: 15 }), fanChanged(w, { kind: 'square' })]).toEqual([undefined, { size: 15 }, { kind: 'square' }])
     const big = window(100, 100, square(30))
-    expect([fanChanged(big, { size: 20 }), fanChanged(big, { kind: 'round' })]).toEqual([{ kind: 'square' }, undefined])
+    expect([fanChanged(big, { size: 20 }), fanChanged(big, { kind: 'round' })]).toEqual([{ kind: 'square' }, { size: 30 }])
     expect(fanChanged(window(100, 100, { fanOf: { size: 15 } }), { kind: 'square' })).toEqual({ kind: 'square', size: 15 })
   })
 
@@ -155,7 +166,7 @@ describe('a fan in any window that can have one', () => {
     const sliding = windows.filter((w) => w.doors === 'sliding')
     expect(sliding.length).toBeGreaterThan(50)
     for (const win of sliding) {
-      for (const fanOf of [undefined, { kind: 'square' as const }, { kind: 'square' as const, size: 30 as const }]) {
+      for (const fanOf of [undefined, { size: 30 as const }, { kind: 'square' as const }, { kind: 'square' as const, size: 30 as const }]) {
         const sym = { ...win, fanOf }
         const by = slidesBy(sym)
         slidingSashes(sym).forEach((s, i) => {

@@ -286,7 +286,8 @@ describe('furniture', () => {
     // As usual, it's left out; and it goes with its fan.
     await ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'round' } } }] })
     expect(of('window')[0]).not.toHaveProperty('fanOf')
-    await expect(ask('edit_items', { changes: [{ id, options: { fanOf: { size: 30 } } }] })).rejects.toThrow('a round one is 15 or 20')
+    await ask('edit_items', { changes: [{ id, options: { fanOf: { size: 30 } } }] })
+    expect(of('window')[0]).toMatchObject({ fanOf: { size: 30 } })
     await ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'square' } } }] })
     await ask('edit_items', { changes: [{ id, options: { fan: null } }] })
     expect(of('window')[0]).not.toHaveProperty('fanOf')

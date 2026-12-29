@@ -23,7 +23,7 @@ interface FanMake {
 
 /**
  * The kinds and sizes there are, the usual kind first, the smallest size first. (Approximate, from fans of a few makers
- * that are alike: correct them here.)
+ * that are alike: correct them here. The round 30 goes by a 12 inch one, and the 25 is between that and the 20.)
  */
 export const FAN_KINDS: { id: FanKind; name: string; hint: string; /** How far it stands into the room, and out. */ inside: number; outside: number; sizes: FanMake[] }[] = [
   {
@@ -35,6 +35,8 @@ export const FAN_KINDS: { id: FanKind; name: string; hint: string; /** How far i
     sizes: [
       { size: 15, across: 22.5, through: 18.6 },
       { size: 20, across: 29, through: 24 },
+      { size: 25, across: 33.5, through: 28.8 },
+      { size: 30, across: 38, through: 33.7 },
     ],
   },
   {
@@ -112,6 +114,18 @@ export function fanSizes(sym: Fanned, kind = fanKind(sym)): FanSize[] {
   if (!pane) return []
   const room = roomFor(kind, pane)
   return kindOf(kind).sizes.flatMap((s) => (s.across <= room + 1e-6 ? [s.size] : []))
+}
+
+/** The smallest size of its kind that's too big for a window's pane, if any is: how big that would have to be, each way, and how big it is. */
+export function fanTooBig(sym: Fanned): { size: FanSize; need: number; wide: number; high: number } | null {
+  const pane = fanPane(sym)
+  if (!pane) return null
+  const kind = fanKind(sym)
+  const [wide, high] = [pane.x1 - pane.x0, pane.y1 - pane.y0]
+  const fit = fanSizes(sym)
+  const next = kindOf(kind).sizes.find((s) => !fit.includes(s.size))
+  // (What's round a round one's glass, on both sides, is on top of its ring.)
+  return next ? { size: next.size, need: next.across + Math.min(wide, high) - roomFor(kind, pane), wide, high } : null
 }
 
 /** The size it is: the biggest that fits, up to the one it's asked to be, or 20. The smallest there is if none fits. */

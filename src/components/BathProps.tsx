@@ -2,7 +2,7 @@ import { t, tc } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { chooseStyle, shapeMirror } from '@/model/choices'
-import { FAN_KINDS, fanBuilt, fanChanged, fanKind, fanSize, fanSizes } from '@/model/fans'
+import { FAN_KINDS, fanBuilt, fanChanged, fanKind, fanSize, fanSizes, fanTooBig } from '@/model/fans'
 import type { FanKind, FanSize } from '@/model/fans'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
 import { FLUE_REACH, flueOf, heaterSize, heaterSizes, isGas } from '@/model/heater'
@@ -477,7 +477,7 @@ export function windowGlassSaid(sym: PlanSymbol, units: Units) {
   return [sym.frosted ? t('Frosted glass') : undefined, sym.fan ? (fanKind(sym) === 'square' ? t('Square fan, {size}', { size }) : t('Round fan, {size}', { size })) : undefined].filter(Boolean).join(' · ') || undefined
 }
 
-/** Which fan a window has: its kind, and its size, of those that fit its pane. */
+/** Which fan a window has: its kind, and its size, of those that fit its pane (and what a bigger one would need). */
 function WindowFan({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const fan = fanBuilt(sym)
   if (!fan) return null
@@ -488,6 +488,7 @@ function WindowFan({ sym, units }: { sym: PlanSymbol; units: Units }) {
       else delete s.fanOf
     })
   const sizes = fanSizes(sym)
+  const tooBig = fanTooBig(sym)
   const [across, through, size] = [fan.across / fan.scale, fan.through / fan.scale, fan.size].map((v) => inText(formatSmall(v, units)))
   return (
     <>
@@ -518,8 +519,19 @@ function WindowFan({ sym, units }: { sym: PlanSymbol; units: Units }) {
           label={t('Size')}
           value={`${fan.size}`}
           onChange={(v) => change({ size: Number(v) as FanSize })}
-          options={sizes.map((s) => ({ value: `${s}`, label: <bdi>{formatSmall(s, units)}</bdi>, text: formatSmall(s, units) }))}
-        />
+          options={FAN_KINDS.find((k) => k.id === fan.kind)!.sizes.map(({ size: s }) => ({ value: `${s}`, label: <bdi>{formatSmall(s, units)}</bdi>, text: formatSmall(s, units), disabled: !sizes.includes(s) }))}
+        >
+          {tooBig && (
+            <Hint>
+              {t('A {size} one needs a pane at least {need} each way. This one is {wide} wide and {high} high.', {
+                size: inText(formatSmall(tooBig.size, units)),
+                need: inText(formatSmall(tooBig.need, units)),
+                wide: inText(formatSmall(tooBig.wide, units)),
+                high: inText(formatSmall(tooBig.high, units)),
+              })}
+            </Hint>
+          )}
+        </Choice>
       )}
       <Hint>
         {!sizes.length
