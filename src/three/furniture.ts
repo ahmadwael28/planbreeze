@@ -33,7 +33,9 @@ import {
   cutLine,
   NEO,
 } from '@/model/shower'
-import { SASH_FACE, SASH_T, tiltOf, WINDOW_BAR, windowPanes } from '@/model/windows'
+import { fanBuilt, GLASS_T, slidesBy } from '@/model/fans'
+import type { FanBuilt, Rect } from '@/model/fans'
+import { BEAD, BEAD_BACK, BEAD_FACE, SASH_FACE, SASH_T, slidingSashes, SLIDING, tiltOf, WINDOW_BAR, WINDOW_FRAME, windowPanes } from '@/model/windows'
 import type { ColumnBox, GlassRun, HeadPlace, Stretch, WallPoint } from '@/model/shower'
 import { cmUVs, dress, roundOf } from './surfaces'
 import type { Feel } from './surfaces'
@@ -45,6 +47,8 @@ import { bedside, headboard, stuffMat } from './joinery'
 import { bedsideOf, headCloth, headPieces, hasLamp, BED_HEAD } from '@/model/bedside'
 import { stuffOf } from '@/model/joinery'
 import { HEADS } from '@/model/panelling'
+import { fanShapes } from './fans'
+import type { FanPart, FanStuff } from './fans'
 import { middleOf as middleOfLeaf, onSide, sorted } from './sides'
 import type { Sides } from './sides'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
@@ -63,7 +67,6 @@ import {
   cornerArm,
   curtainLayers,
   curtainPanels,
-  fanSize,
   frameOf,
   hasGlass,
   islandOverhang,
@@ -75,6 +78,7 @@ import {
   vanityMirror,
   vanityLight,
   vanityUnderlit,
+  windowOpens,
   windowSashes,
   vanityMirrors,
   vanityRail,
@@ -463,7 +467,8 @@ const CORNERS: [number, number][] = [
 
 /**
  * Merge a model's meshes per material: the detail stays, the draw calls don't. Parts to be finished like the wall later
- * (a door's leaf faces and hidden frame, see buildScene) stay meshes of their own, marked as they were.
+ * (a door's leaf faces and hidden frame, see buildScene) stay meshes of their own, marked as they were, as do those whose
+ * shape is `shared` (a fan's).
  */
 export function compact(g: THREE.Group): THREE.Group {
   g.updateMatrixWorld(true)
@@ -472,6 +477,16 @@ export function compact(g: THREE.Group): THREE.Group {
   let part = 0
   g.traverse((o) => {
     if (!(o instanceof THREE.Mesh) || Array.isArray(o.material)) return
+    // A shape that's shared stays as it is, only put in its place.
+    if (o.userData.shared) {
+      const m = new THREE.Mesh(o.geometry, o.material)
+      o.matrixWorld.decompose(m.position, m.quaternion, m.scale)
+      m.userData = { ...o.userData }
+      m.castShadow = !o.userData.small
+      m.receiveShadow = true
+      kept.push(m)
+      return
+    }
     const round = roundOf(o.geometry)
     if (round) {
       round.around *= Math.max(o.scale.x, o.scale.z)
@@ -534,8 +549,13 @@ function compactModel(g: THREE.Group, wallT?: number): THREE.Group {
     piece.position.copy(p.position)
     piece.rotation.copy(p.rotation)
     if (p.userData.door) piece.userData.door = p.userData.door
+    if (p.userData.small) piece.userData.small = true
     const merged = compact(wrap).children as THREE.Mesh[]
-    if (wallT) planes.push(p.position.z + leafSides(merged, p.userData.door as DoorPart | undefined, p.position.z, wallT))
+    if (wallT) {
+      const plane = p.position.z + leafSides(merged, p.userData.door as DoorPart | undefined, p.position.z, wallT)
+      // (A fan's flaps aren't where the window shuts.)
+      if (!p.userData.small) planes.push(plane)
+    }
     if (merged.length) piece.add(...merged)
     out.add(piece)
   }
@@ -551,14 +571,16 @@ function leafSides(meshes: THREE.Mesh[], door: DoorPart | undefined, z: number, 
   // Its front faces its own room (the model's +z) shut: a leaf that turns is built open.
   const turn = door?.angle ?? 0
   const n: Sides['n'] = [-Math.sin(turn), 0, Math.cos(turn)]
-  const mid = middleOfLeaf(meshes.map((m) => m.geometry), n)
+  // (What's on it that's of a shared shape is all on one side of it, wherever that is.)
+  const own = meshes.filter((m) => !m.userData.shared)
+  const mid = middleOfLeaf(own.map((m) => m.geometry), n)
   const box = new THREE.Box3()
-  for (const m of meshes) box.union(new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute))
+  for (const m of own.length ? own : meshes) box.union(new THREE.Box3().setFromBufferAttribute(m.geometry.getAttribute('position') as THREE.BufferAttribute))
   const at = box.getCenter(new THREE.Vector3())
   at.addScaledVector(new THREE.Vector3(...n), mid - at.dot(new THREE.Vector3(...n)))
   const sides = { n, at: at.toArray() as Sides['at'], ...(!door && { fixed: true }) }
   for (const m of meshes) {
-    const face = (m.userData.wallFace as LeafFace | undefined)?.face
+    const face = (m.userData.wallFace as LeafFace | undefined)?.face ?? (m.userData.shared as 1 | -1 | undefined)
     if (face) onSide(m, face, sides)
     else sortSides(m, sides, mid, z + mid >= 0 ? 1 : -1, z + mid > wallT / 2 ? undefined : box)
   }
@@ -4968,49 +4990,44 @@ function aluSliding(k: Kit, w: number, h: number, wallT: number, alu: Mat, glass
 }
 
 /**
- * An extractor fan through a window's pane, `size` across, its middle at x and y, the glass at z: its grille on the room's
- * side, hardly out from the glass, so a sash slides past it; its motor's drum and its flaps outside.
+ * A window's extractor fan (see model/fans), its shapes shared by all that are like it: on its pane (`p`), and its flaps
+ * on the window (`g`), where they swing out as that opens.
  */
-function extractorFan(k: Kit, p: THREE.Group, size: number, x: number, y: number, z: number) {
-  const white = k.q('#f2f2ef', 'plastic')
-  const dark = k.q('#2c2d2f', 'matte')
-  const r = size / 2 - 1.2
-  /** Something with its axis through the glass. */
-  const through = (m: THREE.Object3D, at: number) => {
-    m.rotation.x = Math.PI / 2
-    m.position.set(x, y, at)
-    p.add(m)
+function extractorFan(k: Kit, g: THREE.Group, p: THREE.Group, fan: FanBuilt, opens: boolean) {
+  const stuff: Record<FanStuff, () => Mat> = {
+    white: () => k.q('#efeeea', 'plastic'),
+    blades: () => k.q('#e2e2de', 'plastic'),
+    grey: () => k.q('#6d6f73', 'plastic'),
+    dark: () => k.q('#26272a', 'plastic'),
+    black: () => k.q('#1b1c1e', 'plastic'),
+    steel: () => k.q('#b9bbbe', 'metal'),
   }
-  // The ring on the glass, dark inside, its fan's blades showing behind the grille.
-  through(lathe([[r - 1, 0], [r - 0.6, 1.5], [r + 0.4, 1.6], [size / 2, 0.9], [size / 2, 0]], 0, 0, 0, white, 40), z + 0.4)
-  through(cylinder(r - 0.5, 0.2, 0, 0, 0, dark), z + 0.5)
-  for (let i = 0; i < 5; i++) {
-    const blade = box(r * 0.42, r * 0.8, 0.2, 0, r * 0.12, 0, k.q('#5a5c5f', 'plastic'))
-    const at = new THREE.Group()
-    at.add(blade)
-    at.rotation.z = (i * 2 * Math.PI) / 5
-    at.position.set(x, y, z + 0.75)
-    p.add(at)
+  const { parts, flaps } = fanShapes(fan)
+  const put = (to: THREE.Group, { geo, stuff: of, side, small }: FanPart, y: number, z: number) => {
+    const m = part(geo, fan.x, y, z, stuff[of]())
+    m.userData = { shared: side, ...(small && { small }) }
+    to.add(m)
   }
-  // The grille: rings, held by a cross.
-  for (const q of [0.32, 0.56, 0.8]) {
-    const ring = mesh(new THREE.TorusGeometry(r * q, 0.22, 6, 40), white)
-    ring.position.set(x, y, z + 1.5)
-    p.add(ring)
+  for (const x of parts) put(p, x, fan.y, fan.z)
+  for (const top of flaps?.tops ?? []) {
+    const [y, z] = [fan.y + top, fan.z + flaps!.z]
+    const hang = (to: THREE.Group) => put(to, flaps!.part, y, z)
+    // Shut while the window is; on one that doesn't open, always.
+    if (opens) {
+      const swings = tilting(y, z, flaps!.angle, hang)
+      swings.userData.small = true
+      g.add(swings)
+    } else hang(p)
   }
-  for (const a of [Math.PI / 4, -Math.PI / 4]) {
-    const bar = box(2 * r - 1, 0.45, 0.35, 0, -0.22, 0, white)
-    const at = new THREE.Group()
-    at.add(bar)
-    at.rotation.z = a
-    at.position.set(x, y, z + 1.4)
-    p.add(at)
-  }
-  through(cylinder(r * 0.2, 1, 0, 0, 0, white), z + 1.4)
-  // Outside: the drum, a plate round it, and the flaps that shut when it stops.
-  through(cylinder(r * 0.94, 6, 0, 0, 0, white), z - 3.4)
-  p.add(rbox(size, size, 1.4, 0.6, x, y - size / 2, z - 6.6, white))
-  for (let i = 0; i < 4; i++) p.add(box(size - 3, (size - 3) / 4 - 0.4, 0.4, x, y - size / 2 + 1.7 + (i * (size - 3)) / 4, z - 7.5, white))
+}
+
+/** A pane of glass between x0 and x1, y0 and y1, its middle at z: with a round hole in it, if it's given one. */
+function glassIn(r: Rect, z: number, glass: Mat, hole?: { x: number; y: number; r: number }) {
+  const [w, h] = [r.x1 - r.x0, r.y1 - r.y0]
+  if (!hole) return box(w, h, GLASS_T, (r.x0 + r.x1) / 2, r.y0, z, glass)
+  const shape = new THREE.Shape([new THREE.Vector2(r.x0, r.y0), new THREE.Vector2(r.x1, r.y0), new THREE.Vector2(r.x1, r.y1), new THREE.Vector2(r.x0, r.y1)])
+  shape.holes.push(new THREE.Path().absarc(hole.x, hole.y, hole.r, 0, Math.PI * 2, true))
+  return part(new THREE.ExtrudeGeometry(shape, { depth: GLASS_T, bevelEnabled: false, curveSegments: 24 }), 0, 0, z - GLASS_T / 2, glass)
 }
 
 /**
@@ -5018,6 +5035,8 @@ function extractorFan(k: Kit, p: THREE.Group, size: number, x: number, y: number
  * of the room, clear of curtains and what stands at the window, or into it, a post between two or none (see model/windows);
  * sliding ones run on two tracks, the room's side over the other.
  * One divided in height has a rail across it, a sash tilting into the room under it and its panes over it (see model/windows).
+ * A pane that doesn't open has no sash: its glass is in the frame, behind a slim bead. A fan is in one of those, or in the
+ * sash that stays still of those that slide (see model/fans).
  */
 function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number) {
   /** Two sashes that close on each other: half of what's between them, and how wide the strip is that laps it. */
@@ -5027,23 +5046,27 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
   const frame = k.q(color?.hex ?? COLORS.frame, color?.metal ? 'metal' : 'satin')
   const chrome = k.q(COLORS.chrome, 'chrome')
   const glass = sym.frosted ? k.frosted() : k.glass()
-  const { sliding: slides, n, fan } = windowSashes(sym)
-  const f = slides ? 4.5 : 6
+  const slides = windowSashes(sym).sliding
+  const fan = fanBuilt(sym)
+  const f = slides ? SLIDING.frame : WINDOW_FRAME
   const fd = slides ? Math.max(7, Math.min(wallT, 9)) : 7
   for (const s of [-1, 1]) g.add(box(f, h, fd, s * (w / 2 - f / 2), 0, 0, frame))
   g.add(box(w, f, fd, 0, 0, 0, frame))
   g.add(box(w, f, fd, 0, h - f, 0, frame))
+  /** What's in a pane that doesn't open: its glass at z, or the fan in it. */
+  const still = (p: THREE.Group, fanned: boolean, glazed: Rect, z: number) => {
+    if (!fan || !fanned) return void p.add(glassIn(glazed, z, glass))
+    const { face, back } = fan.pane
+    for (const b of fan.bars) p.add(box(b.x1 - b.x0, b.y1 - b.y0, face - back, (b.x0 + b.x1) / 2, b.y0, (face + back) / 2, frame))
+    for (const r of fan.glass) p.add(glassIn(r, z, glass, fan.kind === 'round' ? { x: fan.x, y: fan.y, r: fan.through / 2 } : undefined))
+    extractorFan(k, g, p, fan, windowOpens(sym))
+  }
   /** A sash round its glass, from y0 up to y1, `st` its frame's width, with what opens it at one side of it, or at its top; or a fan in it. */
   const sash = (p: THREE.Group, x: number, z: number, sw: number, st: number, t: number, grip: number | 'top', fanned = false, y0 = f, y1 = h - f) => {
     for (const s of [-1, 1]) p.add(box(st, y1 - y0, t, x + s * (sw / 2 - st / 2), y0, z, frame))
     for (const y of [y0, y1 - st]) p.add(box(sw - 2 * st, st, t, x, y, z, frame))
-    p.add(box(sw - 2 * st, y1 - y0 - 2 * st, 0.8, x, y0 + st, z, glass))
-    if (fanned) {
-      // Up near the top of a tall pane; in the middle of a low one.
-      const [iw, ih] = [sw - 2 * st, y1 - y0 - 2 * st]
-      const size = fanSize(iw, ih)
-      extractorFan(k, p, size, x, Math.max(y0 + st + ih / 2, y0 + st + ih - size / 2 - 8), z)
-    } else if (grip === 'top') p.add(box(11, 1.4, 1.6, x, y1 - st / 2 - 0.7, z + t / 2 + 0.8, chrome))
+    still(p, fanned, { x0: x - sw / 2 + st, x1: x + sw / 2 - st, y0: y0 + st, y1: y1 - st }, z)
+    if (grip === 'top') p.add(box(11, 1.4, 1.6, x, y1 - st / 2 - 0.7, z + t / 2 + 0.8, chrome))
     else if (grip) p.add(box(1.4, 11, 1.6, x + grip * (sw / 2 - st / 2 - 0.4), (y0 + y1) / 2 - 6, z + t / 2 + 0.8, chrome))
   }
   if (!slides) {
@@ -5070,32 +5093,28 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
         if (p.meets === 'over') leaf.add(box(LAP, p.y1 - p.y0, 0.7, p.x0, p.y0, sym.swingIn ? SASH_FACE + 0.35 : SASH_FACE - SASH_T - 0.35, frame))
         g.add(turning(leaf, { x: side > 0 ? p.x1 : p.x0, z: sym.swingIn ? SASH_FACE : SASH_FACE - SASH_T }, sym.swingIn ? (side * Math.PI) / 2 : (-side * 80 * Math.PI) / 180))
       } else {
-        const still = fixedPanel()
-        sash(still, x, 1, sw, 3.5, SASH_T, 0, p.fan, p.y0, p.y1)
-        g.add(still)
+        // In the frame, the bead round its glass.
+        const fixed = fixedPanel()
+        const glazed = { x0: x0 + BEAD, x1: x1 - BEAD, y0: p.y0 + BEAD, y1: p.y1 - BEAD }
+        const [t, z] = [BEAD_FACE - BEAD_BACK, (BEAD_FACE + BEAD_BACK) / 2]
+        for (const s of [-1, 1]) fixed.add(box(BEAD, p.y1 - p.y0, t, x + s * (sw / 2 - BEAD / 2), p.y0, z, frame))
+        for (const y of [p.y0, glazed.y1]) fixed.add(box(sw - 2 * BEAD, BEAD, t, x, y, z, frame))
+        still(fixed, !!p.fan, glazed, 0)
+        g.add(fixed)
       }
     }
   } else {
-    const track = 1.9
-    const pw = (w - 2 * f) / n
-    const over = 2.2
-    for (let i = 0; i < n; i++) {
-      // The one on the room's side runs over the one beside it: over the first of two; of four, the middle two apart.
-      // (One with a fan in it stays still, on the track outside, the other running over it.)
-      const first = n === 2 && fan === 1
-      const runs = n === 2 ? i === (first ? 0 : 1) : i === 1 || i === 2
-      const way = first ? 1 : n === 2 || i === 1 ? -1 : 1
-      const x = -w / 2 + f + (i + 0.5) * pw
-      // Each laps the one beside it a little.
-      const [from, to] = [x - pw / 2 - (i ? over : 0), x + pw / 2 + (i < n - 1 ? over : 0)]
-      const build = (p: THREE.Group) => sash(p, (from + to) / 2, runs ? track : -track, to - from, 4.4, 3, runs ? -way : 0, i === fan)
-      if (runs) g.add(sliding(way * (pw - over), build))
+    // The one on the room's side runs over the one beside it, as far as a fan in that lets it.
+    const goes = slidesBy(sym)
+    slidingSashes(sym).forEach(({ x0, x1, runs, fan: fanned }, i) => {
+      const build = (p: THREE.Group) => sash(p, (x0 + x1) / 2, runs ? SLIDING.track : -SLIDING.track, x1 - x0, SLIDING.sash, SLIDING.thick, runs ? -runs.way : 0, fanned)
+      if (runs) g.add(sliding(goes[i], build))
       else {
-        const still = fixedPanel()
-        build(still)
-        g.add(still)
+        const stays = fixedPanel()
+        build(stays)
+        g.add(stays)
       }
-    }
+    })
   }
   g.add(rbox(w + 8, 3, wallT / 2 + 4, 0.8, 0, -3, wallT / 4 + 2, k.q(COLORS.white, 'satin'))) // inside sill
   g.add(box(w + 4, 3, wallT / 2 + 4, 0, -4, -(wallT / 4 + 2), k.q(COLORS.stone, 'satin'))) // outside sill

@@ -1,7 +1,7 @@
 /** Windows that open: how many sashes, and which way they go. */
 import { describe, expect, it } from 'vitest'
 import { newSymbol } from './project'
-import { fanSize, frameOf, startsShut, SYMBOL_MAP, windowOpens, windowSashes } from './symbols'
+import { frameOf, startsShut, SYMBOL_MAP, windowOpens, windowSashes } from './symbols'
 import { resized } from './sizes'
 import type { PlanSymbol } from './types'
 import { canDivide, dividedPanes, hasPair, sashesIn, tiltOf, windowPanes, windowRail } from './windows'
@@ -26,8 +26,6 @@ describe('a window’s sashes', () => {
     const [small, wide] = [window('window', 40, { fan: 'left' }), window('window', 80, { fan: 'left' })]
     expect(windowSashes(small)).toEqual({ sliding: false, n: 1, fan: 0 })
     expect([windowOpens(small), windowOpens(wide), windowOpens(window('window', 40))]).toEqual([false, true, true])
-    // 22 cm across, or as big as fits: 18 − 2 in a pane 18 wide.
-    expect([fanSize(33, 47), fanSize(18, 40)]).toEqual([22, 16])
   })
 
   it('for a bathroom, are frosted, high up, with a fan: a window like any other once placed', () => {
@@ -111,6 +109,31 @@ describe('a window divided in height', () => {
     const narrow = seventy({ width: 45 })
     expect(dividedPanes(narrow).slice(1)).toEqual([{ x0: -16.5, x1: 16.5, y0: 37, y1: 64, fan: true }])
     expect([windowOpens(narrow), windowOpens({ ...narrow, divided: { lower: 'fixed' } })]).toEqual([true, false])
+  })
+
+  it('has one fixed pane over the rail, as wide as it’s inside, or beside the fan', () => {
+    // 70 × 80, its rail's middle at 35: 6 to 33 under it, 37 to 74 over it, 29 either side of the middle.
+    const eighty = (more: Partial<PlanSymbol> = {}) => window('window', 70, { height: 80, divided: { rail: 35, upper: 'fixed' }, ...more })
+    const low = { x0: -29, x1: 29, y0: 6, y1: 33, hinge: 'bottom' }
+    expect(dividedPanes(eighty())).toEqual([low, { x0: -29, x1: 29, y0: 37, y1: 74 }])
+    // (A 4 cm post by the fan leaves (58 − 4) / 2 = 27 each.)
+    expect(dividedPanes(eighty({ fan: 'left' }))).toEqual([low, { x0: -29, x1: -2, y0: 37, y1: 74, fan: true }, { x0: 2, x1: 29, y0: 37, y1: 74 }])
+    // Without it, as ever: two that open.
+    expect(dividedPanes(eighty({ divided: { rail: 35 } }))).toEqual([low, { x0: -29, x1: -2, y0: 37, y1: 74, hinge: 'left' }, { x0: 2, x1: 29, y0: 37, y1: 74, hinge: 'right' }])
+    // How sashes at a side open is nothing to it.
+    expect(dividedPanes(eighty({ meet: true, swingIn: true }))).toEqual(dividedPanes(eighty()))
+    expect(dividedPanes(eighty({ meet: true, fan: 'left' }))).toEqual(dividedPanes(eighty({ fan: 'left' })))
+    expect([hasPair(eighty()), sashesIn(eighty({ swingIn: true })).length]).toEqual([false, 0])
+    expect([windowOpens(eighty()), windowOpens(eighty({ fan: 'left' })), windowOpens(eighty({ divided: { upper: 'fixed', lower: 'fixed' } }))]).toEqual([true, true, false])
+  })
+
+  it('has that one pane at any width it can be, whichever window it is', () => {
+    for (const type of ['window', 'window-wide']) {
+      for (const width of type === 'window' ? [40, 49, 50, 110, 180, 240] : [60, 110, 240]) {
+        const over = dividedPanes(window(type, width, { height: 80, divided: { upper: 'fixed' } })).slice(1)
+        expect(over).toEqual([{ x0: 6 - width / 2, x1: width / 2 - 6, y0: 42, y1: 74 }])
+      }
+    }
   })
 
   it('has its rail where it’s put, with 15 cm at least left inside the frame on both sides of it', () => {

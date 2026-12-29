@@ -23,6 +23,7 @@ import {
 } from './shower'
 import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } from './shower'
 import { toiletCabinet } from './toilet'
+import { fanBuilt } from './fans'
 import { dividedPanes, SASH_FACE, sashesIn, tiltOf } from './windows'
 import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
 import { AROUND, AT_HEAD, PAD, PADDED, paddedSides } from './beds'
@@ -651,15 +652,13 @@ export function windowSashes(sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 
   return sym.fan ? { sliding, n, fan: sym.fan === 'left' ? 0 : n - 1 } : { sliding, n }
 }
 
-/** Whether a window opens at all: one that's a single pane with a fan in it doesn't (unless there's a sash that tilts under it). */
+/** Whether a window opens at all: one that's a single pane with a fan in it doesn't, nor one divided in height that's fixed over its rail and under it. */
 export const windowOpens = (sym: Pick<PlanSymbol, 'type' | 'width' | 'doors' | 'fan' | 'divided'>) => {
   if (sym.divided && sym.divided.lower !== 'fixed') return true
+  if (sym.divided?.upper === 'fixed') return false
   const { n, fan } = windowSashes(sym)
   return n > 1 || fan === undefined
 }
-
-/** How big across an extractor fan in a window's pane is (cm), in a pane `w` wide and `h` high inside its frame: 20 cm, or as big as fits. */
-export const fanSize = (w: number, h: number) => Math.max(8, Math.min(22, w - 2, h - 4))
 
 /** A sliding window on the plan: its sashes on their two tracks. */
 function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: number, fan?: number) {
@@ -725,20 +724,33 @@ function paddedBed(k: ReturnType<typeof kit>, t: PlanTheme, w: number, d: number
   )
 }
 
-/** An extractor fan in a window's pane, on the plan: its box through the window, its blades crossed in it. */
-function windowFan(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol) {
-  if (!sym?.fan) return null
-  const { n, fan } = windowSashes({ ...sym, width: w })
-  const pane = sym.divided && dividedPanes({ ...sym, width: w }).find((p) => p.fan)
-  const x = pane ? (pane.x0 + pane.x1) / 2 : -w / 2 + (fan! + 0.5) * (w / n)
-  const r = Math.min(9, w / n / 2 - 2)
-  const b = d / 2 + 2
+/**
+ * An extractor fan in a window, on the plan, as wide and as deep as it is: a round one's ring on the room's side of the
+ * glass, and its cowl narrowing outside it; a square one's face, its body through the window and its flaps outside.
+ */
+function windowFan(k: ReturnType<typeof kit>, w: number, sym?: PlanSymbol) {
+  const fan = sym && fanBuilt({ ...sym, width: w })
+  if (!fan) return null
+  const { x, z, inside, outside } = fan
+  const [r, b] = [fan.across / 2, fan.through / 2]
+  const deep = inside - z
   return (
-    <>
-      <rect x={x - r} y={-b} width={2 * r} height={b * 2 - 1} rx={1} {...k.s()} />
-      <line x1={x - r} y1={-b} x2={x + r} y2={b - 1} {...k.thin} />
-      <line x1={x - r} y1={b - 1} x2={x + r} y2={-b} {...k.thin} />
-    </>
+    <g data-fan={fan.kind}>
+      {fan.kind === 'round' ? (
+        <>
+          <path d={`M${x - r},${z} L${x - r * 0.9},${z + (outside - z) * 0.35} L${x - r * 0.57},${outside} H${x + r * 0.57} L${x + r * 0.9},${z + (outside - z) * 0.35} L${x + r},${z} Z`} {...k.s()} />
+          <path d={`M${x - r},${z} Q${x - r},${inside} ${x - r * 0.82},${inside} H${x + r * 0.82} Q${x + r},${inside} ${x + r},${z} Z`} {...k.s()} />
+          <path d={`M${x - r * 0.72},${inside} V${z} M${x + r * 0.72},${inside} V${z}`} {...k.thin} />
+        </>
+      ) : (
+        <>
+          <rect x={x - b} y={outside} width={2 * b} height={z - outside} {...k.s()} />
+          <line x1={x - b} y1={outside + 1} x2={x + b} y2={outside + 1} {...k.thin} />
+          <rect x={x - r} y={z} width={2 * r} height={deep} rx={Math.min(1, deep / 2)} {...k.s()} />
+          <line x1={x - r + 1.8} y1={inside - 0.9} x2={x + r - 1.8} y2={inside - 0.9} {...k.thin} />
+        </>
+      )}
+    </g>
   )
 }
 
@@ -770,7 +782,7 @@ function dividedWindow(k: ReturnType<typeof kit>, w: number, d: number, sym: Pla
       })}
       {tilt && <path data-tilt="" d={`M${low.x0},0 L${low.x0 + 1},${tilt.out} L${low.x1 - 1},${tilt.out} L${low.x1},0`} {...k.thin} strokeDasharray="4 3" />}
       {sashesSwung(k, w, at)}
-      {windowFan(k, w, d, at)}
+      {windowFan(k, w, at)}
     </>
   )
 }
@@ -1734,7 +1746,7 @@ export const SYMBOLS: SymbolDef[] = [
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
           {sym?.doors === 'sliding' ? slidingSashes(k, w, d, windowSashes(sym).n, windowSashes(sym).fan) : <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />}
           {sashesSwung(k, w, sym)}
-          {windowFan(k, w, d, sym)}
+          {windowFan(k, w, sym)}
         </>
       )
     },
@@ -1767,7 +1779,7 @@ export const SYMBOLS: SymbolDef[] = [
             </>
           )}
           {sashesSwung(k, w, sym)}
-          {windowFan(k, w, d, sym)}
+          {windowFan(k, w, sym)}
         </>
       )
     },
@@ -1796,7 +1808,7 @@ export const SYMBOLS: SymbolDef[] = [
           {k.opening(w, d)}
           <rect x={-w / 2} y={-d / 2} width={w} height={d} {...k.s()} />
           <line x1={-w / 2} y1={0} x2={w / 2} y2={0} {...k.line} />
-          {windowFan(k, w, d, sym)}
+          {windowFan(k, w, sym)}
         </>
       )
     },

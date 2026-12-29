@@ -96,7 +96,8 @@ export function wayThrough(sym: PlanSymbol, floor: Floor, base: number, obj?: TH
   const y = base + (sym.elevation ?? def.sill ?? 0)
   const leaves: THREE.Object3D[] = []
   obj?.traverse((o) => {
-    if (o.userData.door) leaves.push(o)
+    // (Not the flaps of a fan: they're no way in for the light.)
+    if (o.userData.door && !o.userData.small) leaves.push(o)
   })
   return {
     rooms,

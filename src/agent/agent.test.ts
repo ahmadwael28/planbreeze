@@ -278,6 +278,21 @@ describe('furniture', () => {
     expect(of('wardrobe')[0]).not.toHaveProperty('doors')
   })
 
+  it('is a window with a fan in it, of either kind', async () => {
+    const options = { fan: 'left', fanOf: { kind: 'square', size: 15 }, divided: { rail: 35, upper: 'fixed' } }
+    await ask('place_items', { items: [{ type: 'window', width: 70, height: 70, options, place: { room: 'Bath', wall: 'north' } }] })
+    const { id } = of('window')[0]
+    expect(of('window')[0]).toMatchObject(options)
+    // As usual, it's left out; and it goes with its fan.
+    await ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'round' } } }] })
+    expect(of('window')[0]).not.toHaveProperty('fanOf')
+    await expect(ask('edit_items', { changes: [{ id, options: { fanOf: { size: 30 } } }] })).rejects.toThrow('a round one is 15 or 20')
+    await ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'square' } } }] })
+    await ask('edit_items', { changes: [{ id, options: { fan: null } }] })
+    expect(of('window')[0]).not.toHaveProperty('fanOf')
+    await expect(ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'square' } } }] })).rejects.toThrow('it has no fan')
+  })
+
   it('with a wrong option isn’t placed, and why is said', async () => {
     await expect(ask('place_items', { items: [{ type: 'sofa', options: { doors: 'sliding' }, place: { room: 'Living' } }] })).rejects.toThrow('sofa has no option "doors"')
     await expect(ask('place_items', { items: [{ type: 'toilet', options: { mount: 'ceiling' }, place: { room: 'Bath' } }] })).rejects.toThrow('"floor" | "wall" | "back"')

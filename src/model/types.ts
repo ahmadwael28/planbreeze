@@ -482,13 +482,15 @@ export interface PlanSymbol {
   meet?: boolean
   /** Windows: an extractor fan in the pane at this end (as seen from inside), which doesn't open; and frosted glass. */
   fan?: 'left' | 'right'
+  /** That fan: screwed on in place of the glass, not clamped in it; and its size, by its blades (cm). As usual if left out: see model/fans. */
+  fanOf?: { kind?: 'square'; size?: 15 | 20 | 25 | 30 }
   frosted?: boolean
   /**
    * Windows: divided in height by a rail, how high its middle is above the window's bottom (cm; half way up if left out).
    * Under it one sash as wide as the window, tilting in at its top unless it's `fixed`; over it the panes, one with the
-   * fan. See model/windows.
+   * fan, or (`upper`) one fixed pane as wide as the window, beside a fan if there's one. See model/windows.
    */
-  divided?: { rail?: number; lower?: 'fixed' }
+  divided?: { rail?: number; lower?: 'fixed'; upper?: 'fixed' }
   /** Showers with their corner cut off: how much of it, along their width and their depth (cm). As usual if left out. See cutOf in model/shower. */
   cut?: { width?: number; depth?: number }
   /** Showers and wardrobes: hinged or sliding doors (each has its default). */

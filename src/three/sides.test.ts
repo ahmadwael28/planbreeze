@@ -7,6 +7,7 @@ import { wayThrough } from './doorways'
 import { Drawn, partsOf } from './drawn'
 import type { Part } from './drawn'
 import { poseDoor, symbolModel } from './furniture'
+import { fanBuilt } from '@/model/fans'
 import type { Materials } from './furniture'
 import { middleOf, onSide, openingSides, roomFaced, sorted } from './sides'
 import type { Sides } from './sides'
@@ -244,11 +245,11 @@ describe('a window that opens', () => {
     expect(rest).toHaveLength(0)
     expect(one.shut.max.x).toBeLessThan(2)
     expect(one.open.min.z).toBeLessThan(-25)
-    // Sliding, the one that runs is the one without it, to the right, over the fan's.
+    // Sliding, the one that runs is the one without it, to the right, up to the fan: its glass is from 2.2 − 4.4 + 4.4 =
+    // 2.2 to 55.5 − 4.4 = 51.1, and its 29 ring 4 from the end of that, so from 18.1. The sash stops half a cm before it.
     const [run, ...more] = sashes({ fan: 'right', doors: 'sliding' })
     expect(more).toHaveLength(0)
-    expect(run.shut.max.x).toBeLessThan(10)
-    expect(run.open.min.x).toBeGreaterThan(-10)
+    expect([run.shut.max.x, run.open.max.x]).toEqual([expect.closeTo(2.2), expect.closeTo(17.6)])
     // Too narrow for two: nothing opens.
     expect(sashes({ width: 40, fan: 'left' })).toHaveLength(0)
   })
@@ -271,6 +272,69 @@ describe('a window that opens', () => {
     expect(up.open.max.z).toBeLessThan(5)
     // Fixed, only the pane opens.
     expect(sashes({ width: 70, height: 70, fan: 'left', divided: { lower: 'fixed' } })).toHaveLength(1)
+  })
+
+  it('opens only the sash under the rail where what’s over it is fixed', () => {
+    const eighty = { width: 70, height: 80, divided: { rail: 35, upper: 'fixed' as const } }
+    const [low, ...rest] = sashes(eighty)
+    expect(rest).toHaveLength(0)
+    expect([low.shut.min.y, low.shut.max.y].map(Math.round)).toEqual([6, 33])
+    expect(sashes({ ...eighty, fan: 'left' })).toHaveLength(1)
+    expect(sashes({ ...eighty, divided: { rail: 35, upper: 'fixed', lower: 'fixed' } })).toHaveLength(0)
+  })
+
+  it('swings out the flaps of a square fan as it opens, on one that does', () => {
+    // 70 × 70, the fan's body 19 from 13.5 … and its back 4.1 out from the middle of the wall.
+    const [low, ...flaps] = sashes({ width: 70, height: 70, fan: 'left', fanOf: { kind: 'square' }, divided: { upper: 'fixed' } })
+    expect(low.shut.max.y).toBeLessThan(33.1)
+    expect(flaps).toHaveLength(3)
+    for (const { shut, open } of flaps) {
+      expect(shut.max.z).toBeCloseTo(-4.1)
+      expect(shut.min.z).toBeGreaterThan(-5)
+      // Each about 6 high: out by 6 × sin 40° ≈ 4 at its foot, and not into the room.
+      expect(open.min.z).toBeLessThan(-7.5)
+      expect(open.max.z).toBeLessThan(-3.5)
+      expect(shut.max.x - shut.min.x).toBeCloseTo(18.4)
+    }
+    // Nothing opens, so they stay shut.
+    expect(sashes({ width: 70, height: 70, fan: 'left', fanOf: { kind: 'square' }, divided: { upper: 'fixed', lower: 'fixed' } })).toHaveLength(0)
+  })
+
+  it('has its fans as big and as deep as the model says, each part on its side of the window', () => {
+    for (const fanOf of [undefined, { kind: 'square' as const }]) {
+      const win = { ...newSymbol('window', 0, 0), id: 'w', width: 100, height: 100, fan: 'left' as const, fanOf }
+      const obj = symbolModel(win, plainMaterials(), false, 10, 270, true, [], 270, [win])
+      const doors: THREE.Object3D[] = []
+      obj.traverse((o) => void (o.userData.door && doors.push(o)))
+      for (const o of doors) poseDoor(o, 0)
+      obj.updateMatrixWorld(true)
+      const parts: THREE.Mesh[] = []
+      obj.traverse((o) => void (o instanceof THREE.Mesh && o.userData.shared && parts.push(o)))
+      expect(parts.length).toBeGreaterThan(6)
+      const all = new THREE.Box3()
+      for (const m of parts) {
+        const b = new THREE.Box3().setFromObject(m, true)
+        all.union(b)
+        // What faces out is outside the glass, or behind the face.
+        if (m.userData.shared < 0) expect(b.max.z).toBeLessThan(2.5)
+        expect((m.userData.sides as Sides).front).toBe(m.userData.shared > 0 ? m.geometry.index?.count ?? m.geometry.getAttribute('position').count : 0)
+        // Its faces turn the way its corners do.
+        const [p, n, ix] = [m.geometry.getAttribute('position'), m.geometry.getAttribute('normal'), m.geometry.index]
+        const at = (i: number) => new THREE.Vector3().fromBufferAttribute(p, ix ? ix.getX(i) : i)
+        let wrong = 0
+        const count = ix?.count ?? p.count
+        for (let i = 0; i < count; i += 3) {
+          const face = at(i + 1).sub(at(i)).cross(at(i + 2).sub(at(i)))
+          if (face.length() > 1e-3 && face.normalize().dot(new THREE.Vector3().fromBufferAttribute(n, ix ? ix.getX(i) : i)) < -0.2) wrong++
+        }
+        expect(wrong / (count / 3)).toBeLessThan(0.02)
+      }
+      const fan = fanBuilt(win)!
+      expect([all.min.x, all.max.x, all.max.y]).toEqual([fan.x - fan.across / 2, fan.x + fan.across / 2, fan.y + fan.across / 2].map((v) => expect.closeTo(v, 1)))
+      // (Its screws, its guard and its flaps stand a little further.)
+      expect(Math.abs(all.max.z - fan.inside)).toBeLessThan(0.3)
+      expect(Math.abs(all.min.z - fan.outside)).toBeLessThan(0.8)
+    }
   })
 
   it('slides the one in front over the other, within its frame', () => {

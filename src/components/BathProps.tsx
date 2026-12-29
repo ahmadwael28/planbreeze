@@ -2,6 +2,8 @@ import { t, tc } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { chooseStyle, shapeMirror } from '@/model/choices'
+import { FAN_KINDS, fanBuilt, fanChanged, fanKind, fanSize, fanSizes } from '@/model/fans'
+import type { FanKind, FanSize } from '@/model/fans'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
 import { FLUE_REACH, flueOf, heaterSize, heaterSizes, isGas } from '@/model/heater'
 import { sideGaps } from '@/model/magnet'
@@ -12,10 +14,11 @@ import { sizeRule } from '@/model/sizes'
 import { flueRun, heaterHung } from '@/model/stacking'
 import { HEATER_KINDS, styleOf, vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
-import { formatLength } from '@/model/units'
+import { formatLength, formatSmall } from '@/model/units'
 import { canDivide, dividedPanes, hasPair, railRange, sashesIn, sideHung, windowPanes, windowRail } from '@/model/windows'
 import { draftFloor, useEditor } from '@/store/editor'
 import { Choice } from './Choice'
+import { FanPicture } from './FanPicture'
 import { Field } from './FinishProps'
 import { LengthInput } from './LengthInput'
 import { LightSection, updateSymbol } from './LightingProps'
@@ -33,6 +36,9 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
     </label>
   )
 }
+
+/** A size in a sentence: it reads left to right in Arabic too (kept apart by the marks round it). */
+const inText = (size: string) => `\u2066${size}\u2069`
 
 const Hint = ({ children }: { children: string }) => <p className="text-xs text-muted-foreground">{children}</p>
 
@@ -328,9 +334,15 @@ export function HeaterUnderCeiling({ sym, floor, units }: { sym: PlanSymbol; flo
 // ---------------------------------------------------------------------------
 // A window divided in height, its glass, and a fan in it
 
-export const dividedSaid = (sym: PlanSymbol, units: Units) => (sym.divided ? t('Divided at {height}', { height: formatLength(windowRail(sym), units) }) : undefined)
+/** Where a window's divided, and what of it doesn't open. */
+export function dividedSaid(sym: PlanSymbol, units: Units) {
+  const { divided } = sym
+  if (!divided) return undefined
+  const [low, over] = [divided.lower === 'fixed', divided.upper === 'fixed']
+  return [t('Divided at {height}', { height: formatLength(windowRail(sym), units) }), !windowOpens(sym) ? t('Doesn’t open') : over ? t('Fixed over the rail') : low ? t('Fixed under the rail') : undefined].filter(Boolean).join(' · ')
+}
 
-/** Whether a window's one row of panes, or divided by a rail: how high that is, and how the sash under it opens. */
+/** Whether a window's one row of panes, or divided by a rail: how high that is, and how the sash under it and what's over it open. */
 export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const divided = sym.divided
   if (!divided && !canDivide(sym)) {
@@ -340,7 +352,9 @@ export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units })
   }
   const change = (to: (d: NonNullable<PlanSymbol['divided']>) => void) => updateSymbol(sym.id, (s) => void (s.divided && to(s.divided)))
   const [low, over] = divided ? dividedPanes(sym) : []
-  const high = (p: { y0: number; y1: number }) => formatLength(p.y1 - p.y0, units)
+  // (A fan can have all of what's over the rail: then nothing there would open.)
+  const couldOpen = !!divided && dividedPanes({ ...sym, divided: { ...divided, upper: undefined } }).some(sideHung)
+  const high = (p: { y0: number; y1: number }) => inText(formatLength(p.y1 - p.y0, units))
   return (
     <>
       <Choice
@@ -372,7 +386,7 @@ export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units })
               />
             )}
           </Field>
-          <Hint>{t('The sash under it is {low} high, the panes over it {over}.', { low: high(low), over: high(over) })}</Hint>
+          <Hint>{t('Under it there’s {low} of height, over it {over}.', { low: high(low), over: high(over) })}</Hint>
           <Choice
             label={t('Lower sash')}
             value={divided.lower ?? 'tilts'}
@@ -382,8 +396,19 @@ export function WindowDivided({ sym, units }: { sym: PlanSymbol; units: Units })
               { value: 'fixed', label: t('Fixed') },
             ]}
           />
+          {couldOpen && (
+            <Choice
+              label={t('Over the rail')}
+              value={divided.upper ?? 'opens'}
+              onChange={(v) => change((d) => void (v === 'fixed' ? (d.upper = 'fixed') : delete d.upper))}
+              options={[
+                { value: 'opens', label: tc('panes', 'Opens'), title: t('Panes hinged at a side') },
+                { value: 'fixed', label: tc('panes', 'Fixed'), title: sym.fan ? t('Glass that doesn’t open, beside the fan') : t('One pane of glass, the full width') },
+              ]}
+            />
+          )}
           <WindowSashes sym={sym} />
-          {windowOpens(sym) && <Hint>{t('In 3D, click it once it’s selected to open it or shut it.')}</Hint>}
+          <Hint>{windowOpens(sym) ? t('In 3D, click it once it’s selected to open it or shut it.') : t('Both parts are fixed, so it doesn’t open.')}</Hint>
         </>
       )}
     </>
@@ -446,9 +471,68 @@ export function WindowSashes({ sym }: { sym: PlanSymbol }) {
   )
 }
 
-export const windowGlassSaid = (sym: PlanSymbol) => [sym.frosted ? t('Frosted glass') : undefined, sym.fan ? t('Extractor fan') : undefined].filter(Boolean).join(' · ') || undefined
+/** A window's glass, and which fan is in it. */
+export function windowGlassSaid(sym: PlanSymbol, units: Units) {
+  const size = inText(formatSmall(fanSize(sym), units))
+  return [sym.frosted ? t('Frosted glass') : undefined, sym.fan ? (fanKind(sym) === 'square' ? t('Square fan, {size}', { size }) : t('Round fan, {size}', { size })) : undefined].filter(Boolean).join(' · ') || undefined
+}
 
-export function WindowGlass({ sym }: { sym: PlanSymbol }) {
+/** Which fan a window has: its kind, and its size, of those that fit its pane. */
+function WindowFan({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const fan = fanBuilt(sym)
+  if (!fan) return null
+  const change = (to: { kind?: FanKind; size?: FanSize }) =>
+    updateSymbol(sym.id, (s) => {
+      const fanOf = fanChanged(s, to)
+      if (fanOf) s.fanOf = fanOf
+      else delete s.fanOf
+    })
+  const sizes = fanSizes(sym)
+  const [across, through, size] = [fan.across / fan.scale, fan.through / fan.scale, fan.size].map((v) => inText(formatSmall(v, units)))
+  return (
+    <>
+      <div className="space-y-1.5">
+        <p className="text-sm text-muted-foreground">{t('Kind')}</p>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" aria-label={t('Kind')}>
+          {FAN_KINDS.map((k) => (
+            <button
+              key={k.id}
+              type="button"
+              role="radio"
+              aria-checked={k.id === fan.kind}
+              title={t(k.hint)}
+              onClick={() => k.id !== fan.kind && change({ kind: k.id })}
+              className={cn(
+                'flex min-w-0 flex-col gap-1 rounded-lg border p-1 text-center text-xs outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring',
+                k.id === fan.kind && 'border-primary ring-1 ring-primary',
+              )}
+            >
+              <FanPicture kind={k.id} />
+              <span className="pb-0.5 leading-tight">{t(k.name)}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {sizes.length > 0 && (
+        <Choice
+          label={t('Size')}
+          value={`${fan.size}`}
+          onChange={(v) => change({ size: Number(v) as FanSize })}
+          options={sizes.map((s) => ({ value: `${s}`, label: <bdi>{formatSmall(s, units)}</bdi>, text: formatSmall(s, units) }))}
+        />
+      )}
+      <Hint>
+        {!sizes.length
+          ? t('Its pane is too small for one: even a {size} fan is {across} across. It’s drawn smaller, to fit.', { size, across })
+          : fan.kind === 'round'
+            ? t('Its ring is {across} across, over a {through} hole in the glass.', { across, through })
+            : t('Its face is {across} each way, and its body goes through an opening of {through}.', { across, through })}
+      </Hint>
+    </>
+  )
+}
+
+export function WindowGlass({ sym, units }: { sym: PlanSymbol; units: Units }) {
   // (As seen from inside: the other way round on one that's been flipped.)
   const other = (side: 'left' | 'right') => (sym.flipX ? (side === 'left' ? 'right' : 'left') : side)
   return (
@@ -458,7 +542,15 @@ export function WindowGlass({ sym }: { sym: PlanSymbol }) {
         physical
         label={t('Extractor fan')}
         value={sym.fan ? other(sym.fan) : 'none'}
-        onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'none' ? delete s.fan : (s.fan = other(v as 'left' | 'right'))))}
+        onChange={(v) =>
+          updateSymbol(sym.id, (s) => {
+            if (v !== 'none') s.fan = other(v as 'left' | 'right')
+            else {
+              delete s.fan
+              delete s.fanOf
+            }
+          })
+        }
         options={[
           { value: 'none', label: t('None') },
           { value: 'left', label: t('Left pane') },
@@ -469,7 +561,9 @@ export function WindowGlass({ sym }: { sym: PlanSymbol }) {
           <Hint>
             {sym.divided
               ? windowSashes(sym).n > 1
-                ? t('It’s in the upper part. Its pane stays shut; the one beside it opens.')
+                ? sym.divided.upper === 'fixed'
+                  ? t('It’s in the upper part, which doesn’t open.')
+                  : t('It’s in the upper part. Its pane stays shut; the one beside it opens.')
                 : t('It takes all of the upper part, which stays shut: it’s too narrow for a pane beside it.')
               : windowOpens(sym)
                 ? t('The pane with the fan stays shut; the rest opens.')
@@ -477,6 +571,7 @@ export function WindowGlass({ sym }: { sym: PlanSymbol }) {
           </Hint>
         )}
       </Choice>
+      {sym.fan && <WindowFan sym={sym} units={units} />}
     </>
   )
 }

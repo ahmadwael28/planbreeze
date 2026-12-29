@@ -88,7 +88,7 @@ import { finishLabel, useTakeoff } from '@/hooks/use-takeoff'
 import { DEFAULT_RAILING, isCovered, isOpen, isOutdoor, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
 import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
-import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
+import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, windowOpens, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
 import { chooseBasin, tiledBasin, vanityBasin } from '@/model/vanity'
 import { doorFit, panelOver, POCKET_WALL, pocketRoom, SLATTED_DOORS, slatsSummary, WOOD_DOORS } from '@/model/doors'
 import { DoorSlats } from './DoorSlats'
@@ -2976,12 +2976,12 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           />
           {window && doors === 'hinged' && <WindowPicture sym={sym} />}
           {window && <WindowSashes sym={sym} />}
-          {window && <p className="text-xs text-muted-foreground">{t('In 3D, click it once it’s selected to open it or shut it.')}</p>}
+          {window && windowOpens(sym) && <p className="text-xs text-muted-foreground">{t('In 3D, click it once it’s selected to open it or shut it.')}</p>}
         </>
       ),
     })
   }
-  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'glass', said: windowGlassSaid(sym), node: <WindowGlass sym={sym} /> })
+  if (sym.type === 'window' || sym.type === 'window-wide') options.push({ key: 'glass', said: windowGlassSaid(sym, units), node: <WindowGlass sym={sym} units={units} /> })
   if (sym.type === 'shower-bench' && styleOf(sym) !== 'fold-down') {
     options.push({
       key: 'base',

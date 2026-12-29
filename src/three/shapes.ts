@@ -44,7 +44,7 @@ function once(key: string, make: () => THREE.BufferGeometry) {
 const r1 = (n: number) => Math.round(n * 10) / 10
 
 /** A grid of points (nu + 1) × (nv + 1), as triangles, shaded smooth. */
-function sheet(nu: number, nv: number, at: (u: number, v: number) => [number, number, number]) {
+export function sheet(nu: number, nv: number, at: (u: number, v: number) => [number, number, number]) {
   const pos: number[] = []
   const uv: number[] = []
   const idx: number[] = []

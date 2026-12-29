@@ -9,6 +9,8 @@ import { NIGHT_LOOKS, wearNight } from '@/model/bedside'
 import { BEDS, isPadded, PADDED } from '@/model/beds'
 import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, shapeMirror, shapeUpper, shapeWasherCabinet, setUpperKind, washerUnder } from '@/model/choices'
 import { SLATTED_DOORS, WOOD_DOORS } from '@/model/doors'
+import { FAN_KINDS } from '@/model/fans'
+import type { FanKind, FanSize } from '@/model/fans'
 import { DRESSING, FITTED, looksOf, MEDIA, wearFitted } from '@/model/fitted'
 import { FITTINGS, HAS_FITTINGS, setFittings } from '@/model/fittings'
 import { GAS_HEATERS, HEATER, HEATERS, heaterSizes, isGas } from '@/model/heater'
@@ -211,13 +213,34 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
     shape: z.object({ kind: oneOf('floor', 'slab', 'strip', 'cover'), top: idOf(WORKTOPS).optional(), raise: cm(0, 10).optional(), metal: metal.optional() }),
   },
   leaves: { of: ['door-barn', 'door-pocket'], says: 'two leaves, parting', shape: z.literal(2) },
-  fan: { of: WINDOWS, says: 'an extractor fan in the pane at this end', shape: side },
+  fan: {
+    of: WINDOWS,
+    says: 'an extractor fan in the pane at this end, which then doesn’t open',
+    shape: side,
+    clear: (s) => {
+      delete s.fan
+      delete s.fanOf
+    },
+  },
+  fanOf: {
+    of: WINDOWS,
+    says: `that fan, if not as usual (round, clamped in a hole in the glass, 20 cm or as big as fits its pane): \`kind\` "square", screwed on in place of the glass, and its \`size\` by its blades, in cm (${FAN_KINDS.map((k) => `${k.id}: ${k.sizes.map((x) => x.size).join(', ')}`).join('; ')}). One too big for its pane is made as big as fits`,
+    shape: z.object({ kind: oneOf('round', 'square').optional(), size: z.union([z.literal(15), z.literal(20), z.literal(25), z.literal(30)]).optional() }),
+    set: (s, { kind = 'round', size }: { kind?: FanKind; size?: FanSize }) => {
+      if (!s.fan) throw new Trouble('fanOf: it has no fan. Give `fan` too: "left" or "right"')
+      const sizes = FAN_KINDS.find((k) => k.id === kind)!.sizes.map((x) => x.size)
+      if (size && !sizes.includes(size)) throw new Trouble(`fanOf.size: a ${kind} one is ${sizes.join(' or ')}, not ${size}`)
+      const kept = { ...(kind === 'square' && { kind }), ...(size && { size }) }
+      if (Object.keys(kept).length) s.fanOf = kept
+      else delete s.fanOf
+    },
+  },
   meet: { of: WINDOWS, says: 'a hinged one’s two sashes close on each other, with no post between them', shape: on },
   frosted: { of: WINDOWS, says: 'frosted glass', shape: on },
   divided: {
     of: WINDOWS,
-    says: 'divided in height by a rail, `rail` cm above its bottom: one sash under it, panes over it',
-    shape: z.object({ rail: cm(10, 280).optional(), lower: z.literal('fixed').optional() }),
+    says: 'divided in height by a rail, `rail` cm above its bottom: one sash under it that tilts in (`lower` "fixed": it doesn’t), panes over it that open (`upper` "fixed": one pane of glass, as wide as the window, that doesn’t; beside a fan, if there’s one)',
+    shape: z.object({ rail: cm(10, 280).optional(), lower: z.literal('fixed').optional(), upper: z.literal('fixed').optional() }),
   },
   doors: { of: (t) => t in DOOR_DEFAULT || t === 'shower-neo', says: 'how its doors (or a window) open', shape: oneOf('hinged', 'sliding') },
 
@@ -526,7 +549,7 @@ export const optionsOf = (type: string) => Object.keys(ALL).filter((k) => has(AL
 export function choose(s: PlanSymbol, options: Record<string, unknown>): string[] {
   const wrong: string[] = []
   // A ready-made look and a style first: they set much of the rest.
-  const order = ['look', 'style', 'mount', 'tankBox', 'basin', 'mirror']
+  const order = ['look', 'style', 'mount', 'tankBox', 'basin', 'mirror', 'fan']
   const keys = Object.keys(options).sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99))
   for (const key of keys) {
     const o = ALL[key]
