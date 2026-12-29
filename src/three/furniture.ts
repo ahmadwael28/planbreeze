@@ -105,6 +105,8 @@ import { CHROME, fittingOf } from '@/model/fittings'
 import { AT_HEAD, PAD, paddedSides } from '@/model/beds'
 import type { PaddedSides } from '@/model/beds'
 import { flueOf, HEATER, isGas } from '@/model/heater'
+import { bowlsOf, DISPENSER, dispenserAt, DIVIDER, fridgeDoors, frontKnobs, gasHob, hobDrawers, pullOutBuilt, sinkOpening } from '@/model/kitchen'
+import type { GasHob } from '@/model/kitchen'
 import { flueRun } from '@/model/stacking'
 import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
@@ -2185,8 +2187,15 @@ function deskCorner(k: Kit, w: number, d: number, h: number) {
 }
 
 interface KitchenOpts {
+  /** (`bowls`: how many it has, side by side.) */
   sink?: boolean
+  bowls?: 2
+  /** (`hob`: gas, not electric glass. `drawers`: under it, not an oven.) */
   stove?: boolean
+  hob?: 'gas'
+  drawers?: boolean
+  /** A narrow one that pulls out, front and shelves in one. */
+  pullOut?: boolean
   /** The worktop (one of WORKTOPS). */
   top?: string
   /** The cabinets' color (white if left out). */
@@ -2207,22 +2216,30 @@ function kitchen(k: Kit, w: number, d: number, h: number, opts: KitchenOpts) {
     g.add(box(w, h - 22 - toe, d - 4, 0, toe, -2, body))
     for (const s of [-1, 1]) g.add(box(1.8, 22 - top, d - 4, s * (w / 2 - 0.9), h - 22, -2, body))
     g.add(box(w - 3.6, 22 - top, 1.6, 0, h - 22, -d / 2 + 0.8, body))
+  } else if (opts.pullOut) {
+    // Hollow: its sides, floor and back.
+    for (const s of [-1, 1]) g.add(box(1.6, h - top - toe, d - 4, s * (w / 2 - 0.8), toe, -2, body))
+    g.add(box(w - 3.2, 1.6, d - 4, 0, toe, -2, body))
+    g.add(box(w - 3.2, h - top - toe - 1.6, 1, 0, toe + 1.6, -d / 2 + 0.5, body))
   } else g.add(box(w, h - top - toe, d - 4, 0, toe, -2, body))
   const fz = d / 2 - 3.1
   const fh = h - top - toe - 1
-  if (opts.stove) {
+  if (opts.stove && opts.drawers) {
+    for (const r of hobDrawers(fh)) front(k, g, w - 0.6, r.height, 0, toe + 0.5 + r.y, fz, white, 'bar')
+  } else if (opts.stove) {
     // An oven, its knobs above it.
     ovenFront(k, g, w - 1, toe + 0.5, fh - 12, fz, false)
     g.add(box(w - 1, 10.8, 1.9, 0, h - top - 11.3, fz, k.q('#b9babd', 'brushed')))
-    const metal = k.q('#2b2b2d', 'metal')
-    for (let i = 0; i < 5; i++) {
-      const at = lathe([[0.1, 0], [2.3, 0], [2.3, 0.4], [1.75, 0.6], [1.6, 2.5], [1.35, 2.7], [0.1, 2.7]], 0, 0, 0, metal, 28)
+    const n = frontKnobs({ width: w, hob: opts.hob })
+    for (let i = 0; i < n; i++) {
+      const at = hobKnob(k)
       at.rotation.x = Math.PI / 2
-      at.position.set(-w * 0.32 + (i * w * 0.64) / 4, h - top - 5.9, fz + 0.95)
+      at.position.set(-w * 0.32 + (i * w * 0.64) / (n - 1), h - top - 5.9, fz + 0.95)
       g.add(at)
-      g.add(box(0.25, 1.4, 0.1, -w * 0.32 + (i * w * 0.64) / 4, h - top - 5.9, fz + 3.62, k.q('#f0efec', 'plastic')))
+      g.add(box(0.25, 1.4, 0.1, -w * 0.32 + (i * w * 0.64) / (n - 1), h - top - 5.9, fz + 3.62, k.q('#f0efec', 'plastic')))
     }
-  } else {
+  } else if (opts.pullOut) g.add(pullOut(k, w, d, h, fz, white))
+  else {
     const n = Math.max(1, Math.round(w / 60))
     const fw = w / n
     for (let i = 0; i < n; i++) front(k, g, fw - 0.6, fh, -w / 2 + fw * (i + 0.5), toe + 0.5, fz, white, 'bar')
@@ -2232,24 +2249,34 @@ function kitchen(k: Kit, w: number, d: number, h: number, opts: KitchenOpts) {
   const over = opts.over ?? 0
   if (opts.sink) {
     // Worktop around an undermounted steel sink.
-    const bw = Math.min(w - 20, 72)
-    const bd = Math.min(d - 20, 42)
-    const bz = 2
+    const { width: bw, depth: bd, z: bz } = sinkOpening(w, d)
     const hole = roundRect(bw, bd, 3).map((p) => ({ x: p.x, z: p.z + bz }))
     g.add(slab(roundRect(w, d + over, 0.4, 2).map((p) => ({ x: p.x, z: p.z - over / 2 })), [hole], top, 0.25, h - top, 0, slabMat))
     const steel = k.q('#bcbdbf', 'brushed')
     const depth = 20
     // Pressed from one sheet: rounded in its corners, sloping to the drain.
-    const ring = (kx: number, kz: number, y: number, r: number) => ({ y, pts: roundRect(bw * kx, bd * kz, r) })
-    const bowl = basin([ring(1.01, 1.01, h - top + 0.2, 3), ring(1, 1, h - top - 1, 3), ring(0.985, 0.975, h - depth + 4, 3.4), ring(0.96, 0.93, h - depth + 1.2, 4), ring(0.88, 0.82, h - depth + 0.4, 4), ring(0.12, 0.2, h - depth, 3.6)], steel)
-    bowl.position.z = bz
-    g.add(bowl)
-    g.add(lathe([[0.1, 0.1], [1.4, 0.1], [1.6, 0.5], [3.4, 0.6], [4.2, 0.2]], 0, h - depth, bz, k.q(COLORS.chrome, 'chrome'))) // drain
+    const ring = (across: number, kx: number, kz: number, y: number, r: number) => ({ y, pts: roundRect(across * kx, bd * kz, r) })
+    const bowls = bowlsOf({ width: w, depth: d, bowls: opts.bowls })
+    // Each from the worktop down; or two from the divider between them, what's over that round them both.
+    const rim = [ring(bw, 1.01, 1.01, h - top + 0.2, 3), ring(bw, 1, 1, h - top - 1, 3)]
+    const parted = h - top - DIVIDER.under
+    if (bowls.length > 1) {
+      g.add(moved(basin([...rim, ring(bw, 1, 1, parted, 3)], steel, true), 0, bz))
+      g.add(slab(betweenBowls(DIVIDER.width, bd), [], 0.8, 0.25, parted - 0.8, bz, steel))
+    }
+    for (const b of bowls) {
+      const upper = bowls.length > 1 ? [ring(b.width, 1, 1, parted, 3)] : rim
+      g.add(moved(basin([...upper, ring(b.width, 0.985, 0.975, h - depth + 4, 3.4), ring(b.width, 0.96, 0.93, h - depth + 1.2, 4), ring(b.width, 0.88, 0.82, h - depth + 0.4, 4), ring(b.width, 0.12, 0.2, h - depth, 3.6)], steel), b.x, bz))
+      // Its drain: each of two, a flange with a strainer in it.
+      const drain: [number, number][] = bowls.length > 1 ? [[4.5, 0.1], [4.3, 0.5], [3.5, 0.6], [3.1, 0.25], [1.3, 0.2], [1.1, 0.8], [0.1, 0.9]] : [[0.1, 0.1], [1.4, 0.1], [1.6, 0.5], [3.4, 0.6], [4.2, 0.2]]
+      g.add(lathe(drain, b.x, h - depth, bz, k.q(COLORS.chrome, 'chrome')))
+    }
     gooseneck(k, g, 0, h, bz - bd / 2 - 5, 20)
   } else {
     g.add(box(w, top, d + over, 0, h - top, -over / 2, slabMat))
   }
-  if (opts.stove) {
+  if (opts.stove && opts.hob === 'gas') gasTop(k, g, gasHob(w, d, !!opts.drawers), h)
+  else if (opts.stove) {
     // A sheet of black glass, its zones and controls printed on it.
     g.add(box(w - 4, 0.6, d - 9, 0, h, 0, k.q('#0a0a0b', 'screen')))
     const print = k.q('#8d8f92', 'plastic')
@@ -2271,6 +2298,114 @@ function kitchen(k: Kit, w: number, d: number, h: number, opts: KitchenOpts) {
   return g
 }
 
+/** A thing put at (x, z), as high as it is. */
+function moved<T extends THREE.Object3D>(o: T, x: number, z: number): T {
+  o.position.x = x
+  o.position.z = z
+  return o
+}
+
+/** The top of what's between two bowls (seen from above), `w` thick and `d` long, filling the corners they round (by 3). */
+function betweenBowls(w: number, d: number) {
+  // (Its edges are rounded outwards by 0.25: drawn that much inside them.)
+  const half = w / 2 - 0.25
+  const r = 3.25
+  const pts: { x: number; z: number }[] = []
+  for (const [sx, sz, back] of [[1, 1, true], [1, -1, false], [-1, -1, true], [-1, 1, false]] as const) {
+    const arc = Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 7) * (Math.PI / 2)
+      return { x: sx * (half + r - Math.cos(a) * r), z: sz * (d / 2 - r + Math.sin(a) * r) }
+    })
+    pts.push(...(back ? arc.reverse() : arc))
+  }
+  return pts
+}
+
+/** A cooker's knob, turned to off, standing on its back. */
+const hobKnob = (k: Kit) => lathe([[0.1, 0], [2.3, 0], [2.3, 0.4], [1.75, 0.6], [1.6, 2.5], [1.35, 2.7], [0.1, 2.7]], 0, 0, 0, k.q('#2b2b2d', 'metal'), 28)
+
+/** A gas hob on a worktop at `h`: a sheet of steel, its burners with their caps, cast-iron grates over them, and its knobs. */
+function gasTop(k: Kit, g: THREE.Group, hob: GasHob, h: number) {
+  const iron = k.q('#1c1c1d', 'satin')
+  const head = k.q('#8f9194', 'metal')
+  g.add(rbox(hob.width, 1, hob.depth, 0.4, 0, h, 0, k.q('#b9babd', 'brushed')))
+  const y = h + 1
+  for (const { x, z, r } of hob.burners) {
+    // Its base, the crown its flames come out of, and the cap on that.
+    g.add(lathe([[0.1, 0], [r + 1.2, 0], [r + 1.2, 0.2], [r + 0.2, 0.5], [r, 0.7], [r, 1.7], [0.1, 1.7]], x, y, z, head, 36))
+    if (r < 6) g.add(lathe([[0.1, 1.7], [r * 0.92, 1.7], [r * 0.95, 2], [r * 0.8, 2.3], [0.1, 2.4]], x, y, z, iron, 36))
+    else {
+      // The wok's: a ring of flames round another.
+      g.add(lathe([[r * 0.6, 1.7], [r * 0.95, 1.7], [r * 0.97, 2], [r * 0.88, 2.3], [r * 0.66, 2.3], [r * 0.6, 2], [r * 0.6, 1.7]], x, y, z, iron, 36))
+      g.add(lathe([[0.1, 1.7], [r * 0.4, 1.7], [r * 0.42, 2.1], [r * 0.34, 2.5], [0.1, 2.6]], x, y, z, iron, 28))
+    }
+  }
+  // Bars 1 cm square, on feet at the corners; fingers over each burner, to hold a pan.
+  const bar = 1
+  const top = y + 3.6
+  for (const at of hob.grates) {
+    const [x0, x1] = [at.x - at.width / 2, at.x + at.width / 2]
+    const [z0, z1] = [at.z - at.depth / 2, at.z + at.depth / 2]
+    for (const z of [z0, z1]) g.add(box(at.width, bar, bar, at.x, top, z, iron))
+    for (const x of [x0, x1]) {
+      g.add(box(bar, bar, at.depth, x, top, at.z, iron))
+      for (const z of [z0, z1]) g.add(box(bar, 3.6, bar, x, y, z, iron))
+    }
+    // Between two burners, a bar across.
+    if (at.over.length > 1) g.add(box(at.width, bar, bar, at.x, top, at.z, iron))
+    const half = at.depth / at.over.length / 2
+    for (const { x, z, r } of at.over) {
+      const gap = Math.max(1.8, r * 0.5)
+      for (const s of [-1, 1]) {
+        g.add(box(at.width / 2 - gap, bar, bar * 0.8, x + s * (at.width / 2 + gap) / 2, top, z, iron))
+        g.add(box(bar * 0.8, bar, half - gap, x, top, z + s * (half + gap) / 2, iron))
+      }
+    }
+  }
+  for (const p of hob.knobs) {
+    const at = hobKnob(k)
+    at.position.set(p.x, y, p.z)
+    g.add(at)
+    g.add(box(0.25, 0.1, 1.4, p.x, y + 2.68, p.z, k.q('#f0efec', 'plastic')))
+  }
+}
+
+/** A pull-out's front with what's behind it, all in one: wire shelves on two posts, sliding out of its box. */
+function pullOut(k: Kit, w: number, d: number, h: number, fz: number, color: string) {
+  const g = new THREE.Group()
+  const { front: f, basket, shelves, handle, out } = pullOutBuilt(w, d, h)
+  const wire = k.q('#c9cbce', 'chrome')
+  front(k, g, w - 0.6, f.height, 0, f.y, fz, color, handle === 'across' ? 'bar' : 'none')
+  // (Upright, its top is level with the handles of the units beside it.)
+  if (handle === 'upright') barHandle(k, g, 16, 0, f.y + f.height - 5.5 - 7.45, fz + 0.95, true)
+  const len = basket.to - basket.from
+  const mid = (basket.from + basket.to) / 2
+  const [x0, x1] = [-basket.width / 2, basket.width / 2]
+  const rod = (a: THREE.Vector3, b: THREE.Vector3, r = 0.25) => g.add(limb(a, b, r, wire))
+  const at = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+  // Its posts, front and back, from under the lowest shelf to over the highest.
+  const [low, high] = [shelves[0] - 1.5, shelves[shelves.length - 1] + 12]
+  for (const z of [basket.from + 0.6, basket.to - 0.6]) g.add(box(Math.min(5, basket.width * 0.5), high - low, 0.8, 0, low, z, k.q('#a9abae', 'brushed')))
+  for (const y of shelves) {
+    // The floor of each: wires along it, held by a few across; and a rail round it, to keep bottles in.
+    for (const rail of [0, 7]) {
+      for (const x of [x0, x1]) rod(at(x, y + rail, basket.from), at(x, y + rail, basket.to), 0.3)
+      for (const z of [basket.from, basket.to]) rod(at(x0, y + rail, z), at(x1, y + rail, z), 0.3)
+    }
+    const n = Math.max(2, Math.round(basket.width / 3))
+    for (let i = 1; i < n; i++) rod(at(x0 + (basket.width * i) / n, y, basket.from), at(x0 + (basket.width * i) / n, y, basket.to), 0.16)
+    for (let i = 1; i <= 3; i++) {
+      const z = basket.from + (len * i) / 4
+      rod(at(x0, y - 0.3, z), at(x1, y - 0.3, z), 0.2)
+      for (const x of [x0, x1]) rod(at(x, y, z), at(x, y + 7, z), 0.2)
+    }
+  }
+  // The runner it slides on.
+  g.add(box(3, 1.2, len, 0, f.y + 1.6, mid, k.q('#8f9194', 'metal')))
+  g.userData.door = { slideZ: out } satisfies DoorPart
+  return g
+}
+
 /** A rounded rectangle's outline w × d round the origin, seen from above, its corners rounded by r. */
 function roundRect(w: number, d: number, r: number, n = 7) {
   const R = Math.min(r, w / 2, d / 2)
@@ -2289,7 +2424,7 @@ function roundRect(w: number, d: number, r: number, n = 7) {
 }
 
 /** A hollow, through outlines from its rim down to its bottom (see loft), seen from inside. */
-function basin(rings: { y: number; pts: { x: number; z: number }[] }[], mat: Mat) {
+function basin(rings: { y: number; pts: { x: number; z: number }[] }[], mat: Mat, open = false) {
   const n = rings[0].pts.length
   const pos: number[] = []
   const idx: number[] = []
@@ -2304,7 +2439,7 @@ function basin(rings: { y: number; pts: { x: number; z: number }[] }[], mat: Mat
   const c = pos.length / 3
   pos.push(last.pts.reduce((s, p) => s + p.x, 0) / n, last.y, last.pts.reduce((s, p) => s + p.z, 0) / n)
   const base = (rings.length - 1) * n
-  for (let j = 0; j < n; j++) idx.push(base + j, c, base + ((j + 1) % n))
+  if (!open) for (let j = 0; j < n; j++) idx.push(base + j, c, base + ((j + 1) % n))
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array((pos.length / 3) * 2), 2))
@@ -2706,7 +2841,7 @@ function kitchenIsland(k: Kit, sym: PlanSymbol, w: number, d: number, h: number)
 }
 
 /** A fridge-freezer in brushed steel: the freezer's drawer below, the fridge's door above, dark seals between them. */
-function fridge(k: Kit, w: number, d: number, h: number) {
+function fridge(k: Kit, w: number, d: number, h: number, dispenser: { x: number; y: number } | null) {
   const g = new THREE.Group()
   const steel = k.q('#b7b8ba', 'brushed')
   const dark = k.q('#232324', 'plastic')
@@ -2714,18 +2849,55 @@ function fridge(k: Kit, w: number, d: number, h: number) {
   g.add(box(w - 2, 5, 1, 0, 1.5, d / 2 - 6, dark)) // kick plate
   g.add(box(w, h - 2.5, d - 7, 0, 2.5, -3.5, k.q('#6c6d70', 'metal')))
   g.add(box(w - 3, h - 9, 1.6, 0, 7, d / 2 - 6.6, dark)) // seals
-  const split = (h - 7) * 0.36
-  const wide = w > 82
+  const { two, split, bottom, top, handles } = fridgeDoors(w, h)
   const doorZ = d / 2 - 2.9
-  if (wide) for (const s of [-1, 1]) g.add(box(w / 2 - 0.35, h - 7.4 - split, 5.8, s * (w / 4), 7 + split + 0.4, doorZ, steel))
-  else g.add(box(w - 0.4, h - 7.4 - split, 5.8, 0, 7 + split + 0.4, doorZ, steel))
-  g.add(box(w - 0.4, split - 0.3, 5.8, 0, 7, doorZ, steel))
-  const top = 7 + split + 0.4
-  if (wide) for (const s of [-1, 1]) barHandle(k, g, 62, s * 4, top + 42, d / 2, true, steel, 0.95)
-  else barHandle(k, g, 58, w / 2 - 6, top + 36, d / 2, true, steel, 0.95)
-  barHandle(k, g, w * 0.72, 0, 7 + split - 7, d / 2, false, steel, 0.95)
-  g.add(box(7, 1, 0.1, wide ? -w / 4 : 0, h - 12, d / 2, k.q('#8f9093', 'chrome')))
+  for (const [x, across] of two ? [[-w / 4, w / 2 - 0.35], [w / 4, w / 2 - 0.35]] : [[0, w - 0.4]]) {
+    if (dispenser && Math.abs(x - dispenser.x) < 1) dispenserDoor(k, g, across, x, bottom, top, d / 2, dispenser.y, steel)
+    else g.add(box(across, top - bottom, 5.8, x, bottom, doorZ, steel))
+  }
+  g.add(box(w - 0.4, split - 7.3, 5.8, 0, 7, doorZ, steel))
+  for (const x of handles) barHandle(k, g, two ? 62 : 58, x, bottom + (two ? 42 : 36), d / 2, true, steel, 0.95)
+  barHandle(k, g, w * 0.72, 0, split - 7, d / 2, false, steel, 0.95)
+  g.add(box(7, 1, 0.1, two ? -w / 4 : 0, h - 12, d / 2, k.q('#8f9093', 'chrome')))
   return g
+}
+
+/**
+ * A fridge's door from `y0` to `y1`, its face at `z`, with a water and ice dispenser in it: a recess, its middle at `y`,
+ * lined in dark plastic (its nozzle, a lever to push a glass against, a tray for the drips), a display over it.
+ */
+function dispenserDoor(k: Kit, g: THREE.Group, w: number, x: number, y0: number, y1: number, z: number, y: number, steel: Mat) {
+  const { width, height, display } = DISPENSER
+  const r = 0.28
+  const [hw, hh] = [width / 2, height / 2]
+  // The door round its hole, its edges eased as the other door's are.
+  const shape = new THREE.Shape([[-w / 2 + r, y0 + r], [w / 2 - r, y0 + r], [w / 2 - r, y1 - r], [-w / 2 + r, y1 - r]].map(([a, b]) => new THREE.Vector2(a, b)))
+  shape.holes.push(new THREE.Path([[-hw - r, y - hh - r], [-hw - r, y + hh + r], [hw + r, y + hh + r], [hw + r, y - hh - r]].map(([a, b]) => new THREE.Vector2(a, b))))
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 5.8 - 2 * r, bevelEnabled: true, bevelThickness: r, bevelSize: r, bevelSegments: 1 })
+  geo.translate(x, 0, z - 5.8 + r)
+  g.add(mesh(geo, steel))
+  const dark = k.q('#1b1c1e', 'plastic')
+  const grey = k.q('#4a4c50', 'plastic')
+  const deep = 5.2
+  // Lined: its back, and round it, a little back from the door's face.
+  g.add(box(width, height, 0.4, x, y - hh, z - deep, dark))
+  for (const s of [-1, 1]) g.add(box(0.5, height, deep - 0.4, x + s * (hw - 0.25), y - hh, z - deep / 2 - 0.2, dark))
+  g.add(box(width - 1, 0.5, deep - 0.4, x, y + hh - 0.5, z - deep / 2 - 0.2, dark))
+  g.add(box(width - 1, 1.2, deep - 0.6, x, y - hh, z - deep / 2 - 0.3, grey))
+  for (let i = -4; i <= 4; i++) g.add(box(0.5, 0.1, deep - 1.6, x + i * 1.9, y - hh + 1.2, z - deep / 2 - 0.3, dark))
+  // Where the water and the ice come out, and the lever under that.
+  g.add(box(9, 3, 3, x, y + hh - 3.5, z - 3.2, grey))
+  g.add(cylinder(0.8, 1.6, x, y + hh - 5, z - 3, k.q('#b7b8ba', 'metal')))
+  const lever = box(6, 11, 0.6, 0, -11, 0, grey)
+  const hung = new THREE.Group()
+  hung.add(lever)
+  hung.position.set(x, y + hh - 7, z - 4.2)
+  hung.rotation.x = -0.09
+  g.add(hung)
+  // Its display, set flush: a dark strip, what it's giving lit up on it.
+  const dy = y + hh + display.over
+  g.add(box(display.width, display.height, 0.14, x, dy, z, k.q('#0c0c0d', 'screen')))
+  for (const [at, wide] of [[-6, 2.4], [0, 3.6], [6, 2.4]]) g.add(box(wide, 0.9, 0.05, x + at, dy + display.height / 2 - 0.45, z + 0.08, k.emit('#9fd4e8', 0.7)))
 }
 
 /** The stone of the shelf on a wall-hung toilet's ledge, and on a half wall. */
@@ -5457,19 +5629,19 @@ export function symbolModel(
       g = rangeHood(k, sym, w, d, h, ceilingH - (sym.elevation ?? 155) - h)
       break
     case 'counter':
-      g = kitchen(k, w, d, h, { top: sym.top, color: frameOf(sym)?.hex })
+      g = kitchen(k, w, d, h, { top: sym.top, color: frameOf(sym)?.hex, pullOut: sym.pullOut })
       break
     case 'kitchen-corner':
       g = kitchenCorner(k, w, d, h, { top: sym.top, color: frameOf(sym)?.hex })
       break
     case 'kitchen-sink':
-      g = kitchen(k, w, d, h, { sink: true, top: sym.top, color: frameOf(sym)?.hex })
+      g = kitchen(k, w, d, h, { sink: true, bowls: sym.bowls, top: sym.top, color: frameOf(sym)?.hex })
       break
     case 'stove':
-      g = kitchen(k, w, d, h, { stove: true, top: sym.top, color: frameOf(sym)?.hex })
+      g = kitchen(k, w, d, h, { stove: true, hob: sym.hob, drawers: sym.underHob === 'drawers', top: sym.top, color: frameOf(sym)?.hex })
       break
     case 'fridge':
-      g = fridge(k, w, d, h)
+      g = fridge(k, w, d, h, dispenserAt(sym))
       break
     case 'dishwasher':
       g = dishwasher(k, sym, w, d, h, besideCabinets(sym, others))

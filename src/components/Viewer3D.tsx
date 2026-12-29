@@ -153,8 +153,8 @@ function openOf(id: string) {
   return 1
 }
 
-/** Whether it opens at all: a window that's one pane with a fan in it doesn't. */
-const opensAt = (s: PlanSymbol) => !s.type.startsWith('window') || windowOpens(s)
+/** Whether it opens at all: a window that's one pane with a fan in it doesn't, nor a base unit that's no pull-out. */
+const opensAt = (s: PlanSymbol) => (s.type === 'counter' ? !!s.pullOut : !s.type.startsWith('window') || windowOpens(s))
 
 /** What Space would do to a door, curtain or blind. */
 function nearLabel(id: string, shut: boolean) {
@@ -162,6 +162,7 @@ function nearLabel(id: string, shut: boolean) {
   if (type === 'curtain') return shut ? t('Open the curtains') : t('Close the curtains')
   if (type === 'blind') return shut ? t('Raise the blind') : t('Lower the blind')
   if (type?.startsWith('window')) return shut ? t('Open the window') : t('Close the window')
+  if (type === 'counter') return shut ? t('Pull it out') : t('Push it in')
   return shut ? t('Open the door') : t('Close the door')
 }
 

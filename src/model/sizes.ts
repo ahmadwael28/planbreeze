@@ -66,6 +66,8 @@ const RULES: Record<string, Rules> = {
   'desk-corner': { width: [100, 260], depth: [100, 260], height: [65, 110] },
   // Kitchen
   counter: { width: [30, 1000], depth: [30, 150], height: [70, 110] },
+  // A narrow one that pulls out, for bottles and spices.
+  'counter-pull-out': { width: [15, 45], depth: [30, 150], height: [70, 110] },
   'kitchen-sink': { width: [40, 200], depth: [40, 120], height: [70, 110] },
   stove: { width: [45, 120], depth: [50, 70], height: [80, 100] },
   fridge: { width: [50, 120], depth: [55, 90], height: [80, 220] },
@@ -135,7 +137,7 @@ export function sizeRule(of: string | (Pick<PlanSymbol, 'type'> & Partial<PlanSy
   const type = typeof of === 'string' ? of : of.type
   // (A spotlight's go by its hole, and what kind it is.)
   if (type === 'spot') return spotRule(typeof of === 'string' ? {} : of, dim)
-  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.divided ? 'window-divided' : isGas(of) ? 'water-heater-gas' : type
+  const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.type === 'counter' && of.pullOut ? 'counter-pull-out' : of.divided ? 'window-divided' : isGas(of) ? 'water-heater-gas' : type
   const r = RULES[variant]?.[dim]
   if (!r) return null
   // (A bed with padded sides, as much bigger as they are thick: it takes the same mattresses.)

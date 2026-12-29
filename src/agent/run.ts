@@ -367,7 +367,7 @@ function troubles(floor: Floor, items: PlanSymbol[]): string[] {
 
 /** Its sizes and options, as asked: a look and a style come in sizes of their own, so they go first. */
 function make(s: PlanSymbol, { width, depth, height, options = {} }: { width?: number; depth?: number; height?: number; options?: Record<string, unknown> }) {
-  const FIRST = ['look', 'style', 'mount', 'corner', 'ceilingCabinet', 'inches', 'litres']
+  const FIRST = ['look', 'style', 'mount', 'corner', 'ceilingCabinet', 'pullOut', 'inches', 'litres']
   const some = (first: boolean) => Object.fromEntries(Object.entries(options).filter(([k]) => FIRST.includes(k) === first))
   const wrong = choose(s, some(true))
   const size = { ...(width !== undefined && { width }), ...(depth !== undefined && { depth }), ...(height !== undefined && { height }) }

@@ -31,6 +31,7 @@ import { flueOf, GAS_HEATERS, HEATER, HEATERS, isGas } from './heater'
 import type { HeaterSize } from './heater'
 import type { Outline, SpotChange } from './spots'
 import { deskArm, deskSeat, upperArm } from './cabinets'
+import { bowlsOf, DISPENSER, dispenserAt, gasHob, pullOutBuilt, sinkOpening } from './kitchen'
 import type { PanelBuilt } from './panelling'
 import { dressingBuilt, mediaBuilt } from './fitted'
 import type { Fitted } from './fitted'
@@ -700,6 +701,18 @@ function gasHeater(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSy
   )
 }
 
+/** A kitchen's base unit under its worktop; a pull-out's basket too, dashed: it's under there. */
+function baseUnit(k: ReturnType<typeof kit>, t: PlanTheme, w: number, d: number, pullOut: boolean) {
+  const { basket } = pullOutBuilt(w, d, 90)
+  return (
+    <>
+      {k.box(w, d, 0, t.fill)}
+      <line x1={-w / 2} y1={d / 2 - 4} x2={w / 2} y2={d / 2 - 4} {...k.thin} />
+      {pullOut && <rect x={-basket.width / 2} y={basket.from} width={basket.width} height={basket.to - 2 - basket.from} rx={1} {...k.thin} strokeDasharray="4 3" />}
+    </>
+  )
+}
+
 /** A bed with padded sides, on the plan: its rails and headboard round the mattress, their seams across them, and its pillows. */
 function paddedBed(k: ReturnType<typeof kit>, t: PlanTheme, w: number, d: number, sym: Parameters<typeof paddedSides>[0], pillows: 1 | 2) {
   const sides = paddedSides({ ...sym, width: w, depth: d })!
@@ -818,7 +831,8 @@ export function curtainLayers(sym: PlanSymbol): CurtainLayer[] {
 export function startsShut(sym: PlanSymbol) {
   if (sym.type === 'curtain') return (sym.open ?? 0.7) <= 0.05
   if (sym.type === 'blind') return (sym.open ?? 0) <= 0.05
-  // Shower doors are shut; so are a washer cabinet's, and windows.
+  // Shower doors are shut; so are a washer cabinet's, and windows. A pull-out's pushed in.
+  if (sym.type === 'counter') return !!sym.pullOut
   if (sym.type === 'window' || sym.type === 'window-wide' || sym.type === 'shower' || CORNER_SHOWERS.has(sym.type) || sym.type === 'washer-cabinet') return true
   return false
 }
@@ -2415,31 +2429,47 @@ export const SYMBOLS: SymbolDef[] = [
     width: 120,
     depth: 60,
     height: 90,
-    render: (w, d, t) => {
-      const k = kit(t)
-      return (
-        <>
-          {k.box(w, d, 0, t.fill)}
-          <line x1={-w / 2} y1={d / 2 - 4} x2={w / 2} y2={d / 2 - 4} {...k.thin} />
-        </>
-      )
-    },
+    opens: true,
+    render: (w, d, t, sym) => baseUnit(kit(t), t, w, d, !!sym?.pullOut),
+  },
+  {
+    type: 'pull-out',
+    name: 'Pull-out unit',
+    keywords: 'pull-out pullout narrow slim bottle spice oil rack wire basket larder counter base cabinet',
+    category: 'Kitchen',
+    width: 20,
+    depth: 60,
+    height: 90,
+    preset: { of: 'counter', set: { pullOut: true } },
+    render: (w, d, t) => baseUnit(kit(t), t, w, d, true),
   },
   {
     type: 'kitchen-sink',
     name: 'Sink',
+    keywords: 'kitchen sink double two bowls',
     category: 'Kitchen',
     frames: VANITY_FINISHES,
     frameLabel: 'Finish',
     width: 80,
     depth: 60,
     height: 90,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      const bowls = bowlsOf({ width: w, depth: d, bowls: sym?.bowls })
+      const hole = sinkOpening(w, d)
       return (
         <>
           {k.box(w, d)}
-          <rect x={-Math.min(w - 16, 72) / 2} y={-d / 2 + 12} width={Math.min(w - 16, 72)} height={d - 20} rx={6} {...k.s(t.fill2)} />
+          {bowls.length > 1 ? (
+            bowls.map((b) => (
+              <g key={b.x}>
+                <rect x={b.x - b.width / 2} y={hole.z - hole.depth / 2} width={b.width} height={hole.depth} rx={5} {...k.s(t.fill2)} />
+                <circle cx={b.x} cy={hole.z} r={2.5} {...k.thin} />
+              </g>
+            ))
+          ) : (
+            <rect x={-Math.min(w - 16, 72) / 2} y={-d / 2 + 12} width={Math.min(w - 16, 72)} height={d - 20} rx={6} {...k.s(t.fill2)} />
+          )}
           <circle cx={0} cy={-d / 2 + 7} r={2.5} {...k.s(t.ink)} />
         </>
       )
@@ -2448,14 +2478,36 @@ export const SYMBOLS: SymbolDef[] = [
   {
     type: 'stove',
     name: 'Stove',
+    keywords: 'gas electric hob cooktop burners oven cooker range drawers',
     category: 'Kitchen',
     frames: VANITY_FINISHES,
     frameLabel: 'Finish',
     width: 60,
     depth: 60,
     height: 90,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym?.hob === 'gas') {
+        const hob = gasHob(w, d, sym.underHob === 'drawers')
+        return (
+          <>
+            {k.box(w, d)}
+            <rect x={-hob.width / 2} y={-hob.depth / 2} width={hob.width} height={hob.depth} rx={2} {...k.s(t.fill2)} strokeWidth={0.8} />
+            {hob.grates.map((g) => (
+              <rect key={g.x} x={g.x - g.width / 2} y={g.z - g.depth / 2} width={g.width} height={g.depth} rx={2} {...k.thin} />
+            ))}
+            {hob.burners.map((b) => (
+              <g key={`${b.x},${b.z}`}>
+                <circle data-burner cx={b.x} cy={b.z} r={b.r + 1.5} {...k.line} />
+                <circle cx={b.x} cy={b.z} r={b.r * 0.45} {...k.s(t.ink)} />
+              </g>
+            ))}
+            {hob.knobs.map((p) => (
+              <circle key={p.x} cx={p.x} cy={p.z} r={1.7} {...k.thin} />
+            ))}
+          </>
+        )
+      }
       return (
         <>
           {k.box(w, d)}
@@ -2722,16 +2774,19 @@ export const SYMBOLS: SymbolDef[] = [
   {
     type: 'fridge',
     name: 'Fridge',
+    keywords: 'refrigerator freezer water ice dispenser',
     category: 'Kitchen',
     width: 70,
     depth: 70,
     height: 180,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      const at = sym && dispenserAt({ ...sym, width: w })
       return (
         <>
           {k.box(w, d)}
           <line x1={-w / 2} y1={d / 2 - 8} x2={w / 2} y2={d / 2 - 8} {...k.line} />
+          {at && <rect x={at.x - DISPENSER.width / 2} y={d / 2 - 5} width={DISPENSER.width} height={5} {...k.s(t.ink)} />}
           <text x={0} y={4} fontSize={Math.min(w, d) / 3.5} textAnchor="middle" fill={t.ink} fontFamily="sans-serif">
             REF
           </text>

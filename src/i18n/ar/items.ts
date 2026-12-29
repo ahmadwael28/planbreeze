@@ -69,6 +69,7 @@ export default {
   Counter: 'وحدة مطبخ سفلية',
   Sink: 'حوض',
   Stove: 'بوتاجاز',
+  'Pull-out unit': 'وحدة سحب ضيقة',
   'Upper cabinet': 'وحدة مطبخ علوية',
   'Range hood': 'شفاط',
   'Corner unit': 'وحدة ركنية',

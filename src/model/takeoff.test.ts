@@ -587,6 +587,22 @@ describe('takeoff', () => {
     })
   })
 
+  it('has a kitchen’s worktop whole, whatever its sink, its hob and its fronts are', () => {
+    // 90 of sink, 90 of hob and two pull-outs of 19 round a 60 dishwasher, 60 deep: 278 × 60 cm².
+    const kitchen = (sink: Partial<PlanSymbol>, hob: Partial<PlanSymbol>, unit: Partial<PlanSymbol>) => {
+      const f = floorOf(rectPoints(0, 0, 300, 200))
+      for (const [type, x, width, more] of [['kitchen-sink', 45, 90, sink], ['counter', 99.5, 19, unit], ['dishwasher', 139, 60, {}], ['counter', 178.5, 19, unit], ['stove', 233, 90, hob]] as const)
+        f.symbols.push({ ...newSymbol(type, x, 30), width, ...more })
+      return f
+    }
+    const chosen = kitchen({ bowls: 2 }, { hob: 'gas', underHob: 'drawers' }, { pullOut: true })
+    expect(stoneTotals(takeoff(chosen))).toEqual([{ stone: 'carrara', area: 16680, length: 278 }])
+    expect(stoneTotals(takeoff(kitchen({}, {}, {})))).toEqual(stoneTotals(takeoff(chosen)))
+    // A fridge touches nothing, with a dispenser or without.
+    chosen.symbols.push({ ...newSymbol('fridge', 250, 150), dispenser: true })
+    expect(surfaces(chosen)).toEqual({ floor: 6, walls: 25, ceiling: 6 })
+  })
+
   it('has a rule for every kind of item in the library (or knows it does nothing to the surfaces)', () => {
     expect(unaccounted()).toEqual([])
   })

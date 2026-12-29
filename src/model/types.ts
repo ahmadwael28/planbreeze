@@ -593,6 +593,16 @@ export interface PlanSymbol {
   islandTop?: 'hob' | 'sink'
   /** Oven towers: an oven alone or two ovens (an oven and a microwave if left out). */
   appliances?: 'oven' | 'two-ovens'
+  /** Kitchen sinks: two equal bowls side by side, where they fit (one if left out; see model/kitchen). */
+  bowls?: 2
+  /** Stoves: a gas hob (electric glass if left out). */
+  hob?: 'gas'
+  /** Stoves: drawers under the hob, its oven being elsewhere (an oven if left out). */
+  underHob?: 'drawers'
+  /** Fridges: a water and ice dispenser in the left door (or the only one). */
+  dispenser?: boolean
+  /** Base units: a narrow pull-out, one tall front with wire shelves behind it (cupboards if left out). */
+  pullOut?: boolean
   /**
    * Upper cabinets: up to the ceiling from where they're hung; washer cabinets, from the floor. Under a gypsum ceiling,
    * box or beam over them (their `height` kept for when they're not).

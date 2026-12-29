@@ -534,6 +534,8 @@ export default {
   'Open the curtains': 'فتح الستائر',
   'Close the door': 'إغلاق الباب',
   'Close the window': 'إغلاق النافذة',
+  'Pull it out': 'سحبها للخارج',
+  'Push it in': 'إدخالها',
   'Open the window': 'فتح النافذة',
   'Open the door': 'فتح الباب',
   'Lower the blind': 'إنزال الستارة',

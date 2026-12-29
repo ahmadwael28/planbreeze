@@ -7,12 +7,13 @@ import { z } from 'zod'
 import { builtInLight } from '@/components/lightNames'
 import { NIGHT_LOOKS, wearNight } from '@/model/bedside'
 import { BEDS, isPadded, PADDED } from '@/model/beds'
-import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, shapeMirror, shapeUpper, shapeWasherCabinet, setUpperKind, washerUnder } from '@/model/choices'
+import { addDryer, choosePullOut, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, shapeMirror, shapeUpper, shapeWasherCabinet, setUpperKind, washerUnder } from '@/model/choices'
 import { SLATTED_DOORS, WOOD_DOORS } from '@/model/doors'
 import { FAN_KINDS } from '@/model/fans'
 import type { FanKind, FanSize } from '@/model/fans'
 import { DRESSING, FITTED, looksOf, MEDIA, wearFitted } from '@/model/fitted'
 import { FITTINGS, HAS_FITTINGS, setFittings } from '@/model/fittings'
+import { DISPENSER_FROM, dispenserFits, FIVE_BURNERS_FROM, TWO_BOWLS_FROM, twoBowlsFit } from '@/model/kitchen'
 import { GAS_HEATERS, HEATER, HEATERS, heaterSizes, isGas } from '@/model/heater'
 import { choicesOf, FACES, stuffOf } from '@/model/joinery'
 import type { StuffKind } from '@/model/joinery'
@@ -366,6 +367,45 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   },
   fronts: { of: ['wall-cabinet'], says: 'glass doors or open shelves, not solid doors', shape: oneOf('glass', 'open') },
   islandTop: { of: ['kitchen-island'], says: 'a hob or a sink in its top', shape: oneOf('hob', 'sink') },
+  bowls: {
+    of: ['kitchen-sink'],
+    says: `one bowl (as usual) or two side by side, in a sink ${TWO_BOWLS_FROM} cm wide or more`,
+    shape: z.union([z.literal(1), z.literal(2)]),
+    set: (s, v: 1 | 2) => {
+      if (v === 1) return void delete s.bowls
+      if (!twoBowlsFit(s.width)) throw new Trouble(`bowls: two need a sink ${TWO_BOWLS_FROM} cm wide or more; this one is ${s.width}`)
+      s.bowls = 2
+    },
+  },
+  hob: {
+    of: ['stove'],
+    says: `its hob: electric glass (as usual), or gas, with four burners, five from ${FIVE_BURNERS_FROM} cm wide`,
+    shape: oneOf('electric', 'gas'),
+    set: (s, v: 'electric' | 'gas') => void (v === 'gas' ? (s.hob = v) : delete s.hob),
+  },
+  underHob: {
+    of: ['stove'],
+    says: 'under the hob: an oven (as usual), or drawers, for a kitchen with an oven tower',
+    shape: oneOf('oven', 'drawers'),
+    set: (s, v: 'oven' | 'drawers') => void (v === 'drawers' ? (s.underHob = v) : delete s.underHob),
+  },
+  dispenser: {
+    of: ['fridge'],
+    says: `a water and ice dispenser in its door, in one ${DISPENSER_FROM} cm high or more`,
+    shape: on,
+    set: (s, v: boolean) => {
+      if (!v) return void delete s.dispenser
+      if (!dispenserFits(s.height)) throw new Trouble(`dispenser: it needs a fridge ${DISPENSER_FROM} cm high or more; this one is ${s.height}`)
+      s.dispenser = true
+    },
+  },
+  pullOut: {
+    of: ['counter'],
+    says: 'a narrow pull-out for bottles and spices, 15 to 45 cm wide (made that wide if it’s wider)',
+    shape: on,
+    set: (s, v: boolean) => choosePullOut(s, v),
+    clear: (s) => choosePullOut(s, false),
+  },
   appliances: { of: ['oven-tower'], says: 'an oven alone, or two (else an oven and a microwave)', shape: oneOf('oven', 'two-ovens') },
 
   // Washing machines

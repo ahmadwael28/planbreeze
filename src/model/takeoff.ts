@@ -802,6 +802,8 @@ const RULES: Record<string, Rule> = {
   'bath-vanity': (...a) => (built(...a), builtStone(...a)),
   // Worktops.
   counter: worktop,
+  // (In the library; placed, it's a counter.)
+  'pull-out': worktop,
   'kitchen-sink': worktop,
   stove: worktop,
   dishwasher: worktop,

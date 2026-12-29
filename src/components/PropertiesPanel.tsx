@@ -101,6 +101,7 @@ import { HEATER, isGas } from '@/model/heater'
 import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
 import { DRESSING, FITTED, MEDIA } from '@/model/fitted'
 import { PANEL } from '@/model/panelling'
+import { KitchenPanel } from './KitchenProps'
 import { ToiletCabinet } from './ToiletCabinet'
 import { WindowPicture } from './WindowPicture'
 import { upperCabinets } from '@/model/stacking'
@@ -3191,6 +3192,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           <ToiletMount sym={sym} />
         </Panel>
       )}
+      <KitchenPanel sym={sym} units={units} />
       {sym.type === 'washer-cabinet' && (
         <Panel id="washer-cabinet" icon={WashingMachine} title={t('Machines and height')} summary={washerSummary(sym)} open>
           <WasherCabinetOptions sym={sym} units={units} />

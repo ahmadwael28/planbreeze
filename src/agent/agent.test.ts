@@ -394,6 +394,18 @@ describe('the library, for an agent', () => {
     expect(failed).toEqual([])
   })
 
+  it('puts a pull-out as narrow as they come beside a dishwasher', async () => {
+    await home()
+    await ask('place_items', {
+      items: [
+        { type: 'dishwasher', place: { room: 'Living', wall: 'north', at: 200 } },
+        { type: 'counter', width: 19, options: { pullOut: true }, place: { room: 'Living', wall: 'north', at: 160.5 } },
+        { type: 'pull-out', place: { room: 'Living', wall: 'north', at: 240 } },
+      ],
+    })
+    expect(of('counter').map((s) => [s.width, s.pullOut])).toEqual([[19, true], [20, true]])
+  })
+
   it('says what every option can be, and each kind’s options are its own', () => {
     for (const d of SYMBOLS) {
       if (d.ceilingStyle || d.preset) continue
@@ -415,6 +427,22 @@ describe('the library, for an agent', () => {
     expect(heater.flue).toBe('right')
     choose(heater, { flue: 'wall' })
     expect(heater.flue).toBeUndefined()
+    // Kitchen units': only where they fit, and what's usual is left out.
+    const sink = { ...newSymbol('kitchen-sink', 0, 0), width: 90 }
+    expect(choose(sink, { bowls: 2 })).toEqual([])
+    expect(sink.bowls).toBe(2)
+    choose(sink, { bowls: 1 })
+    expect('bowls' in sink).toBe(false)
+    expect(() => choose({ ...sink, width: 78 }, { bowls: 2 })).toThrow('78.5')
+    const stove = newSymbol('stove', 0, 0)
+    expect(choose(stove, { hob: 'gas', underHob: 'drawers' })).toEqual([])
+    expect(stove).toMatchObject({ hob: 'gas', underHob: 'drawers' })
+    choose(stove, { hob: 'electric', underHob: null })
+    expect(['hob' in stove, 'underHob' in stove]).toEqual([false, false])
+    expect(() => choose({ ...newSymbol('fridge', 0, 0), height: 150 }, { dispenser: true })).toThrow('160')
+    const unit = newSymbol('counter', 0, 0)
+    choose(unit, { pullOut: true })
+    expect([unit.pullOut, unit.width]).toEqual([true, 45])
     // A bed's padded sides go with that style, and the bed's as it was without it.
     const bed = newSymbol('bed-double', 0, 0)
     expect(() => choose({ ...bed }, { bed: { sides: { look: 'channels' } } })).toThrow('padded')

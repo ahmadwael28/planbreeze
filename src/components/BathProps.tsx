@@ -38,7 +38,7 @@ function Toggle({ label, on, onChange }: { label: string; on: boolean; onChange:
 }
 
 /** A size in a sentence: it reads left to right in Arabic too (kept apart by the marks round it). */
-const inText = (size: string) => `\u2066${size}\u2069`
+export const inText = (size: string) => `\u2066${size}\u2069`
 
 const Hint = ({ children }: { children: string }) => <p className="text-xs text-muted-foreground">{children}</p>
 

@@ -64,6 +64,14 @@ A spotlight (`model/spots.ts`) goes by the hole it needs in the ceiling, as they
 - **What moves in 3D says how in `userData.door`** (`DoorPart`): turned, slid (`slideZ` too, on a slant), tilted (`tilt`), gathered or rolled. `turning`, `sliding` and `tilting` take a part built shut, and `poseDoor` does the rest.
 - **A plain panel over a door** is a look of `slats` (`look: 'plain'`), not an item: `panelOver` says if a door has one, `canPanel` if it can. It goes by the door's own finish (`doorStuff`), so what asks for a door's slats hands over the whole door (`slatLook(sym)`, `slatSurface(sym)`). The takeoff counts it with the panelling.
 
+## Kitchen units: one model too
+
+What can be chosen about a sink, a stove, a fridge or a base unit is worked out in `model/kitchen.ts`: a sink's bowls (`bowlsOf`), a gas hob's burners, grates and knobs (`gasHob`), the drawers under it, a fridge's dispenser (`dispenserAt`), a pull-out (`pullOutBuilt`). The plan, the 3D view, their panels (`KitchenProps.tsx`) and the agents' options all go by it, and so does what's offered at which size (`twoBowlsFit`, `dispenserFits`, `frontsFit`).
+- **What doesn't fit isn't built**, but stays chosen: a sink made too narrow for two bowls has one, and two again when it's wider.
+- **A unit with nothing chosen is built exactly as before.** `three/kitchen.test.ts` has their measures: a change to one on purpose changes those.
+- **A sink's hole in the worktop is one opening** however many bowls it has, so the stone's the same.
+- **A pull-out opens in 3D as a washer cabinet's doors do** (`userData.door` with `slideZ`), so `counter` has `opens`; whether one does is `opensAt` in `Viewer3D.tsx`.
+
 ## Lengths and room shapes
 
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.

@@ -156,6 +156,16 @@ export function washerUnder(s: PlanSymbol, side: 'left' | 'right' | 'none') {
 }
 
 // ---------------------------------------------------------------------------
+// Kitchen units
+
+/** A base unit as a narrow pull-out, or cupboards again: as wide as it was, or as near that as one comes. */
+export function choosePullOut(s: PlanSymbol, on: boolean) {
+  if (on) s.pullOut = true
+  else delete s.pullOut
+  Object.assign(s, resized(s, {}))
+}
+
+// ---------------------------------------------------------------------------
 // Upper cabinets and mirrors
 
 /** An upper cabinet straight, or an L into a corner; its back kept on the wall it's on. */
