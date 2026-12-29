@@ -5,7 +5,8 @@
  */
 import { z } from 'zod'
 import { builtInLight } from '@/components/lightNames'
-import { BEDS, NIGHT_LOOKS, wearNight } from '@/model/bedside'
+import { NIGHT_LOOKS, wearNight } from '@/model/bedside'
+import { BEDS, isPadded, PADDED } from '@/model/beds'
 import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, shapeMirror, shapeUpper, shapeWasherCabinet, setUpperKind, washerUnder } from '@/model/choices'
 import { SLATTED_DOORS, WOOD_DOORS } from '@/model/doors'
 import { DRESSING, FITTED, looksOf, MEDIA, wearFitted } from '@/model/fitted'
@@ -130,7 +131,11 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
     says: 'which of its styles; it’s made as big as that one usually is',
     shape: (t) => idOf(stylesOf(t)),
     set: (s, v: string) => (s.type === 'spot' ? spot(s, { kind: v as SpotKind }) : s.type === 'washer-cabinet' ? shapeWasherCabinet(s, v) : chooseStyle(s, v)),
-    clear: (s) => (s.type === HEATER ? chooseStyle(s, 'electric') : void delete s.style),
+    clear: (s) => {
+      if (s.type === HEATER) return chooseStyle(s, 'electric')
+      if (isPadded(s)) chooseStyle(s, 'rails')
+      delete s.style
+    },
   },
   frame: {
     of: (t) => !!SYMBOL_MAP.get(t)?.frames,
@@ -239,8 +244,17 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   },
   bed: {
     of: [...BEDS],
-    says: 'its headboard (false: none) and the material of its frame',
-    shape: z.object({ head: z.union([on, z.object(headboard)]).optional(), frame: stuff(['wood', 'fabric', 'paint']).optional() }),
+    says: 'its headboard (false: none), the material of its frame (fabric, if it’s upholstered) and, with style "padded", how its padded sides look and how high they come (cm)',
+    shape: z.object({
+      head: z.union([on, z.object(headboard)]).optional(),
+      frame: stuff(['wood', 'fabric', 'paint']).optional(),
+      sides: z.object({ look: oneOf('plain', 'channels', 'squares').optional(), height: cm(20, 70).optional() }).optional(),
+    }),
+    set: (s, { sides, ...v }: Omit<NonNullable<PlanSymbol['bed']>, 'sides'> & { sides?: { look?: 'plain' | 'channels' | 'squares'; height?: number } }) => {
+      if (sides && !isPadded(s)) throw new Trouble(`bed.sides: only a bed with padded sides has them. Give it style "${PADDED}" too`)
+      const { look, height } = sides ?? {}
+      s.bed = { ...v, ...((height || (look && look !== 'plain')) && { sides: { ...(look && look !== 'plain' && { look }), ...(height && { height }) } }) }
+    },
   },
   dressing: {
     of: [DRESSING],
@@ -412,12 +426,12 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   towel: { of: ['towel-rail', 'towel-radiator', 'bath-shelf'], says: 'towels on it (false: none)', shape: on },
   flue: {
     of: [HEATER],
-    says: 'a gas one’s flue: back through the wall behind it (as usual), or up through the ceiling',
-    shape: oneOf('wall', 'ceiling'),
-    set: (s, v: 'wall' | 'ceiling') => {
+    says: 'a gas one’s flue: back through the wall behind it (as usual), along to the wall on its left or right as you face it (within 3 m) and out through that, or up through the ceiling',
+    shape: oneOf('wall', 'left', 'right', 'ceiling'),
+    set: (s, v: 'wall' | 'left' | 'right' | 'ceiling') => {
       if (!isGas(s)) throw new Trouble('flue: an electric heater has none. Give it style "gas" for a gas one')
-      if (v === 'ceiling') s.flue = v
-      else delete s.flue
+      if (v === 'wall') delete s.flue
+      else s.flue = v
     },
   },
 

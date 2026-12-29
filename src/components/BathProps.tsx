@@ -3,13 +3,13 @@ import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { chooseStyle, shapeMirror } from '@/model/choices'
 import { FITTINGS, fittingOf, HAS_FITTINGS, otherFittings, setFittings } from '@/model/fittings'
-import { flueOf, heaterSize, heaterSizes, isGas } from '@/model/heater'
+import { FLUE_REACH, flueOf, heaterSize, heaterSizes, isGas } from '@/model/heater'
 import { sideGaps } from '@/model/magnet'
 import { MIRROR_FRAMES, MIRROR_WIDTH, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from '@/model/mirrors'
 import { keepBack } from '@/model/project'
 import { cutDoor, cutLine, cutOf } from '@/model/shower'
 import { sizeRule } from '@/model/sizes'
-import { heaterHung } from '@/model/stacking'
+import { flueRun, heaterHung } from '@/model/stacking'
 import { HEATER_KINDS, styleOf, vanityRail, windowOpens, windowSashes } from '@/model/symbols'
 import type { Floor, PlanSymbol, Units } from '@/model/types'
 import { formatLength } from '@/model/units'
@@ -257,25 +257,63 @@ export function HeaterKind({ sym }: { sym: PlanSymbol }) {
   )
 }
 
-export const flueSaid = (sym: PlanSymbol) => (sym.flue === 'ceiling' ? t('Flue to the ceiling') : t('Flue to the wall'))
+/** Left or right as it's seen, for one that's mirrored; or what it was. */
+const seenSide = <T extends string>(sym: PlanSymbol, side: T) => (!sym.flipX ? side : side === 'left' ? 'right' : side === 'right' ? 'left' : side) as T
+
+export const flueSaid = (sym: PlanSymbol) => {
+  const to = seenSide(sym, sym.flue ?? 'wall')
+  return to === 'ceiling' ? t('Flue to the ceiling') : to === 'left' ? t('Flue to the wall on its left') : to === 'right' ? t('Flue to the wall on its right') : t('Flue to the wall')
+}
 
 /** Where a gas heater's flue goes out. */
 export function HeaterFlue({ sym, floor, units }: { sym: PlanSymbol; floor: Floor; units: Units }) {
   const { bottom, ceiling } = heaterHung(sym, floor)
-  const flue = flueOf(sym, bottom, ceiling)!
-  const said = { d: formatLength(flue.d, units), up: formatLength(flue.up, units) }
+  const run = flueRun(sym, floor.rooms)
+  const flue = flueOf(sym, bottom, ceiling, run)!
+  const said = { d: formatLength(flue.d, units), up: formatLength(flue.up, units), run: formatLength(run ?? 0, units) }
+  const to = seenSide(sym, sym.flue ?? 'wall')
+  const beside = to === 'left' || to === 'right'
+  const set = (v: string) =>
+    updateSymbol(sym.id, (s) => {
+      if (v === 'wall') delete s.flue
+      else s.flue = seenSide(s, v as 'left' | 'right' | 'ceiling')
+    })
   return (
-    <Choice
-      label={t('Flue')}
-      value={flue.to}
-      onChange={(v) => updateSymbol(sym.id, (s) => void (v === 'ceiling' ? (s.flue = v) : delete s.flue))}
-      options={[
-        { value: 'wall', label: t('To the wall') },
-        { value: 'ceiling', label: t('To the ceiling') },
-      ]}
-    >
-      <Hint>{flue.to === 'wall' ? t('A {d} pipe: {up} up from its top, then out through the wall behind it.', said) : t('A {d} pipe, {up} straight up from its top to the ceiling.', said)}</Hint>
-    </Choice>
+    <>
+      <Choice
+        label={t('Flue')}
+        value={to === 'ceiling' ? 'ceiling' : 'wall'}
+        onChange={set}
+        options={[
+          { value: 'wall', label: t('To the wall') },
+          { value: 'ceiling', label: t('To the ceiling') },
+        ]}
+      >
+        {to === 'ceiling' && <Hint>{t('A {d} pipe, {up} straight up from its top to the ceiling.', said)}</Hint>}
+      </Choice>
+      {to !== 'ceiling' && (
+        <Choice
+          physical
+          label={t('Which wall')}
+          value={to}
+          onChange={set}
+          options={[
+            { value: 'left', label: t('Left'), title: t('On its left') },
+            { value: 'wall', label: t('Behind'), title: t('Behind the heater') },
+            { value: 'right', label: t('Right'), title: t('On its right') },
+          ]}
+        >
+          <Hint>
+            {!beside
+              ? t('A {d} pipe: {up} up from its top, then out through the wall behind it.', said)
+              : run === undefined
+                ? t('There’s no wall on that side of it, so it goes out through the one behind it.')
+                : t('A {d} pipe: {up} up from its top, then {run} along to the wall beside it and out.', said)}
+          </Hint>
+          {run !== undefined && run > FLUE_REACH && <Hint>{t('That’s a long way: makers allow {max} along at most. Hang it nearer to that wall.', { max: formatLength(FLUE_REACH, units) })}</Hint>}
+        </Choice>
+      )}
+    </>
   )
 }
 

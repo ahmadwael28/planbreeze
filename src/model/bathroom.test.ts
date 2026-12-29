@@ -7,7 +7,7 @@ import { flueOf, GAS_HEATERS, heaterBottom, HEATERS, heaterSize } from './heater
 import { mirrorCut, mirrorPlace, moveMirror, wallMirrorLight, widenMirror } from './mirrors'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
 import { resized } from './sizes'
-import { heaterHung, heightsOf } from './stacking'
+import { flueRun, heaterHung, heightsOf } from './stacking'
 import { vanityMirrors, vanityRail, WASHER_BAY } from './symbols'
 import type { PlanSymbol } from './types'
 
@@ -212,5 +212,40 @@ describe('a gas water heater', () => {
     // A beam 30 cm down, along the wall, 5 cm out from it: only over its back, but that's where its flue turns.
     const beam = item('beam', { x: 150, y: 2.5, width: 300, depth: 5, height: 30 })
     expect(heaterHung(s, { ...plain, symbols: [s, beam] })).toEqual({ bottom: 146, ceiling: 240 })
+  })
+
+  it('has its flue along to the wall beside it, on the side it’s given, as it’s seen', () => {
+    const floor = { ...newFloor('Ground'), height: 270 }
+    const room = newRoom(floor, rectPoints(0, 0, 300, 200), 10)
+    // On the wall along the top, 40 from the one on its left as you face it, 260 from the one on its right.
+    const s = gas({ x: 40, y: 10, flue: 'left' })
+    expect(flueRun(s, [room])).toBe(40)
+    expect(flueRun({ ...s, flue: 'right' }, [room])).toBe(260)
+    expect(flueRun({ ...s, flipX: true }, [room])).toBe(260)
+    // On the wall along the bottom, facing up the plan, its left is the plan's right.
+    expect(flueRun({ ...s, y: 190, rotation: 180 }, [room])).toBeCloseTo(260)
+    expect(flueRun({ ...s, flue: undefined }, [room])).toBeUndefined()
+    expect(flueRun({ ...s, flue: 'ceiling' }, [room])).toBeUndefined()
+    // As high as one going back through the wall behind it: 204 + 50, and half of 11.
+    expect(flueOf(s, 145, 270, 40)).toEqual({ to: 'left', d: 11, up: 50, top: 259.5, run: 40 })
+    // With no wall there (the room open on that side), it's back through that.
+    const open = { ...room, openEdges: [3] }
+    expect(flueRun(s, [open])).toBeUndefined()
+    expect(flueOf(s, 145, 270, undefined)).toEqual({ to: 'wall', d: 11, up: 50, top: 259.5 })
+    // A balcony's railing isn't one either.
+    expect(flueRun(s, [{ ...room, kind: 'balcony' as const }])).toBeUndefined()
+  })
+
+  it('keeps its flue under a beam it goes by on its way there', () => {
+    const floor = { ...newFloor('Ground'), height: 270 }
+    const room = newRoom(floor, rectPoints(0, 0, 300, 200), 10)
+    // A beam 40 cm down across the room, from 190 to 210 along the wall: clear of the heater, over its way to the right.
+    const beam = item('beam', { x: 200, y: 100, width: 200, depth: 20, height: 40, rotation: 90 })
+    const s = gas({ x: 40, y: 10, elevation: 165 })
+    const of = (flue?: 'left' | 'right') => heaterHung({ ...s, flue }, { ...floor, rooms: [room], symbols: [beam] })
+    expect(of()).toEqual({ bottom: 165, ceiling: 270 })
+    expect(of('left')).toEqual({ bottom: 165, ceiling: 270 })
+    // 230 − 35 − 59.
+    expect(of('right')).toEqual({ bottom: 136, ceiling: 230 })
   })
 })

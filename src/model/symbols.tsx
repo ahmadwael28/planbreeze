@@ -25,6 +25,7 @@ import type { ColumnBox, GlassRun, ShowerDoors, ShowerSide, WallPoint, WayIn } f
 import { toiletCabinet } from './toilet'
 import { dividedPanes, SASH_FACE, sashesIn, tiltOf } from './windows'
 import { SPOT_INSIDES, SPOT_KINDS, spotBuilt, spotLike } from './spots'
+import { AROUND, AT_HEAD, PAD, PADDED, paddedSides } from './beds'
 import { flueOf, GAS_HEATERS, HEATER, HEATERS, isGas } from './heater'
 import type { HeaterSize } from './heater'
 import type { Outline, SpotChange } from './spots'
@@ -102,9 +103,9 @@ export interface SymbolDef {
   /**
    * Draw the symbol centered at the origin: x ∈ [-w/2, w/2], y ∈ [-d/2, d/2]. `around`, for a straight shower: its
    * glass, round the columns on its lines, and those columns (for its head; see model/shower). For wall panelling: its
-   * pieces, as they're built (see model/panelling).
+   * pieces, as they're built (see model/panelling). For a gas heater: how far its flue goes to the wall beside it.
    */
-  render: (w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { glass?: GlassRun[]; columns?: ColumnBox[]; panel?: PanelBuilt; fitted?: Fitted }) => ReactNode
+  render: (w: number, d: number, t: PlanTheme, sym?: PlanSymbol, around?: { glass?: GlassRun[]; columns?: ColumnBox[]; panel?: PanelBuilt; fitted?: Fitted; run?: number }) => ReactNode
 }
 
 /** Cabinets with optional glass doors and LED lighting inside; display cabinets have glass doors unless told otherwise. */
@@ -534,6 +535,7 @@ const BED_STYLES: ItemStyle[] = [
   { id: 'rails', name: 'Wooden rails on legs', kind: 'Classic' },
   { id: 'platform', name: 'Platform', kind: 'Modern' },
   { id: 'upholstered', name: 'Upholstered base', kind: 'Modern' },
+  { id: PADDED, name: 'Padded sides', kind: 'Modern' },
 ]
 
 /** Items that come in styles, and theirs (the first is the default). */
@@ -672,16 +674,20 @@ function slidingSashes(k: ReturnType<typeof kit>, w: number, d: number, n: numbe
 
 /**
  * A gas water heater, on the plan: its flat box, dashed as it's overhead, its two knobs on its front, its pipes down from
- * under it (hot, gas and cold), and its flue: back to the wall, or a cross in it where it goes up through the ceiling.
+ * under it (hot, gas and cold), and its flue: back to the wall, along to the one beside it (`run` from its middle), or a
+ * cross in it where it goes up through the ceiling.
  */
-function gasHeater(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol) {
-  const flue = flueOf({ ...sym, type: HEATER, style: 'gas', width: w, depth: d, height: sym?.height ?? GAS_HEATERS[1].height }, 0, 1000)!
+function gasHeater(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSymbol, run?: number) {
+  const flue = flueOf({ ...sym, type: HEATER, style: 'gas', width: w, depth: d, height: sym?.height ?? GAS_HEATERS[1].height }, 0, 1000, run)!
   const r = flue.d / 2
   const c = r * Math.SQRT1_2
   const over = { fillOpacity: 0.5, strokeDasharray: '6 4' }
+  // Where it ends, along to one side.
+  const end = (flue.run ?? 0) * (flue.to === 'left' ? -1 : 1)
   return (
     <>
       <rect x={-w / 2} y={-d / 2} width={w} height={d - 1.5} rx={1.5} {...k.s()} {...over} />
+      {end !== 0 && <path d={`M0,${-r} H${end} V${r} H0`} {...k.s()} fillOpacity={0.5} />}
       {[-1, 1].map((s) => (
         <rect key={s} x={s * w * 0.2 - 2} y={d / 2 - 1.5} width={4} height={1.5} {...k.s()} />
       ))}
@@ -691,6 +697,30 @@ function gasHeater(k: ReturnType<typeof kit>, w: number, d: number, sym?: PlanSy
       {(['#dc2626', '#eab308', '#2563eb'] as const).map((color, i) => (
         <circle key={color} cx={(i - 1) * w * 0.34} cy={i === 1 ? d / 2 - 3.4 : 0} r={1.5} {...k.s(color)} />
       ))}
+    </>
+  )
+}
+
+/** A bed with padded sides, on the plan: its rails and headboard round the mattress, their seams across them, and its pillows. */
+function paddedBed(k: ReturnType<typeof kit>, t: PlanTheme, w: number, d: number, sym: Parameters<typeof paddedSides>[0], pillows: 1 | 2) {
+  const sides = paddedSides({ ...sym, width: w, depth: d })!
+  const { width: mw, depth: md } = sides.mattress
+  const top = -d / 2 + AT_HEAD
+  const pw = mw / pillows
+  const seams = [
+    ...Array.from({ length: sides.along - 1 }, (_, i) => top + (md * (i + 1)) / sides.along).flatMap((y) => [`M${-w / 2},${y} h${PAD}`, `M${w / 2},${y} h${-PAD}`]),
+    ...Array.from({ length: sides.across - 1 }, (_, i) => -w / 2 + (w * (i + 1)) / sides.across).map((x) => `M${x},${d / 2} v${-PAD}`),
+  ]
+  return (
+    <>
+      {k.box(w, d, 5)}
+      <line x1={-w / 2} y1={top} x2={w / 2} y2={top} {...k.line} />
+      {seams.length > 0 && <path d={seams.join(' ')} {...k.thin} />}
+      <rect x={-mw / 2} y={top} width={mw} height={md} rx={3} {...k.s()} />
+      {Array.from({ length: pillows }, (_, i) => (
+        <rect key={i} x={-mw / 2 + pw * i + 4} y={top + 4} width={pw - 8} height={Math.min(30, md * 0.14)} rx={6} {...k.s(t.fill2)} />
+      ))}
+      <path d={`M${-mw / 2},${top + Math.min(52, md * 0.27)} H${mw / 2} V${top + md} H${-mw / 2} Z`} {...k.s(t.tint('#e0e7ff'))} />
     </>
   )
 }
@@ -2169,8 +2199,9 @@ export const SYMBOLS: SymbolDef[] = [
     width: 160,
     depth: 200,
     height: 50,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym && paddedSides(sym)) return paddedBed(k, t, w, d, sym, 2)
       return (
         <>
           {k.box(w, d, 3)}
@@ -2182,14 +2213,27 @@ export const SYMBOLS: SymbolDef[] = [
     },
   },
   {
+    // Upholstered all round, its mattress down between its sides (see model/beds).
+    type: 'bed-padded',
+    name: 'Bed with padded sides',
+    keywords: 'upholstered padded sides rails box soft fabric tufted capitone channels double king queen',
+    category: 'Bedroom',
+    width: 160 + AROUND.width,
+    depth: 200 + AROUND.depth,
+    height: 55,
+    preset: { of: 'bed-double', set: { style: PADDED } },
+    render: (w, d, t, sym) => paddedBed(kit(t), t, w, d, { ...sym, type: 'bed-double', style: PADDED, width: w, depth: d, height: sym?.height ?? 55 }, 2),
+  },
+  {
     type: 'bed-single',
     name: 'Single bed',
     category: 'Bedroom',
     width: 90,
     depth: 200,
     height: 50,
-    render: (w, d, t) => {
+    render: (w, d, t, sym) => {
       const k = kit(t)
+      if (sym && paddedSides(sym)) return paddedBed(k, t, w, d, sym, 1)
       return (
         <>
           {k.box(w, d, 3)}
@@ -3083,9 +3127,9 @@ export const SYMBOLS: SymbolDef[] = [
     height: 57,
     elevation: 165,
     wallMount: true,
-    render: (w, d, t, sym) => {
+    render: (w, d, t, sym, around) => {
       const k = kit(t)
-      if (sym && isGas(sym)) return gasHeater(k, w, d, sym)
+      if (sym && isGas(sym)) return gasHeater(k, w, d, sym, around?.run)
       const r = Math.min(w, d) / 2
       return (
         <>
@@ -3110,7 +3154,7 @@ export const SYMBOLS: SymbolDef[] = [
     elevation: 145,
     wallMount: true,
     preset: { of: HEATER, set: { style: 'gas' } },
-    render: (w, d, t, sym) => gasHeater(kit(t), w, d, sym),
+    render: (w, d, t, sym, around) => gasHeater(kit(t), w, d, sym, around?.run),
   },
   {
     type: 'bathtub',

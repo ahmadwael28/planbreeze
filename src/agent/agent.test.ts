@@ -395,6 +395,20 @@ describe('the library, for an agent', () => {
     choose(heater, { style: null })
     expect(heater).toMatchObject({ width: 45, depth: 47, height: 57 })
     expect([heater.style, heater.flue]).toEqual([undefined, undefined])
+    choose(heater, { style: 'gas', flue: 'right' })
+    expect(heater.flue).toBe('right')
+    choose(heater, { flue: 'wall' })
+    expect(heater.flue).toBeUndefined()
+    // A bed's padded sides go with that style, and the bed's as it was without it.
+    const bed = newSymbol('bed-double', 0, 0)
+    expect(() => choose({ ...bed }, { bed: { sides: { look: 'channels' } } })).toThrow('padded')
+    expect(choose(bed, { bed: { sides: { look: 'channels', height: 35 }, frame: 'fabric:Navy' }, style: 'padded' })).toEqual([])
+    expect(bed).toMatchObject({ style: 'padded', width: 176, depth: 218, bed: { sides: { look: 'channels', height: 35 }, frame: 'fabric:#2c3a55' } })
+    choose(bed, { bed: { sides: { look: 'plain' } } })
+    expect(bed.bed).toEqual({})
+    choose(bed, { style: null })
+    expect(bed).toMatchObject({ width: 160, depth: 200 })
+    expect(bed.style).toBeUndefined()
   })
 
   it('has tools any agent’s app can read', () => {

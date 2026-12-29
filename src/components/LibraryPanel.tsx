@@ -16,6 +16,7 @@ import { SYMBOL_DRAG_MIME } from './Canvas'
 import { isRtl, t } from '@/i18n'
 import { usePhone } from '@/components/ui/phone-sheet'
 import { cn } from '@/lib/utils'
+import { plain } from '@/utils/search'
 import { labelPoint } from '@/model/geometry'
 import type { Point } from '@/model/types'
 
@@ -86,7 +87,7 @@ function categories(layer: string) {
 }
 
 /** A piece's names (in either language) and the other words it goes by, to find it by. */
-const found = (s: SymbolDef, q: string) => !s.hidden && (!q || `${s.name} ${t(s.name)} ${s.keywords ?? ''}`.toLowerCase().includes(q))
+const found = (s: SymbolDef, q: string) => !s.hidden && (!q || plain(`${s.name} ${t(s.name)} ${s.keywords ?? ''}`).includes(q))
 
 const categoryName = (c: string) => t(c === 'Ceilings' ? 'Gypsum ceilings' : c)
 
@@ -104,7 +105,7 @@ function PhoneLibrary() {
   const order = categories(layer)
   const [query, setQuery] = useState('')
   const [cat, setCat] = useState<string>(() => (useEditor.getState().layer === 'lighting' ? 'Lighting' : 'all'))
-  const q = query.trim().toLowerCase()
+  const q = plain(query.trim())
   // Searching looks through all of them.
   const shown = (q || cat === 'all' ? order : [cat])
     .map((c) => [c, SYMBOLS.filter((s) => (s.category === c || s.alsoIn?.includes(c as SymbolCategory)) && found(s, q))] as const)
@@ -173,7 +174,7 @@ function WideLibrary() {
   const layer = useEditor((s) => s.layer)
   const order = categories(layer)
   const [query, setQuery] = useState('')
-  const q = query.trim().toLowerCase()
+  const q = plain(query.trim())
   // Folded categories live in the UI store, so they survive switching sidebar tabs.
   const faded = useEditor((s) => s.settings.faded)
   const collapsed = useUi((s) => s.libraryCollapsed)

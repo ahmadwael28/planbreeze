@@ -1,8 +1,11 @@
 import { useMemo } from 'react'
-import { BedDouble } from 'lucide-react'
+import { BedDouble, BedSingle } from 'lucide-react'
 import { t } from '@/i18n'
 import { Switch } from '@/components/ui/switch'
-import { BED_HEAD, bedHead, bedsideOf, hasLamp, NIGHT_LOOKS, nightOf, wearNight } from '@/model/bedside'
+import { BED_HEAD, bedHead, bedsideOf, hasLamp, headCloth, NIGHT_LOOKS, nightOf, wearNight } from '@/model/bedside'
+import { frameKinds, PADDED, paddedSides, sidesRange } from '@/model/beds'
+import type { SideLook } from '@/model/beds'
+import { chooseStyle } from '@/model/choices'
 import { FRONT_LOOKS, OAK, rowOf, stuffOf, TAUPE } from '@/model/joinery'
 import { HEADS } from '@/model/panelling'
 import { styleOf } from '@/model/symbols'
@@ -157,7 +160,7 @@ export function BedHeadPanel({ sym, floor, units }: { sym: PlanSymbol; floor: Fl
           <StuffPicker
             id={sym.id}
             label={look.look === 'wood' ? t('Wood') : t('Fabric')}
-            value={look.stuff ?? (look.look === 'wood' ? OAK : TAUPE)}
+            value={look.stuff ?? (look.look === 'wood' ? OAK : headCloth(sym))}
             kinds={HEADS[look.look].kinds}
             set={(s, v) => void (typeof s.bed?.head === 'object' && (s.bed.head.stuff = v))}
           />
@@ -167,12 +170,52 @@ export function BedHeadPanel({ sym, floor, units }: { sym: PlanSymbol; floor: Fl
   )
 }
 
+/** How padded sides can look: as headboards do. */
+const SIDES: SideLook[] = ['plain', 'channels', 'squares']
+
+/** A bed's sides: as its frame has them, or padded, and how they look. */
+export function BedSidesPanel({ sym, units }: { sym: PlanSymbol; units: Units }) {
+  const s = paddedSides(sym)
+  const [low, high] = sidesRange(sym.height)
+  return (
+    <Panel id="bed-sides" icon={BedSingle} title={t('Sides')} summary={s ? [t('Padded'), t(HEADS[s.look].name), formatLength(s.y1, units)].join(' · ') : t('Not padded')}>
+      <Choice
+        label={t('Padded sides')}
+        value={s?.look ?? 'none'}
+        onChange={(v) =>
+          changeItem(sym.id, (b) => {
+            if (v === 'none') return chooseStyle(b, 'rails')
+            if (b.style !== PADDED) chooseStyle(b, PADDED)
+            const height = b.bed?.sides?.height
+            const sides = { ...(v !== 'plain' && { look: v as 'channels' | 'squares' }), ...(height && { height }) }
+            b.bed = { ...b.bed, sides }
+            if (!Object.keys(sides).length) delete b.bed.sides
+            if (!Object.keys(b.bed).length) delete b.bed
+          })
+        }
+        options={[{ value: 'none', label: t('None') }, ...SIDES.map((k) => ({ value: k as string, label: t(HEADS[k].name) }))]}
+      >
+        <p className="text-xs text-muted-foreground">
+          {s
+            ? t('Upholstered all round, with a {w} × {d} mattress down between them.', { w: formatLength(s.mattress.width, units), d: formatLength(s.mattress.depth, units) })
+            : t('Upholstered rails beside the mattress. The bed gets as much bigger as they’re thick; the mattress stays the same.')}
+        </p>
+      </Choice>
+      {s && (
+        <Row label={t('Its top at')}>
+          {(id) => <LengthInput id={id} value={s.y1} units={units} min={low} onChange={(v) => changeItem(sym.id, (b) => void (b.bed = { ...b.bed, sides: { ...b.bed?.sides, height: Math.min(high, Math.max(low, v)) } }))} />}
+        </Row>
+      )}
+    </Panel>
+  )
+}
+
 /** What a bed's frame is made of. */
 export function BedFrame({ sym }: { sym: PlanSymbol }) {
   const style = styleOf(sym)
-  const usual = style === 'upholstered' ? TAUPE : style === 'platform' ? 'wood:#b08a5c' : 'wood:#6b4f3a'
+  const usual = frameKinds(style).includes('fabric') ? TAUPE : style === 'platform' ? 'wood:#b08a5c' : 'wood:#6b4f3a'
   const value = sym.bed?.frame ?? usual
-  return <StuffPicker id={sym.id} label={t('Frame')} value={value} kinds={style === 'upholstered' ? ['fabric'] : ['wood', 'paint']} set={(s, frame) => void (s.bed = { ...s.bed, frame })} />
+  return <StuffPicker id={sym.id} label={style === PADDED ? t('Fabric') : t('Frame')} value={value} kinds={frameKinds(style)} set={(s, frame) => void (s.bed = { ...s.bed, frame })} />
 }
 
 export const bedLookSummary = (sym: PlanSymbol) => (sym.bed?.frame ? t(stuffOf(sym.bed.frame).name) : undefined)

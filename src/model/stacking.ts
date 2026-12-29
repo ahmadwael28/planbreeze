@@ -5,13 +5,15 @@
 import { washerCabinetHeight } from './cabinets'
 import { ceilingHeightAt, ceilingOver } from './lighting'
 import { fittedBuilt, FITTED } from './fitted'
+import { castToWall } from './guides'
 import { flueOf, HEATER, heaterBottom, isGas } from './heater'
 import { PANEL } from './panelling'
 import { personSupport } from './people'
+import { isOutdoor, railingEdges } from './project'
 import { CORNER_SHOWERS } from './shower'
 import { alcoveSolids, CEILING_AC, LEDGE_SHELF, ledgeHeight, partitionCrown, styleOf, SYMBOL_MAP, vanityMirror, vanityMirrors } from './symbols'
 import { toiletCabinet } from './toilet'
-import type { Floor, PlanSymbol } from './types'
+import type { Floor, PlanSymbol, Room } from './types'
 
 /** Items hung from the ceiling wherever they're placed. */
 const HUNG = new Set(['curtain', 'blind', ...CEILING_AC])
@@ -61,7 +63,7 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   // (A water heater's kept clear of the ceiling; a gas one goes up to the top of its flue.)
   if (sym.type === HEATER) {
     const hung = heaterHung(sym, floor)
-    return { top: flueOf(sym, hung.bottom, hung.ceiling)?.top ?? hung.bottom + sym.height, bottom: hung.bottom }
+    return { top: flueOf(sym, hung.bottom, hung.ceiling, flueRun(sym, floor.rooms))?.top ?? hung.bottom + sym.height, bottom: hung.bottom }
   }
   // Upper cabinets: from the lowest to the top of the highest (one at the ceiling).
   if (sym.type === 'wall-cabinet') {
@@ -81,13 +83,36 @@ export function heightsOf(sym: PlanSymbol, floor: Floor): { top: number; bottom:
   return { top, bottom }
 }
 
+/** Which way along the plan a heater's flue goes to the wall beside it (its left and right swap when it's mirrored). */
+const flueWay = (sym: PlanSymbol) => {
+  const s = (sym.flue === 'right' ? 1 : -1) * (sym.flipX ? -1 : 1)
+  const r = (sym.rotation * Math.PI) / 180
+  return { x: Math.cos(r) * s, y: Math.sin(r) * s }
+}
+
+/**
+ * How far it is from the middle of a gas heater to the wall on the side its flue goes to: undefined if it goes to neither
+ * side, or there's no wall there (a balcony's railing isn't one).
+ */
+export function flueRun(sym: PlanSymbol, rooms: Room[]): number | undefined {
+  if (!isGas(sym) || (sym.flue !== 'left' && sym.flue !== 'right')) return undefined
+  const walled = rooms.map((r) => (isOutdoor(r) ? { ...r, openEdges: [...(r.openEdges ?? []), ...railingEdges(r, rooms)] } : r))
+  return castToWall({ x: sym.x, y: sym.y }, flueWay(sym), walled) ?? undefined
+}
+
 /**
  * A water heater as it's hung, clear of the ceiling over it: how high its bottom is, and the ceiling its flue goes up to,
- * if it's a gas one, or stays under (which goes by the lowest over any of it: it turns back to the wall there).
+ * if it's a gas one, or stays under (which goes by the lowest over any of it, and all along to the wall beside it if the
+ * flue goes there).
  */
 export function heaterHung(sym: PlanSymbol, floor: Floor): { bottom: number; ceiling: number } {
   const over = ceilingHeightAt(floor, sym)
-  const low = isGas(sym) ? ceilingOver(floor, sym, sym.width, sym.depth) : over
+  let low = isGas(sym) ? ceilingOver(floor, sym, sym.width, sym.depth) : over
+  const run = flueRun(sym, floor.rooms)
+  if (run !== undefined) {
+    const way = flueWay(sym)
+    low = Math.min(low, ceilingOver(floor, { x: sym.x + (way.x * run) / 2, y: sym.y + (way.y * run) / 2, rotation: sym.rotation }, run, sym.depth))
+  }
   const at = sym.elevation ?? SYMBOL_MAP.get(sym.type)?.elevation ?? 0
   return { bottom: heaterBottom(sym, at, low), ceiling: sym.flue === 'ceiling' ? over : low }
 }

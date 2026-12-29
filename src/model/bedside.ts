@@ -2,14 +2,13 @@
  * What goes with a bed wall: beds with a headboard of their own or without one, and nightstands on legs, floating, round
  * or square. How each is made, from its size and its choices: the plan, the 3D view, the panel and the takeoff read it here.
  */
-import { CREAM, faceOf, OAK, stuffOf, WALNUT, WHITE } from './joinery'
+import { BEDS, isPadded } from './beds'
+import { CREAM, faceOf, OAK, stuffOf, TAUPE, WALNUT, WHITE } from './joinery'
 import type { FaceOf, StuffOf } from './joinery'
 import { faceOutAt, HEADS, panelBuilt, panels } from './panelling'
 import { symbolPose } from './project'
 import { styleOf } from './symbols'
 import type { BedOptions, Face, Floor, Joinery, PlanSymbol, Stuff } from './types'
-
-export const BEDS = new Set(['bed-double', 'bed-single'])
 
 /** A nightstand's styles that hang on the wall, clear of the floor. */
 export const FLOATING = new Set(['floating', 'shelf', 'rounded'])
@@ -100,6 +99,9 @@ export function bedHead(sym: PlanSymbol, floor?: Floor): { off: boolean; look?: 
 
 /** A bed as it's built where it stands: without its own headboard where the wall has one. (The same item where nothing's different.) */
 export const bedAsBuilt = (sym: PlanSymbol, floor: Floor): PlanSymbol => (sym.bed?.head === undefined && headOnWall(sym, floor) ? { ...sym, bed: { ...sym.bed, head: false } } : sym)
+
+/** What a bed's headboard is upholstered in, unless it's been given a fabric of its own: with padded sides, the same as them. */
+export const headCloth = (sym: PlanSymbol): Stuff => (isPadded(sym) && sym.bed?.frame) || TAUPE
 
 /** How many channels or squares a bed's headboard has as usual, `w` across. */
 export const headPieces = (look: keyof typeof HEADS, w: number) => (look === 'channels' ? Math.max(3, Math.round(w / 25)) : look === 'squares' ? Math.max(2, Math.round(w / 40)) : 1)

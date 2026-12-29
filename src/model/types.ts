@@ -201,6 +201,8 @@ export interface BedOptions {
   head?: boolean | { look: 'channels' | 'squares' | 'plain' | 'wood'; height?: number; stuff?: Stuff }
   /** Its frame. */
   frame?: Stuff
+  /** One with padded sides (its style): how they look, plain if left out, and how high they come, just under the mattress's top if left out. */
+  sides?: { look?: 'channels' | 'squares'; height?: number }
 }
 
 /** (`cut`: a rectangle with its corners cut off.) */
@@ -617,8 +619,11 @@ export interface PlanSymbol {
   towel?: boolean
   /** Bathroom vanities: a towel rail on one of their sides, or along their front, with a towel on it unless that's false (see vanityRail). */
   towelRail?: { on: 'left' | 'right' | 'front'; towel?: false }
-  /** Gas water heaters: their flue goes up through the ceiling, not back through the wall behind them (see model/heater). */
-  flue?: 'ceiling'
+  /**
+   * Gas water heaters: their flue goes up through the ceiling, or along to the wall on their left or right (as you face
+   * them, unmirrored) and out through that, not back through the wall behind them (see model/heater).
+   */
+  flue?: 'ceiling' | 'left' | 'right'
   /**
    * Shower niches: a glass shelf across the middle. Walls standing on their own, lower than the ceiling: a stone shelf
    * on top, as a wall-hung toilet's box has (as high as its, at half height). Alcove niches: a glass shelf in each.

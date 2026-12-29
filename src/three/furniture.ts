@@ -42,7 +42,7 @@ import type { Stuff } from './person'
 import { bent, cover, cushion, drapery, leaf, pillow, piping, taper, tube } from './shapes'
 import type { CushionLook } from './shapes'
 import { bedside, headboard, stuffMat } from './joinery'
-import { bedsideOf, headPieces, hasLamp, BED_HEAD } from '@/model/bedside'
+import { bedsideOf, headCloth, headPieces, hasLamp, BED_HEAD } from '@/model/bedside'
 import { stuffOf } from '@/model/joinery'
 import { HEADS } from '@/model/panelling'
 import { middleOf as middleOfLeaf, onSide, sorted } from './sides'
@@ -98,7 +98,10 @@ import { deskArm, deskSeat, upperArm } from '@/model/cabinets'
 import { doorCasing, doorFit, flushSide, HIDDEN_LEAF } from '@/model/doors'
 import { BATH_SHELF, bathShelf, SHELF_BOARD } from '@/model/bathShelf'
 import { CHROME, fittingOf } from '@/model/fittings'
+import { AT_HEAD, PAD, paddedSides } from '@/model/beds'
+import type { PaddedSides } from '@/model/beds'
 import { flueOf, HEATER, isGas } from '@/model/heater'
+import { flueRun } from '@/model/stacking'
 import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
@@ -1170,19 +1173,40 @@ function cornerSofa(k: Kit, w: number, d: number, h: number) {
 }
 
 /**
+ * A bed's padded sides (see model/beds): a rail down each side and one across its foot, and another at its head if it has
+ * no headboard, soft all round; and what holds the mattress between them, on feet out of sight.
+ */
+function paddedRails(k: Kit, g: THREE.Group, s: PaddedSides, w: number, d: number, atHead: boolean, cloth: Mat) {
+  const [high, mid] = [s.y1 - s.y0, (s.y0 + s.y1) / 2]
+  g.add(box(w - 24, s.y0, d - 24, 0, 0, 0, k.q('#1d1c1b', 'satin')))
+  g.add(box(w - 2 * PAD + 2, 6, d - 2 * PAD, 0, s.y0, 0, cloth))
+  // (Plain, it's one long cushion, its edges only softened; in pieces, each swells.)
+  const soft = (thin: 'x' | 'z', seed: number) => ({ thin, round: s.look === 'plain' ? 3 : 2.8, crown: s.look === 'plain' ? 0.5 : 1.3, crease: 0.12, seed })
+  // Down its sides, from the headboard to the foot's rail, which goes right across.
+  const [z0, z1] = [-d / 2 + (atHead ? PAD - 0.6 : AT_HEAD - 3), d / 2 - PAD + 0.6]
+  const len = (z1 - z0) / s.along
+  for (const side of [-1, 1]) for (let i = 0; i < s.along; i++) g.add(part(cushion(PAD, high, len - 0.2, soft('x', 71 + i)), side * (w / 2 - PAD / 2), mid, z0 + len * (i + 0.5), cloth))
+  const wide = w / s.across
+  for (const end of atHead ? [-1, 1] : [1]) for (let i = 0; i < s.across; i++) g.add(part(cushion(wide - 0.2, high, PAD, soft('z', 91 + i)), -w / 2 + wide * (i + 0.5), mid, end * (d / 2 - PAD / 2), cloth))
+}
+
+/**
  * A bed: an upholstered headboard and wooden frame, a mattress, a duvet hanging over its sides, pillows and a throw. Its
  * frame on legs, a platform or upholstered; its headboard as chosen, or none (it's then right up against what's behind it).
+ * With padded sides, the mattress is down between them, and the duvet tucked in.
  */
 function bed(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, pillows: number) {
   const g = new THREE.Group()
   const style = styleOf(sym)
   const chosen = sym.bed?.head
+  const sides = paddedSides(sym)
   // How much further back it all is with no headboard behind it.
-  const up = chosen === false ? 7.5 : 0
+  const up = chosen === false && !sides ? 7.5 : 0
   const legH = style === 'rails' ? 9 : 6
   const frameTop = Math.max(legH + 14, h - 20)
-  const wood = sym.bed?.frame ? stuffMat(k, stuffOf(sym.bed.frame)) : style === 'platform' ? k.q('#b08a5c', 'veneer') : style === 'upholstered' ? k.q(COLORS.headboard, 'fabric') : k.q(COLORS.woodDark, 'wood')
-  if (style === 'rails') {
+  const wood = sym.bed?.frame ? stuffMat(k, stuffOf(sym.bed.frame)) : style === 'platform' ? k.q('#b08a5c', 'veneer') : style === 'upholstered' || sides ? k.q(COLORS.headboard, 'fabric') : k.q(COLORS.woodDark, 'wood')
+  if (sides) paddedRails(k, g, sides, w, d, chosen === false, wood)
+  else if (style === 'rails') {
     // Side and end rails, and slats' worth of base between them.
     for (const s of [-1, 1]) g.add(box(3, frameTop - legH, d - 9 + up, s * (w / 2 - 1.5), legH, 4.5 - up / 2, wood))
     g.add(box(w, frameTop - legH, 3, 0, legH, d / 2 - 1.5, wood))
@@ -1197,19 +1221,24 @@ function bed(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, pillows: 
     else g.add(part(cushion(bw, frameTop - legH, bd, { round: 2.5, crown: 0.2, crease: 0.08, seed: 21 }), 0, (legH + frameTop) / 2, -1.75, wood))
   }
   const linen = k.q(COLORS.white, 'cloth')
-  g.add(part(cushion(w - 5, h - frameTop + 5, d - 13 + up, { round: 5, crown: 0.6, crease: 0.15 }), 0, frameTop - 5 + (h - frameTop + 5) / 2, 3 - up / 2, linen)) // mattress
+  // The mattress: how wide it is, and from where to where.
+  const [mw, m0, m1] = sides ? [sides.mattress.width - 0.4, -d / 2 + AT_HEAD, d / 2 - PAD - 0.2] : [w - 5, -d / 2 + 9.5 - up, d / 2 - 3.5]
+  g.add(part(cushion(mw, h - frameTop + 5, m1 - m0, { round: 5, crown: 0.6, crease: 0.15 }), 0, frameTop - 5 + (h - frameTop + 5) / 2, (m0 + m1) / 2, linen))
   // The duvet, from under the pillows to over the end, its head folded back.
-  const duvetD = Math.max(d * 0.5, d - 62)
-  const hang = Math.min(26, h - legH - 8)
-  const z = d / 2 - duvetD / 2 - 1
+  // (Between padded sides, it only goes down to them, its hem out of sight behind their padding.)
+  const [dw, end] = sides ? [mw - 0.5, m1 - 0.5] : [w - 1, d / 2 - 1]
+  const duvetD = Math.max(d * 0.5, end + d / 2 - 61)
+  const hang = sides ? Math.max(5, h - sides.y1 + 3) : Math.min(26, h - legH - 8)
+  const z = end - duvetD / 2
   const foot = Math.min(20, hang)
-  g.add(part(cover(w - 1, duvetD, hang, foot, 5.5, 3), 0, h, z, k.q(COLORS.sheet, 'cloth')))
-  g.add(part(cover(w - 1, duvetD, hang, foot, 5.5, 3, { from: 0, to: 26, lift: 1.6, less: 1 }), 0, h, z, linen))
-  g.add(part(cover(w - 1, duvetD, hang, foot, 5.5, 3, { from: duvetD - 62, to: duvetD - 14, lift: 1.1, less: 5 }), 0, h, z, k.q(COLORS.accent2, 'knit')))
+  g.add(part(cover(dw, duvetD, hang, foot, 5.5, 3), 0, h, z, k.q(COLORS.sheet, 'cloth')))
+  g.add(part(cover(dw, duvetD, hang, foot, 5.5, 3, { from: 0, to: 26, lift: 1.6, less: 1 }), 0, h, z, linen))
+  g.add(part(cover(dw, duvetD, hang, foot, 5.5, 3, { from: duvetD - 62, to: duvetD - 14, lift: 1.1, less: sides ? 1.5 : 5 }), 0, h, z, k.q(COLORS.accent2, 'knit')))
   // Two rows of pillows, the back ones leaning on the headboard.
-  const pw = (w - 12) / pillows
+  const across = sides ? mw : w - 12
+  const pw = across / pillows
   for (let i = 0; i < pillows; i++) {
-    const x = -w / 2 + 6 + pw * (i + 0.5)
+    const x = -across / 2 + pw * (i + 0.5)
     const back = part(pillow(Math.min(pw - 2, 74), 18, 48, 3 + i), x, h + 18, -d / 2 + 21 - up, linen)
     back.rotation.x = 0.98
     g.add(back)
@@ -1218,16 +1247,17 @@ function bed(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, pillows: 
     g.add(front)
   }
   if (chosen === false) return g
-  const hw = w + 6
+  // (With padded sides it's as wide as they are, and in their fabric.)
+  const hw = sides ? w : w + 6
   if (chosen && chosen !== true) {
     const look = HEADS[chosen.look]
-    const stuff = stuffOf(chosen.stuff ?? (chosen.look === 'wood' ? (sym.bed?.frame ?? 'wood:#c09466') : 'fabric:#8b7f6f'))
+    const stuff = stuffOf(chosen.stuff ?? (chosen.look === 'wood' ? (sides ? undefined : sym.bed?.frame) ?? 'wood:#c09466' : headCloth(sym)))
     headboard(k, g, { x0: -hw / 2, x1: hw / 2, y0: 0, y1: chosen.height ?? BED_HEAD.height, back: 0, out: look.out + (chosen.look === 'wood' ? 1 : 0), look: chosen.look, stuff, n: headPieces(chosen.look, hw) }, -d / 2)
     return g
   }
   // The headboard: upholstered in upright panels.
   const n = Math.max(3, Math.round(hw / 24))
-  const cloth = k.q(COLORS.headboard, 'fabric')
+  const cloth = sides ? wood : k.q(COLORS.headboard, 'fabric')
   g.add(box(hw, 108, 4, 0, 0, -d / 2 + 2, cloth))
   for (let i = 0; i < n; i++)
     g.add(part(cushion(hw / n - 0.3, 80, 6, { thin: 'z', round: 2.8, crown: 1.7, crease: 0.12, seed: 50 + i }), -hw / 2 + (hw / n) * (i + 0.5), 69, -d / 2 + 6.5, cloth))
@@ -3471,9 +3501,10 @@ const BARS: Record<string, string> = { 4: ' XXX X ', 5: 'XX X XX' }
 /**
  * A gas water heater, flat on the wall: an enamelled box, its display between two knobs low on its front and a small
  * window over them where its flame's seen; hot, gas and cold down from under it to their valves on the wall; and its flue
- * from its top, back into the wall behind it or on up to the ceiling (at `ceilingH`; see model/heater).
+ * from its top, back into the wall behind it, along to the one beside it, or on up to the ceiling (at `ceilingH`; see
+ * model/heater).
  */
-function gasHeater(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ceilingH: number) {
+function gasHeater(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, ceilingH: number, rooms: Room[]) {
   const g = new THREE.Group()
   const wall = -d / 2
   // (Its knobs stand out as far as it's deep.)
@@ -3522,7 +3553,7 @@ function gasHeater(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, cei
   g.add(mesh(heaterPipe(0, gz, 0, wall, 0.95), yellow))
   heaterValve(g, 0, wall, steel, yellow)
   // Its flue: a collar, then the pipe.
-  const flue = flueOf(sym, sym.elevation ?? 0, ceilingH)!
+  const flue = flueOf(sym, sym.elevation ?? 0, ceilingH, flueRun(sym, rooms))!
   const r = flue.d / 2
   const alu = k.q('#c4c7ca', 'metal')
   g.add(cylinder(r + 0.8, 2.4, 0, h, 0, grey))
@@ -3534,19 +3565,35 @@ function gasHeater(k: Kit, sym: PlanSymbol, w: number, d: number, h: number, cei
     ring.rotation.x = Math.PI
     ring.position.set(0, top, 0)
   } else {
-    // Straight up, round a quarter turn, and straight back.
-    const turn = Math.min(d / 2 - 0.4, r * 1.7, flue.up - 1)
-    const pts: [number, number, number][] = [[0, top - turn - 2, 0]]
+    // Straight up, round a quarter turn, and straight back, or along to the wall beside it.
+    const side = flue.to === 'wall' ? 0 : flue.to === 'left' ? -1 : 1
+    const far = side ? flue.run! : -wall
+    const out = (by: number, y: number): [number, number, number] => (side ? [side * by, y, 0] : [0, y, -by])
+    const turn = Math.min(far - 0.4, r * 1.7, flue.up - 1)
+    const pts: [number, number, number][] = [out(0, top - turn - 2)]
     for (let i = 0; i <= 10; i++) {
       const a = (i / 10) * (Math.PI / 2)
-      pts.push([0, top - turn + Math.sin(a) * turn, -turn + Math.cos(a) * turn])
+      pts.push(out(turn - Math.cos(a) * turn, top - turn + Math.sin(a) * turn))
     }
-    pts.push([0, top, wall - 1])
+    // (The turn's one piece with what's after it, but for a long run: that's in lengths of a metre, joined.)
+    const bent = Math.min(far + 1, turn + 4)
+    pts.push(out(bent, top))
     g.add(cylinder(r, flue.up - turn, 0, h, 0, alu), mesh(tube(pts, r, false, 36, 40), alu))
     // (Its joint, where it starts to turn.)
     g.add(cylinder(r + 0.35, 2.6, 0, top - turn - 2.6, 0, alu))
-    ring.rotation.x = Math.PI / 2
-    ring.position.set(0, top, wall)
+    if (side && bent < far) {
+      const along = (radius: number, from: number, len: number) => {
+        const m = cylinder(radius, len, 0, 0, 0, alu)
+        m.rotation.z = Math.PI / 2
+        m.position.set(side * (from + len / 2), top, 0)
+        g.add(m)
+      }
+      along(r, bent - 1, far + 2 - bent)
+      for (let x = bent - 1.6; x < far - 6; x += 100) along(r + 0.35, x, 2.6)
+    }
+    if (side) ring.rotation.z = (side * Math.PI) / 2
+    else ring.rotation.x = Math.PI / 2
+    ring.position.set(...out(far, top))
   }
   g.add(ring)
   return g
@@ -5379,7 +5426,7 @@ export function symbolModel(
       g = paperHolder(k, w, d, h)
       break
     case HEATER:
-      g = isGas(sym) ? gasHeater(k, sym, w, d, h, ceilingH) : waterHeater(k, w, d, h)
+      g = isGas(sym) ? gasHeater(k, sym, w, d, h, ceilingH, rooms) : waterHeater(k, w, d, h)
       break
     case 'towel-radiator':
       g = towelRadiator(k, sym, w, d, h)

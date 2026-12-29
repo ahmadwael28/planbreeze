@@ -21,6 +21,12 @@ export default {
   'Slatted front': 'واجهة بشرائح',
   'Up and down': 'لأعلى ولأسفل',
   'Upholstered base': 'قاعدة منجّدة',
+  'Padded sides': 'جوانب منجّدة',
+  Padded: 'منجّدة',
+  'Not padded': 'غير منجّدة',
+  'Bed with padded sides': 'سرير بجوانب منجّدة',
+  'Upholstered all round, with a {w} × {d} mattress down between them.': 'منجّد من كل الجوانب، والمرتبة {w} × {d} نازلة بينها.',
+  'Upholstered rails beside the mattress. The bed gets as much bigger as they’re thick; the mattress stays the same.': 'جوانب منجّدة حول المرتبة. يكبر السرير بمقدار سُمكها، ومقاس المرتبة يبقى كما هو.',
   'Wooden rails on legs': 'إطار خشبي على أرجل',
 
   // Materials

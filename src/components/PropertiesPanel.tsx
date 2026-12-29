@@ -95,7 +95,7 @@ import { DoorSlats } from './DoorSlats'
 import { builtInLight } from './lightNames'
 import { toiletCabinetSummary } from '@/model/toilet'
 import { BATH_SHELF } from '@/model/bathShelf'
-import { BEDS } from '@/model/bedside'
+import { BEDS } from '@/model/beds'
 import { HAS_FITTINGS } from '@/model/fittings'
 import { HEATER, isGas } from '@/model/heater'
 import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
@@ -159,7 +159,7 @@ import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize,
 import { mirrorName } from './MirrorShapes'
 import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, flueSaid, HeaterFlue, HeaterKind, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, sashesSaid, windowGlassSaid, WindowSashes } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
-import { BedFrame, BedHeadPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
+import { BedFrame, BedHeadPanel, BedSidesPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
 import { insideOf, isRecessed, SPOT_INSIDES, spotOf } from '@/model/spots'
 import { Choice } from './Choice'
@@ -3125,6 +3125,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
       {corner && <DressingPanels sym={sym} units={units} />}
       {media && <MediaPanels sym={sym} floor={floor} units={units} />}
       {BEDS.has(sym.type) && <BedHeadPanel sym={sym} floor={floor} units={units} />}
+      {BEDS.has(sym.type) && <BedSidesPanel sym={sym} units={units} />}
 
       {sym.type === 'shower' && (
         <Panel

@@ -62,25 +62,37 @@ export const heaterBottom = (sym: Pick<Heater, 'type' | 'style' | 'height'>, bot
 const STRAIGHT = 50
 const UNDER = 5
 
-/** A gas heater's flue: up from the middle of its top, then back through the wall behind it, or on through the ceiling. */
+/** The furthest a flue may go along to a wall beside its heater (cm): what makers allow (Ariston's manual). */
+export const FLUE_REACH = 300
+
+/**
+ * A gas heater's flue: up from the middle of its top, then back through the wall behind it, along to the wall on its left
+ * or right and out through that, or on through the ceiling.
+ */
 export interface Flue {
-  to: 'wall' | 'ceiling'
+  to: 'wall' | 'left' | 'right' | 'ceiling'
   /** Its diameter. */
   d: number
   /** How far over the heater's top it goes: to its middle where it turns to the wall, or to the ceiling. */
   up: number
+  /** How far it goes along to the wall beside it. */
+  run?: number
   /** How high off the floor it reaches. */
   top: number
 }
 
-/** The flue of a heater whose bottom's hung at `bottom`, under a ceiling `ceilingH` high; none if it's electric. */
-export function flueOf(sym: Heater, bottom: number, ceilingH: number): Flue | undefined {
+/**
+ * The flue of a heater whose bottom's hung at `bottom`, under a ceiling `ceilingH` high; none if it's electric. `run`: how
+ * far the wall beside it is, if it goes to that (see flueRun); with no wall there, it goes out behind it as usual.
+ */
+export function flueOf(sym: Heater, bottom: number, ceilingH: number, run?: number): Flue | undefined {
   if (!isGas(sym)) return undefined
   // As the size it is, or is nearest to; never wider than it has room for.
   const off = (s: HeaterSize) => Math.abs(s.width - sym.width) + Math.abs(s.depth - sym.depth) + Math.abs(s.height - sym.height)
   const d = Math.min(GAS_HEATERS.reduce((a, b) => (off(b) < off(a) ? b : a)).flue, sym.depth - 3)
   const crown = bottom + sym.height
-  const to = sym.flue ?? 'wall'
+  const beside = sym.flue === 'left' || sym.flue === 'right'
+  const to = !sym.flue || (beside && run === undefined) ? 'wall' : sym.flue
   const up = Math.max(d, to === 'ceiling' ? ceilingH - crown : Math.min(STRAIGHT, ceilingH - crown - UNDER - d / 2))
-  return { to, d, up, top: crown + up + (to === 'wall' ? d / 2 : 0) }
+  return { to, d, up, top: crown + up + (to === 'ceiling' ? 0 : d / 2), ...(beside && run !== undefined && { run }) }
 }

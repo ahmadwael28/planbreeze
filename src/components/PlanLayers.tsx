@@ -25,7 +25,7 @@ import { FITTED, fittedBuilt } from '@/model/fitted'
 import type { Fitted } from '@/model/fitted'
 import { PANEL, panelBuilt, seated } from '@/model/panelling'
 import type { PanelBuilt } from '@/model/panelling'
-import { bottomUp } from '@/model/stacking'
+import { bottomUp, flueRun } from '@/model/stacking'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { shortSwitchLabel, switchRoom } from '@/model/switches'
 import { metalOf } from '@/model/metals'
@@ -76,6 +76,7 @@ const SymbolGraphic = memo(function SymbolGraphic({
   edges,
   panel,
   fitted,
+  run,
 }: {
   sym: PlanSymbol
   rooms: Room[]
@@ -93,6 +94,8 @@ const SymbolGraphic = memo(function SymbolGraphic({
   panel?: PanelBuilt
   /** For furniture built to fit: what's built, round the columns there. */
   fitted?: Fitted
+  /** For a gas heater: how far its flue goes to the wall beside it. */
+  run?: number
 }) {
   const def = SYMBOL_MAP.get(sym.type)
   const pose = symbolPose(sym, rooms)
@@ -126,7 +129,7 @@ const SymbolGraphic = memo(function SymbolGraphic({
             return def.render(sym.width, depth, theme, seenSym, { glass: showerRuns(sym, seenSym.screens!, columns ?? []), columns: columnBoxes(sym, columns ?? []) })
           })()
         ) : (
-          def.render(sym.width, depth, theme, sym, (panel || fitted) && { panel, fitted })
+          def.render(sym.width, depth, theme, sym, panel || fitted || run ? { panel, fitted, run } : undefined)
         )
       ) : (
         <rect x={-sym.width / 2} y={-depth / 2} width={sym.width} height={depth} fill="#f87171" />
@@ -852,7 +855,7 @@ export function PlanLayers({
       </g>
       <g opacity={lighting ? 0.22 : 1} pointerEvents={lighting ? 'none' : undefined}>
         {furniture.map((s) => (
-          <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} columns={s.type === 'shower' ? columns : undefined} panel={s.type === PANEL ? panelBuilt(s, floor) : undefined} fitted={FITTED.has(s.type) ? fittedBuilt(s, floor) : undefined} />
+          <SymbolGraphic key={s.id} sym={s} rooms={floor.rooms} theme={theme} forPrint={forPrint} faded={fade(s)} columns={s.type === 'shower' ? columns : undefined} panel={s.type === PANEL ? panelBuilt(s, floor) : undefined} fitted={FITTED.has(s.type) ? fittedBuilt(s, floor) : undefined} run={flueRun(s, floor.rooms)} />
         ))}
       </g>
       {/* In the ceiling plan, beams under the gypsum boxes and wall items, all of each one pickable (the furniture's faded). */}

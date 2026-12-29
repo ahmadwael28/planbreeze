@@ -2,6 +2,7 @@
  * Realistic sizes for library items: some sizes can't change at all (a magnetic track's profile), others only within
  * sensible limits, and round items keep their width and depth equal. Items and sizes not listed can be any size.
  */
+import { AROUND, isPadded } from './beds'
 import { isGas } from './heater'
 import { uid } from './project'
 import { spotFixed, spotRule, spotStretched } from './spots'
@@ -137,6 +138,8 @@ export function sizeRule(of: string | (Pick<PlanSymbol, 'type'> & Partial<PlanSy
   const variant = typeof of === 'string' ? type : of.type === 'toilet' && of.mount === 'wall' ? 'toilet-wall' : of.type === 'wall-cabinet' && of.corner ? 'wall-cabinet-corner' : of.divided ? 'window-divided' : isGas(of) ? 'water-heater-gas' : type
   const r = RULES[variant]?.[dim]
   if (!r) return null
+  // (A bed with padded sides, as much bigger as they are thick: it takes the same mattresses.)
+  if (typeof of !== 'string' && dim !== 'height' && r !== 'fixed' && isPadded(of)) return { min: r[0] + AROUND[dim], max: r[1] + AROUND[dim], fixed: false }
   if (r === 'fixed') {
     const v = SYMBOL_MAP.get(type)?.[dim] ?? 0
     return { min: v, max: v, fixed: true }

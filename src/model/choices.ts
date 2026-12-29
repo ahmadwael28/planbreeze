@@ -5,6 +5,7 @@
  *
  * (Each changes the item it's given: call them in a recipe, or on a copy.)
  */
+import { AROUND, BEDS, frameKinds, isPadded } from './beds'
 import { setCorner, UPPER_CORNER } from './cabinets'
 import { DRESSING, keepCorner } from './fitted'
 import { HEATER } from './heater'
@@ -41,6 +42,7 @@ export function resizeItem(s: PlanSymbol, size: Partial<Record<Dim, number>>) {
 
 /** Its style (one of STYLES), made as big as it usually is in it (a slim hood, a tall mantel one). */
 export function chooseStyle(s: PlanSymbol, id: string) {
+  const padded = isPadded(s)
   s.style = id
   const { height, width, depth } = STYLES[s.type]?.find((p) => p.id === id) ?? {}
   if (width) s.width = width
@@ -51,6 +53,15 @@ export function chooseStyle(s: PlanSymbol, id: string) {
   if (height) s.height = height
   // A track hung on wires, at the height one usually hangs.
   if (s.type === 'track' && id === 'suspended' && s.elevation === undefined) s.elevation = TRACK_HANG
+  // A bed's as much bigger as its padded sides are thick, or that much smaller without them: its mattress stays the same.
+  if (BEDS.has(s.type)) {
+    const by = Number(isPadded(s)) - Number(padded)
+    if (by) resizeItem(s, { width: s.width + by * AROUND.width, depth: s.depth + by * AROUND.depth })
+    if (!isPadded(s)) delete s.bed?.sides
+    // (A frame of wood isn't padded, nor one in fabric made of planks.)
+    if (s.bed?.frame && !frameKinds(id).some((k) => s.bed!.frame!.startsWith(`${k}:`))) delete s.bed.frame
+    if (s.bed && !Object.keys(s.bed).length) delete s.bed
+  }
   // An electric heater's as usual, and has no flue.
   if (s.type === HEATER && id === 'electric') {
     delete s.style

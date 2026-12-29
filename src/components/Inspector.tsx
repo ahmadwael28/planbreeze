@@ -5,6 +5,7 @@ import { t } from '@/i18n'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { plain } from '@/utils/search'
 
 /**
  * The properties of what's picked, as an inspector: a header that stays at the top (what it is, what can be done with
@@ -32,13 +33,6 @@ function remember(id: string, open: boolean) {
     // Not kept: it opens as usual next time.
   }
 }
-
-/** Text as it's searched: lower case, accents and Arabic vowel marks left out. */
-const plain = (s: string) =>
-  s
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[̀-ًͯ-ٰٟ]/g, '')
 
 export function Inspector({
   title,
