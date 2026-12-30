@@ -12,7 +12,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.129.0",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/noto-sans-arabic": "^5.3.1",
     "@supabase/supabase-js": "^2.121.0",
