@@ -1,10 +1,10 @@
 /** Doors, windows and niches in walls, and the finishes on the walls around them. */
 import polygonClipping from 'polygon-clipping'
-import { add, area, bbox, dist, dot, inwardNormal, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
+import { add, area, bbox, dist, dot, inwardNormal, mul, normalize, overlapArea, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
 import { wallBands, wallSurfaceAt } from './finishes'
 import { houseRuns, isOpen, isOutdoor, roomOuter, symbolPose } from './project'
 import { NICHES, SYMBOL_MAP } from './symbols'
-import type { Floor, Point, Room, WallSurface } from './types'
+import type { Floor, PlanSymbol, Point, Room, WallSurface } from './types'
 
 export interface Opening {
   center: Point
@@ -45,6 +45,46 @@ export function wallBehind(pose: { x: number; y: number; rotation: number }, dep
     })
   }
   return best
+}
+
+/**
+ * The wall a column in a wall stands on. On a balcony it's the building's, as the balcony sees it; that goes on past the
+ * balcony's edge as far as its railing's thick, so a column at the end of the railing, in line with it, is on it too, and
+ * not on the railing's side, or the room's wall behind.
+ */
+export function columnWall(sym: PlanSymbol, rooms: Room[], pose: { x: number; y: number; rotation: number } = symbolPose(sym, rooms)): { room: Room; edge: number } | null {
+  const near = wallBehind(pose, sym.depth, rooms)
+  if (rooms.some((r) => !isOutdoor(r) && pointInPolygon(pose, r.points))) return near
+  const r = (pose.rotation * Math.PI) / 180
+  const front = { x: -Math.sin(r), y: Math.cos(r) }
+  const back = sub(pose, mul(front, sym.depth / 2))
+  let best: { room: Room; edge: number; over: number } | null = null
+  for (const room of rooms) {
+    if (!isOutdoor(room) || room.points.length < 3) continue
+    for (const f of houseRuns(room, rooms)) {
+      // Its back on that wall, and looking away from it.
+      if (dot(front, f.inward) < 0.7 || Math.abs(dot(sub(back, f.a), f.inward)) > 15) continue
+      const s = dot(sub(pose, f.a), f.dir)
+      const L = dist(f.a, f.b)
+      const on = (past: number) => Math.min(L + past, s + sym.width / 2) - Math.max(-past, s - sym.width / 2)
+      if (on(room.wallThickness) < 1) continue
+      // (Between two balconies, it's the one's it's more in.)
+      const over = Math.max(0, on(0)) + on(room.wallThickness) / 1000
+      if (!best || over > best.over) best = { room, edge: f.edge, over }
+    }
+  }
+  return best ? { room: best.room, edge: best.edge } : near
+}
+
+/** How much (cm) of the back of a column on a balcony's wall shows: what's past the end of the building, behind it. */
+export function columnBack(sym: PlanSymbol, rooms: Room[], pose: { x: number; y: number; rotation: number } = symbolPose(sym, rooms)): number {
+  const r = (pose.rotation * Math.PI) / 180
+  const [x, out] = [{ x: Math.cos(r), y: Math.sin(r) }, { x: -Math.sin(r), y: Math.cos(r) }]
+  // (Far enough behind it to be in the building, if it's a little off its wall.)
+  const at = (i: number, back: number) => add(add(pose, mul(x, (i * sym.width) / 2)), mul(out, -sym.depth / 2 - back))
+  const house = rooms.filter((o) => !isOutdoor(o) && o.points.length >= 3).map(roomOuter)
+  const open = sym.width - overlapArea([at(-1, 15), at(1, 15), at(1, 13), at(-1, 13)], house) / 2
+  return open < 0.5 ? 0 : open
 }
 
 /** Every door and window on the floor, as a hole in its wall. */

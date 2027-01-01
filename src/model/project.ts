@@ -343,6 +343,16 @@ export function symbolPose(sym: PlanSymbol, rooms: Room[]): ResolvedPose {
   return { x: center.x, y: center.y, rotation, wallThickness: t }
 }
 
+/** An item's outline on the plan: its back left corner, as seen from in front of it unflipped, and on round. */
+export function outlineOf(sym: PlanSymbol, rooms: Room[], pose: Pose = symbolPose(sym, rooms)): Point[] {
+  const r = (pose.rotation * Math.PI) / 180
+  const [c, s] = [Math.cos(r), Math.sin(r)]
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
+    const [x, y] = [(i * sym.width) / 2, (j * sym.depth) / 2]
+    return { x: pose.x + x * c - y * s, y: pose.y + x * s + y * c }
+  })
+}
+
 /** Find the nearest wall to point `p` within `maxDist` (measured from the wall's center line). */
 export function findWallSnap(p: Point, rooms: Room[], maxDist: number): WallAttachment | null {
   let best: WallAttachment | null = null

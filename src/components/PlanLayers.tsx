@@ -143,9 +143,9 @@ const SymbolGraphic = memo(function SymbolGraphic({
 })
 
 /** A classic railing from above: its base, the edges of its coping, each baluster, its iron scrolls as a thin bar, and its posts. */
-function ClassicRailing({ room, rooms, theme }: { room: Room; rooms: Room[]; theme: PlanTheme }) {
+function ClassicRailing({ room, floor, theme }: { room: Room; floor: Floor; theme: PlanTheme }) {
   const look = railingOf(room)
-  const { runs, posts, baluster } = classicRailing(room, rooms)
+  const { runs, posts, baluster } = classicRailing(room, floor)
   const t = look.thick
   const b = baluster / 2
   return (
@@ -206,10 +206,11 @@ function Surrounds({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
  * A balcony's or terrace's open edges: a thin railing band (a filled one for a solid parapet, a classic one's
  * parts), or just a dashed edge when there's no railing.
  */
-function Railings({ room, rooms, theme }: { room: Room; rooms: Room[]; theme: PlanTheme }) {
+function Railings({ room, floor, theme }: { room: Room; floor: Floor; theme: PlanTheme }) {
+  const { rooms } = floor
   const sa = signedArea(room.points)
   const style = room.railing?.style
-  if (style === 'classic') return <ClassicRailing room={room} rooms={rooms} theme={theme} />
+  if (style === 'classic') return <ClassicRailing room={room} floor={floor} theme={theme} />
   const solid = style === 'solid'
   const runs = railingRuns(room, rooms)
   if (style === 'none') {
@@ -911,7 +912,7 @@ export function PlanLayers({
       )}
       <g>
         {floor.rooms.filter(isOutdoor).map((r) => (
-          <Railings key={r.id} room={r} rooms={floor.rooms} theme={theme} />
+          <Railings key={r.id} room={r} floor={floor} theme={theme} />
         ))}
         {floor.rooms
           .filter((r) => !isOutdoor(r))

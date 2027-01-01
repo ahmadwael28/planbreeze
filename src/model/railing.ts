@@ -6,12 +6,13 @@
  * It stands in the band just outside the balcony's edge, as thick as the room's `wallThickness`. A classic one is a moulded
  * base as thick as that, square balusters on it and a coping over them, as wide as it's set; maybe with wrought-iron
  * scrolls in the middle of its long runs, and posts at its corners and where it ends at the house, level with its outer
- * face and standing into the balcony by what they're wider than it is thick.
+ * face and standing into the balcony by what they're wider than it is thick. Where there's a column at its end already, it
+ * stops at that, with no post of its own there.
  */
 import { finishOf } from './finishes'
 import { add, dist, dot, inwardNormal, mul, normalize, pointInPolygon, signedArea, sub } from './geometry'
-import { DEFAULT_RAILING, isOutdoor, RAILING_THICKNESS, railingRuns, roomOuter } from './project'
-import type { Point, Railing, RailingStyle, Room } from './types'
+import { DEFAULT_RAILING, isOutdoor, outlineOf, RAILING_THICKNESS, railingRuns, roomOuter } from './project'
+import type { Floor, PlanSymbol, Point, Railing, RailingStyle, Room } from './types'
 
 /** The styles, as they're listed. */
 export const RAILINGS: { id: RailingStyle; name: string }[] = [
@@ -152,15 +153,48 @@ export interface ClassicPost {
   house: boolean
 }
 
+/** A column a run ends at, in place of a post at the house: a column, one in a wall, or a wall on its own. */
+export interface EndColumn {
+  sym: PlanSymbol
+  outline: Point[]
+}
+
 export interface ClassicRailing {
   runs: ClassicRun[]
   posts: ClassicPost[]
+  columns: EndColumn[]
   /** How wide its balusters are. */
   baluster: number
 }
 
+/** What goes all the way up, for a run to end at. */
+const upright = (s: PlanSymbol) => s.type === 'wall-post' || s.type === 'column' || (s.type === 'partition' && !s.partial)
+
+/** How near the house (cm) a column has to be, for a run that ends there to end at it. */
+const BY_HOUSE = 5
+
+/**
+ * Where a run meets a column standing at its end, if there's one: in line with it (across the middle of its thickness), and
+ * by the house. `s0`: where the house's face is along it, and `way` on from there. `ring`: the column, `s` along the run and
+ * `o` out. `from`: where the base and coping go to (into one that's turned, for no gap at any side); `clear`: past all of it.
+ */
+function stopAt(ring: { s: number; o: number }[], t: number, s0: number, way: 1 | -1): { from: number; clear: number } | null {
+  /** From where to where it's along a line `o` out, on from the house. */
+  const along = (o: number) => {
+    const at = ring.flatMap((p, i) => {
+      const q = ring[(i + 1) % ring.length]
+      return p.o < o === q.o < o ? [] : [way * (p.s + ((q.s - p.s) * (o - p.o)) / (q.o - p.o) - s0)]
+    })
+    return at.length ? [Math.min(...at), Math.max(...at)] : null
+  }
+  const mid = along(t / 2)
+  if (!mid || mid[0] > BY_HOUSE || mid[1] < 1) return null
+  const ends = [0.01, 0.25, 0.5, 0.75, 0.99].flatMap((k) => along(k * t)?.[1] ?? [])
+  return { from: s0 + way * Math.max(0, Math.min(...ends)), clear: s0 + way * Math.max(...ends) }
+}
+
 /** A classic railing's parts, where they stand. */
-export function classicRailing(room: Room, rooms: Room[]): ClassicRailing {
+export function classicRailing(room: Room, { rooms, symbols }: Pick<Floor, 'rooms' | 'symbols'>): ClassicRailing {
   const look = railingOf(room)
   const t = look.thick
   const w = look.posts
@@ -169,6 +203,8 @@ export function classicRailing(room: Room, rooms: Room[]): ClassicRailing {
   const list = railingRuns(room, rooms).map(({ a, b }) => ({ a, b, L: dist(a, b), dir: normalize(sub(b, a)), out: mul(inwardNormal(a, b, sa), -1) }))
   const posts: ClassicPost[] = []
   const runs: ClassicRun[] = []
+  const standing = symbols.filter(upright).map((sym): EndColumn => ({ sym, outline: outlineOf(sym, rooms) }))
+  const columns = new Set<EndColumn>()
   // How far it turns from one run into the next: more than 0, away round the outside of a corner.
   const turn = (r: (typeof list)[number], n: (typeof list)[number]) => Math.atan2(-dot(n.dir, r.out), dot(n.dir, r.dir))
   const steep = (angle: number) => Math.max(-2.5, Math.min(2.5, Math.tan(angle / 2)))
@@ -185,6 +221,17 @@ export function classicRailing(room: Room, rooms: Room[]): ClassicRailing {
       while (n < 60 && inHouse(s + way * (n + 0.25))) n += 0.5
       return s + way * n
     }
+    /** The column standing where it ends at the house (the one that comes out furthest). */
+    const column = (s0: number, way: 1 | -1) => {
+      let best: ReturnType<typeof stopAt> = null
+      for (const c of standing) {
+        const stop = stopAt(c.outline.map((p) => ({ s: dot(sub(p, r.a), r.dir), o: dot(sub(p, r.a), r.out) })), t, s0, way)
+        if (!stop) continue
+        columns.add(c)
+        if (!best || way * (stop.from - best.from) > 0) best = stop
+      }
+      return best
+    }
     const [tA, tB] = [before ? turn(before, r) : 0, next ? turn(r, next) : 0]
     const run: ClassicRun = {
       ...{ a: r.a, dir: r.dir, out: r.out },
@@ -194,19 +241,23 @@ export function classicRailing(room: Room, rooms: Room[]): ClassicRailing {
       turnTo: next ? steep(tB) : 0,
       balusters: [],
     }
-    if (run.to - run.from < 2) continue
+    const [stopA, stopB] = [before ? null : column(run.from, 1), next ? null : column(run.to, -1)]
+    if (stopA) run.from = stopA.from
+    if (stopB) run.to = stopB.from
+    // (One with a column all along it still has its post at the corner, that the next one starts from.)
+    if (run.to - run.from < 2 && !(stopA && next) && !(stopB && before)) continue
     // The clear stretch between its posts (or its corners, at the middle of its thickness).
-    let [lo, hi] = [run.from + (run.turnFrom * t) / 2, run.to + (run.turnTo * t) / 2]
+    let [lo, hi] = [stopA?.clear ?? run.from + (run.turnFrom * t) / 2, stopB?.clear ?? run.to + (run.turnTo * t) / 2]
     const bent = (angle: number) => Math.abs(angle) > 0.2
     if (w) {
       const square = (angle: number) => Math.abs(Math.abs(angle) - Math.PI / 2) < 0.45
       const reach = (angle: number) => (square(angle) ? w / 2 : w * 0.58)
-      if (!before || bent(tA)) {
+      if (!stopA && (!before || bent(tA))) {
         lo = before ? run.turnFrom * mid + reach(tA) : run.from + w
         if (!before) posts.push({ at: at(run.from + w / 2, mid), dir: r.dir, width: w, house: true })
         Object.assign(run, { from: lo - 0.6, turnFrom: 0 })
       }
-      if (!next || bent(tB)) {
+      if (!stopB && (!next || bent(tB))) {
         const s = next ? run.turnTo * mid + run.to : run.to - w / 2
         hi = next ? s - reach(tB) : run.to - w
         const c = tB / 2
@@ -229,7 +280,7 @@ export function classicRailing(room: Room, rooms: Room[]): ClassicRailing {
     }
     runs.push(run)
   }
-  return { runs, posts, baluster: Math.min(CLASSIC.baluster, look.coping, Math.max(8, t)) }
+  return { runs, posts, columns: [...columns], baluster: Math.min(CLASSIC.baluster, look.coping, Math.max(8, t)) }
 }
 
 /** A point of a run on the plan: `s` along it, `o` out from the balcony's edge. */
@@ -243,4 +294,7 @@ export function postOutline(p: ClassicPost, more = 0): Point[] {
 }
 
 /** The outlines of what stands in the balcony itself: a classic railing's posts. */
-export const railingPosts = (room: Room, rooms: Room[]): Point[][] => (railingOf(room).posts ? classicRailing(room, rooms).posts.map((p) => postOutline(p)) : [])
+export const railingPosts = (room: Room, floor: Pick<Floor, 'rooms' | 'symbols'>): Point[][] => (railingOf(room).posts ? classicRailing(room, floor).posts.map((p) => postOutline(p)) : [])
+
+/** The columns a classic railing ends at, in place of posts. */
+export const railingColumns = (room: Room, floor: Pick<Floor, 'rooms' | 'symbols'>): EndColumn[] => (railingOf(room).style === 'classic' ? classicRailing(room, floor).columns : [])

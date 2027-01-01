@@ -7,7 +7,7 @@
 import { add, dist, dot, inwardNormal, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
 import { isOpen, isOutdoor, symbolPose } from './project'
 import type { Floor, Point, Room } from './types'
-import { wallBehind } from './walls'
+import { columnWall } from './walls'
 
 /** A column standing on a wall: where its front is along the wall (left to right, as seen from the room), how deep. */
 export interface WallColumn {
@@ -40,7 +40,7 @@ export function wallColumns(floor: Floor, room: Room, edge: number): WallColumn[
   for (const sym of floor.symbols) {
     if (sym.type !== 'wall-post') continue
     const pose = symbolPose(sym, floor.rooms)
-    const at = wallBehind(pose, sym.depth, floor.rooms)
+    const at = columnWall(sym, floor.rooms, pose)
     if (!at || at.room.id !== room.id || at.edge !== edge) continue
     const u = sign * dot(sub(pose, a), dir)
     out.push({ id: sym.id, uL: u - sym.width / 2, uR: u + sym.width / 2, depth: sym.depth })

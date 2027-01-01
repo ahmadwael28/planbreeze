@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { newFloor, newOutdoor, newRoom, newSymbol, railingRuns, rectPoints } from '@/model/project'
 import { CREAM_STONE } from '@/model/railing'
 import { surroundBuilt } from '@/model/surround'
-import type { Floor, Railing, Room } from '@/model/types'
+import type { Floor, PlanSymbol, Railing, Room } from '@/model/types'
 import { railingModel } from './furniture'
 import type { Materials } from './furniture'
 import { surroundModel } from './mouldings'
@@ -21,14 +21,15 @@ function plan(railing: Railing, t: number, more: Partial<Room> = {}): { f: Floor
   return { f, b }
 }
 /** Each of its shapes: its color and finish, how many corners it has, the box it's in, and where its corners are, all in all. */
-function measured(railing: Railing, t: number, more: Partial<Room> = {}) {
+function measured(railing: Railing, t: number, more: Partial<Room> = {}, symbols: PlanSymbol[] = []) {
   const { f, b } = plan(railing, t, more)
+  f.symbols.push(...symbols)
   const made = new Map<string, THREE.Material>()
   const get = (color: string, _hl?: boolean, finish?: string) => {
     const name = `${color}/${finish}`
     return made.get(name) ?? made.set(name, new THREE.MeshStandardMaterial({ name })).get(name)!
   }
-  const g = railingModel(b, railingRuns(b, f.rooms), { get, glass: () => get('glass') } as unknown as Materials, false, 0, f.rooms)
+  const g = railingModel(b, railingRuns(b, f.rooms), { get, glass: () => get('glass') } as unknown as Materials, false, 0, f)
   const out: { name: string; corners: number; box: number[]; mean: number; geo: THREE.BufferGeometry }[] = []
   g.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return
@@ -94,6 +95,17 @@ describe('railings', () => {
     expect(iron.box[3]).toBeLessThan(277)
     expect((iron.box[2] + iron.box[5]) / 2).toBeCloseTo(394 + 7.5, 1)
     expect(both[0].corners + iron.corners).toBeLessThan(25000)
+  })
+
+  it('in the classic style stop at a column at their end, and close there', () => {
+    // 30 × 30 in line with the right-hand side, its front at 340.
+    const [stone] = measured({ style: 'classic', height: 105 }, 15, {}, [{ ...newSymbol('wall-post', 351.5, 325), width: 30, depth: 30 }])
+    const p = stone.geo.getAttribute('position')
+    const right = Array.from({ length: p.count }, (_, i) => i).filter((i) => p.getX(i) > 330)
+    expect(Math.min(...right.map((i) => p.getZ(i)))).toBeCloseTo(340, 3)
+    // The left-hand one's still got its post, and nothing else has moved.
+    expect(stone.box).toEqual([-20, 0, 306.5, 364, 113, 414])
+    expect(holds(stone.geo)).toBeGreaterThan(130000)
   })
 })
 

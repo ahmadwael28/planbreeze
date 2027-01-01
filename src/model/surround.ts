@@ -10,7 +10,7 @@ import { doorFit, frameRound, inWall, slatsOnFace, wallFaces, WOOD_DOORS } from 
 import { pointInPolygon } from './geometry'
 import { ceilingHeightAt } from './lighting'
 import { stands } from './panelling'
-import { isOutdoor, roomOuter, symbolPose } from './project'
+import { isOutdoor, outlineOf, roomOuter, symbolPose } from './project'
 import { outerWallColor, railingPosts } from './railing'
 import { NICHES, SYMBOL_MAP } from './symbols'
 import type { Floor, PlanSymbol, Point, Room, Surround, Units } from './types'
@@ -129,8 +129,8 @@ function build(sym: PlanSymbol, s: Surround, floor: Floor): SurroundBuilt | null
   const reach = wide + CORNICE.out
   // What stands against it: columns, walls on their own, a railing's posts.
   const posts = [
-    ...(room ? railingPosts(room, floor.rooms) : []),
-    ...floor.symbols.filter((o) => o.type === 'wall-post' || o.type === 'column' || o.type === 'partition').map((o) => corners(o, floor)),
+    ...(room ? railingPosts(room, floor) : []),
+    ...floor.symbols.filter((o) => o.type === 'wall-post' || o.type === 'column' || o.type === 'partition').map((o) => outlineOf(o, floor.rooms)),
   ].map((ring) => ring.map(local))
   const others = inWall(sym, floor, pose, thick, face)
   const free = (side: 1 | -1) => {
@@ -168,16 +168,6 @@ function build(sym: PlanSymbol, s: Surround, floor: Floor): SurroundBuilt | null
     color: surroundColor(sym, room),
     stopped: a < wide || b < wide,
   }
-}
-
-/** An item's corners on the plan. */
-function corners(s: PlanSymbol, floor: Floor): Point[] {
-  const pose = symbolPose(s, floor.rooms)
-  const r = (pose.rotation * Math.PI) / 180
-  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => {
-    const [x, y] = [(i * s.width) / 2, (j * s.depth) / 2]
-    return { x: pose.x + x * Math.cos(r) - y * Math.sin(r), y: pose.y + x * Math.sin(r) + y * Math.cos(r) }
-  })
 }
 
 /** Its color: its own, or the building's wall's, as it's been finished on that balcony (none: plain as the walls are). */
@@ -240,7 +230,7 @@ export function clearOfSurrounds(before: Floor, after: Floor): Floor {
   const needs = (door: PlanSymbol, floor: Floor, s: PlanSymbol) => {
     const b = surroundBuilt(door, floor)
     if (!b) return null
-    const ring = corners(s, floor).map(facing(door, floor, b.face).local)
+    const ring = outlineOf(s, floor.rooms).map(facing(door, floor, b.face).local)
     const [x0, x1] = [Math.min(...ring.map((p) => p.x)), Math.max(...ring.map((p) => p.x))]
     const y0 = s.elevation ?? SYMBOL_MAP.get(s.type)?.elevation ?? 0
     const by = b.pilasters.some((p) => x0 < p.x1 + PROUD - 0.2 && x1 > p.x0 - PROUD + 0.2 && y0 < p.y1)

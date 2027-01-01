@@ -325,6 +325,38 @@ describe('takeoff', () => {
       expect(surfaces(plain.f, plain.b).floor).toBe(3.6)
     })
 
+    it('with a railing that ends at a column, counts the column in place of a post there', () => {
+      const outerWall = { finish: 'paint' as const, color: '#c9ad82' }
+      const at = (type: string, x = 307.5) => {
+        const made = withBalcony({ outerWall, wallThickness: 15, railing: { style: 'classic', height: 105 } })
+        made.f.symbols.push({ ...newSymbol(type, x, 225), width: 30, depth: 30 })
+        return made
+      }
+      // 30 × 30, in line with the railing: 7.5 of it in the balcony. With the posts at the corners and the other end
+      // (100 + 100 + 250), 675 off 36000.
+      // The wall: 320 × 250, less what the post's against (20 × 105) and the column (17.5 of it, all the way up); and the
+      // column's front and two sides, and its back past the end of the building (at 310): 102.5 × 250.
+      const post = at('wall-post')
+      expect(surfaces(post.f, post.b)).toMatchObject({ floor: 3.5325, walls: 9.915 })
+      expect(takeoff(post.f).find((p) => p.what === 'Column sides')).toMatchObject({ room: post.b.id, surface: outerWall, area: 25625 })
+      // From the post (10 in) to the column (292.5), round its side (30), and along its front to the railing (7.5).
+      expect(skirting(post.f).get(post.b.id)).toBeCloseTo(320, 0)
+      // A column on its own there stands as much on the floor and against the wall; its middle's in no room, and it's in none's finish.
+      const own = at('column')
+      expect(surfaces(own.f, own.b)).toMatchObject({ floor: 3.5325, walls: 7.3525 })
+      expect(skirting(own.f).get(own.b.id)).toBeCloseTo(282.5, 0)
+      // With its middle in the balcony, 20 of it there, it's counted once: 600 and the posts' 450.
+      const inside = at('column', 295)
+      expect(surfaces(inside.f, inside.b).floor).toBe(3.495)
+    })
+
+    it('has skirting round a column on the building’s wall, and none behind it', () => {
+      const { f, b } = withBalcony()
+      f.symbols.push({ ...newSymbol('wall-post', 150, 220), width: 30, depth: 20 })
+      // 300 less 30, and 20 + 30 + 20 round it.
+      expect(skirting(f).get(b.id)).toBeCloseTo(340, 0)
+    })
+
     it('counts the building’s wall where it’s given a finish there, on over the railing’s ends', () => {
       const outerWall = { finish: 'paint' as const, color: '#c9ad82' }
       const { f, b } = withBalcony({ outerWall })

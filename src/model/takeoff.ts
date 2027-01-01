@@ -45,9 +45,9 @@ import {
 } from './lighting'
 import { metalOf } from './metals'
 import type { Metal } from './metals'
-import { isCovered, isOpen, isOutdoor, overRailing, roomOuter, stairOpenings, symbolPose } from './project'
+import { isCovered, isOpen, isOutdoor, outlineOf, overRailing, roomOuter, stairOpenings, symbolPose } from './project'
 import type { ResolvedPose } from './project'
-import { leftToRight, skirtingOf, skirtingRuns } from './skirting'
+import { columnFeet, leftToRight, skirtingOf, skirtingRuns } from './skirting'
 import type { SkirtingLook } from './skirting'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
 import { doorwayDepth, doorwaySides, hasThreshold, stripOf, thresholdOf, thresholdStone } from './thresholds'
@@ -57,10 +57,10 @@ import { bedsideOf } from './bedside'
 import { areaOf, fittedBuilt } from './fitted'
 import { panelBuilt, partRelief } from './panelling'
 import { stuff } from './joinery'
-import { railingPosts } from './railing'
+import { railingColumns, railingPosts } from './railing'
 import { surroundBuilt } from './surround'
 import type { Ceiling, CeilingStyle, FaceLook, Floor, PlanSymbol, Point, Room, Stuff, Surface, WallSurface } from './types'
-import { aroundCuts, cutsFor, nicheDepth, outerFaces, roomFaces, wallBehind, wallOpenings } from './walls'
+import { aroundCuts, columnBack, columnWall, cutsFor, nicheDepth, outerFaces, roomFaces, wallBehind, wallOpenings } from './walls'
 import type { Opening } from './walls'
 
 export type TakeoffPlace = 'floor' | 'wall' | 'ceiling' | 'stone' | 'panel'
@@ -166,6 +166,12 @@ function shows(ctx: Ctx, room: Room, at: Point, n: Point) {
   const q = add(at, mul(n, 3))
   const inside = pointInPolygon(q, room.points) || openTo(ctx, room).some((r) => pointInPolygon(q, r.points))
   return inside && !ctx.solids.some((s) => pointInPolygon(q, s))
+}
+
+/** Whether what's just in front of a face is out of doors: not in the building, or in a column. */
+function inTheOpen(ctx: Ctx, at: Point, n: Point) {
+  const q = add(at, mul(n, 3))
+  return !ctx.floor.rooms.some((r) => !isOutdoor(r) && r.points.length >= 3 && pointInPolygon(q, roomOuter(r))) && !ctx.solids.some((s) => pointInPolygon(q, s))
 }
 
 /** The rooms a room's open to (across its open walls: one space, divided into rooms). */
@@ -277,13 +283,15 @@ function roomParts(ctx: Ctx, room: Room) {
   const hole = Math.max(0, overlapArea(room.points, ctx.under) - roomsInside(room, floor.rooms).reduce((s, r) => s + overlapArea(roomOuter(r), ctx.under), 0))
   if (hole > 0.5) ctx.out.push({ room: room.id, place: 'floor', what: 'Stair opening', surface: room.floor, area: -hole })
   const outside = isOutdoor(room)
-  const posts = outside ? railingPosts(room, floor.rooms) : []
-  const under = overlapArea(room.points, posts)
+  // (A column its railing ends at is counted by itself if its middle's in the balcony, or it's in the wall; else here.)
+  const posts = outside ? railingPosts(room, floor) : []
+  const ends = outside ? railingColumns(room, floor).filter((c) => c.sym.type !== 'wall-post') : []
+  const under = overlapArea(room.points, [...posts, ...ends.filter((c) => !roomAt(floor, symbolPose(c.sym, floor.rooms))).map((c) => c.outline)])
   if (under > 0.5) ctx.out.push({ room: room.id, place: 'floor', what: 'Covered by what’s built on it', surface: room.floor, area: -under })
 
   // Its walls, as the 3D view finishes them: each face round the room up to its ceiling, around its doors and windows
   // (a niche's opening too: its lining's its own part) and the columns standing on it. Round a balcony, the building's,
-  // where they've been given a finish there, less what its railing's posts stand against.
+  // where they've been given a finish there, less what its railing's posts stand against, or the columns it ends at.
   const gaps = hiddenGapWalls(floor, room)
   for (const f of outside ? (room.outerWall ? outerFaces(room, floor.rooms) : []) : roomFaces(room, floor.rooms)) {
     if (f.s2 - f.s1 < 1) continue
@@ -299,11 +307,11 @@ function roomParts(ctx: Ctx, room: Room) {
       }
       if (a > 0.5) ctx.out.push({ room: room.id, place: 'wall', what: outside ? 'The building’s wall' : 'Walls', surface: band.surface, area: a })
     }
-    for (const ring of posts) {
+    for (const { ring, high, near } of [...posts.map((ring) => ({ ring, high: room.railing!.height, near: 1 })), ...ends.map((c) => ({ ring: c.outline, high: top, near: 5 }))]) {
       const off = ring.map((p) => dot(sub(p, f.a), f.inward))
-      if (Math.min(...off) > 1) continue
+      if (Math.min(...off) > near || Math.max(...off) < 0) continue
       const along = ring.map((p) => dot(sub(p, f.a), f.dir))
-      clad(ctx, { room: room.id, what: 'Hidden behind what’s built' }, wallOf(room, f.edge), Math.min(f.s2, Math.max(...along)) - Math.max(f.s1, Math.min(...along)), 0, Math.min(top, room.railing!.height), -1)
+      clad(ctx, { room: room.id, what: 'Hidden behind what’s built' }, wallOf(room, f.edge), Math.min(f.s2, Math.max(...along)) - Math.max(f.s1, Math.min(...along)), 0, Math.min(top, high), -1)
     }
   }
   if (isCovered(room)) ceilingParts(ctx, room)
@@ -396,7 +404,10 @@ function underCeiling(ctx: Ctx, room: Room, p: Point, a: number, from: string) {
 
 /** Something standing on the floor covering it (`a` cm²). */
 const onFloor = (ctx: Ctx, room: Room, a: number, from: string) =>
-  ctx.out.push({ room: room.id, place: 'floor', what: 'Covered by what’s built on it', surface: room.floor, area: -a, from })
+  a > 0.5 && ctx.out.push({ room: room.id, place: 'floor', what: 'Covered by what’s built on it', surface: room.floor, area: -a, from })
+
+/** How much of a room's floor an item stands on (cm²): on a balcony, only what's in from its edges (a column may be in line with its railing). */
+const standsOn = (ctx: Ctx, room: Room, sym: PlanSymbol) => (isOutdoor(room) ? overlapArea(room.points, [outlineOf(sym, ctx.floor.rooms)]) : sym.width * sym.depth)
 
 /** How high the ceiling is over a point (cm): a gypsum one's, else the slab. */
 function ceilingAt(ctx: Ctx, room: Room | undefined, p: Point) {
@@ -466,7 +477,7 @@ function standing(sym: PlanSymbol, ctx: Ctx, pose: ResolvedPose, s: WallSurface,
   clad(ctx, { room: room.id, what, from: sym.id }, s, lengths.reduce((t, l) => t + l, 0), 0, top)
   // Its top, when it's lower than the ceiling and has no stone shelf on it.
   if (cap) cladFlat(ctx, { room: room.id, what, from: sym.id }, s, w * d, top)
-  onFloor(ctx, room, w * d, sym.id)
+  onFloor(ctx, room, standsOn(ctx, room, sym), sym.id)
   if (top >= ceilingBy(ctx, room, sym, pose) - 0.5) underCeiling(ctx, room, pose, w * d, sym.id)
 }
 
@@ -805,17 +816,17 @@ function surroundParts(sym: PlanSymbol, ctx: Ctx) {
  */
 const RULES: Record<string, Rule> = {
   // Columns: a column in a wall's sides and front (the wall behind it doesn't show: see roomParts), a column on its own
-  // all round; finished like the wall (the room's walls).
+  // all round; finished like the wall (the room's walls). On a balcony's, its sides show in the open air too, and its back past the end of the building.
   'wall-post': (sym, ctx, pose) => {
-    const at = wallBehind(pose, sym.depth, ctx.floor.rooms)
+    const at = columnWall(sym, ctx.floor.rooms, pose)
     const room = at?.room ?? roomAt(ctx.floor, pose)
     if (!room) return
     const s = at ? wallOf(at.room, at.edge) : wallOf(room, 0)
     const w = sym.width
     const d = sym.depth
-    const sides = boxFaces(ctx, room, framed(pose), { x0: -w / 2, x1: w / 2, y0: -d / 2, y1: d / 2 }, ['back'])
-    clad(ctx, { room: room.id, what: 'Column sides', from: sym.id }, s, sides.reduce((t, l) => t + l, 0), 0, ceilingBy(ctx, room, sym, pose))
-    onFloor(ctx, room, w * d, sym.id)
+    const sides = boxSides(ctx, room, framed(pose), { x0: -w / 2, x1: w / 2, y0: -d / 2, y1: d / 2 }).filter((f) => f.side !== 'back' && (f.shows || (isOutdoor(room) && inTheOpen(ctx, f.mid, f.n))))
+    clad(ctx, { room: room.id, what: 'Column sides', from: sym.id }, s, sides.reduce((t, f) => t + f.length, isOutdoor(room) ? columnBack(sym, ctx.floor.rooms, pose) : 0), 0, ceilingBy(ctx, room, sym, pose))
+    onFloor(ctx, room, standsOn(ctx, room, sym), sym.id)
   },
   column: (sym, ctx, pose) => {
     const room = roomAt(ctx.floor, pose)
@@ -1035,6 +1046,11 @@ export function skirting(floor: Floor): Map<string, number> {
     if (room.points.length < 3 || skirtingOf(room, floor).style === 'none') continue
     let len = 0
     const been = new Set<number>()
+    // (A balcony's is broken at its columns already, and goes round as much of each as is over its floor.)
+    for (const s of isOutdoor(room) ? floor.symbols.filter((x) => x.type === 'wall-post') : []) {
+      const on = columnFeet(s, floor)
+      if (on?.room.id === room.id) len += on.feet.reduce((t, f) => t + f.len, 0)
+    }
     for (const r of skirtingRuns(room, floor, openings)) {
       const cols = isOutdoor(room) ? [] : wallColumns(floor, room, r.edge)
       const sign = leftToRight(r) ? 1 : -1

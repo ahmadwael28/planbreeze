@@ -111,7 +111,7 @@ import type { GasHob } from '@/model/kitchen'
 import { flueRun } from '@/model/stacking'
 import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
 import { classicRailing, railingOf } from '@/model/railing'
-import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
+import type { Floor, MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 /** How much more light frosted glass gives a room than it's seen to, as the sky does (see Stage's SKY_LIGHT and SKY_SEEN). */
 const FROSTED_GIVES = 4.7
@@ -5302,7 +5302,7 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
  * metal shoe, metal balusters, a solid parapet with a coping stone, or a classic one (built whole, from
  * its own model: see classicRailing). In its color, if it's been given one.
  */
-export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: Materials, hl: boolean, base: number, rooms: Room[] = [room]): THREE.Group {
+export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: Materials, hl: boolean, base: number, floor: Pick<Floor, 'rooms' | 'symbols'> = { rooms: [room], symbols: [] }): THREE.Group {
   const g = new THREE.Group()
   const look = railingOf(room)
   const { style, height: h, thick: t, color } = look
@@ -5310,7 +5310,7 @@ export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: M
   const sa = signedArea(room.points)
   const q = (color: string, finish?: Finish) => mats.get(color, hl, finish)
   if (style === 'classic') {
-    const { stone, iron } = classicModel(classicRailing(room, rooms), look, base)
+    const { stone, iron } = classicModel(classicRailing(room, floor), look, base)
     for (const [geo, mat] of [[stone, q(color!, 'plaster')], [iron, q(COLORS.dark, 'satin')]] as const) {
       if (!geo) continue
       const m = mesh(geo, mat)

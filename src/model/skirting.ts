@@ -5,18 +5,18 @@
  * stretches.
  */
 import { FINISHES, finishOf, startsAtFloor, wallSurfaceAt } from './finishes'
-import { add, dist, dot, mul, signedArea, sub } from './geometry'
+import { add, dist, dot, mul, pointInPolygon, signedArea, sub } from './geometry'
 import { metalOf } from './metals'
 import type { Metal } from './metals'
 import { panelBuilt, panelPoint, panels } from './panelling'
-import { houseRuns, isOutdoor } from './project'
-import { railingPosts } from './railing'
+import { houseRuns, isOutdoor, outlineOf, symbolPose } from './project'
+import { railingColumns, railingPosts } from './railing'
 import { pilasterFeet } from './surround'
 import { WORKTOPS } from './symbols'
 import type { Worktop } from './symbols'
-import type { Floor, Point, Room, Skirting, SkirtingStyle, Surface } from './types'
+import type { Floor, PlanSymbol, Point, Room, Skirting, SkirtingStyle, Surface } from './types'
 import { usualFloor } from './usualFloor'
-import { cutsFor, roomFaces, wallOpenings } from './walls'
+import { columnWall, cutsFor, roomFaces, wallOpenings } from './walls'
 import type { Opening } from './walls'
 
 export const SKIRTINGS: Record<SkirtingStyle, { name: string; hint: string }> = {
@@ -109,9 +109,15 @@ const coveredBy = (floor: Floor) => {
       .map(([s1, s2]) => ({ s1, s2 }))
 }
 
-/** The stretches of the building's wall that a balcony's own things stand against: its railing's posts, and the pilasters round its doors and windows. */
+/** The stretches of the building's wall that a balcony's own things stand against: its railing's posts, or the columns it ends at, those in the wall, and the pilasters round its doors and windows. */
 const stoodOn = (floor: Floor, room: Room) => {
-  const feet = [...railingPosts(room, floor.rooms), ...pilasterFeet(floor, room).map((p) => [p.a, p.b])]
+  const inWall = floor.symbols.filter((s) => s.type === 'wall-post' && columnWall(s, floor.rooms)?.room.id === room.id)
+  const feet = [
+    ...railingPosts(room, floor),
+    ...railingColumns(room, floor).filter((c) => c.sym.type !== 'wall-post').map((c) => c.outline),
+    ...inWall.map((s) => outlineOf(s, floor.rooms)),
+    ...pilasterFeet(floor, room).map((p) => [p.a, p.b]),
+  ]
   return (a: Point, dir: Point, inward: Point) =>
     feet.flatMap((ring) => {
       const off = ring.map((p) => dot(sub(p, a), inward))
@@ -156,6 +162,56 @@ export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wal
     piece(cur, f.s2)
   }
   return out
+}
+
+/** A stretch of it round a column: `len` along `dir` from `at`, left to right as it's looked at, from `out` in front of it. `u0`: how far round the column it starts. */
+export interface ColumnFoot {
+  at: Point
+  dir: Point
+  out: Point
+  len: number
+  u0: number
+  /** Whether it turns on round the column at its start, and at its end. */
+  round: [boolean, boolean]
+}
+
+/**
+ * The skirting round a column in a wall, if the wall it's on has any: along its left side, its front and its right side. On a
+ * balcony, only over the balcony's floor: one at the end of its railing is partly in line with that, and looks out past it.
+ */
+export function columnFeet(sym: PlanSymbol, floor: Floor): { room: Room; feet: ColumnFoot[] } | null {
+  const pose = symbolPose(sym, floor.rooms)
+  const on = columnWall(sym, floor.rooms, pose)
+  if (!on || startsAtFloor(wallSurfaceAt(on.room, on.edge))) return null
+  const r = (pose.rotation * Math.PI) / 180
+  const x = { x: Math.cos(r), y: Math.sin(r) }
+  const out = { x: -Math.sin(r), y: Math.cos(r) }
+  const [w, d] = [sym.width, sym.depth]
+  const spot = (i: number, j: number) => add(add(pose, mul(x, (i * w) / 2)), mul(out, (j * d) / 2))
+  const feet: ColumnFoot[] = [
+    { at: spot(-1, -1), dir: out, out: mul(x, -1), len: d, u0: 0, round: [false, true] },
+    { at: spot(-1, 1), dir: x, out, len: w, u0: d, round: [true, true] },
+    { at: spot(1, 1), dir: mul(out, -1), out: x, len: d, u0: d + w, round: [true, false] },
+  ]
+  if (!isOutdoor(on.room)) return { room: on.room, feet }
+  const pts = on.room.points
+  const inside = ({ at, dir, out, len, u0, round }: ColumnFoot): ColumnFoot[] => {
+    const a = add(at, mul(out, 0.5))
+    const cuts = pts.flatMap((p, i) => {
+      const v = sub(pts[(i + 1) % pts.length], p)
+      const den = dir.x * v.y - dir.y * v.x
+      if (Math.abs(den) < 1e-6) return []
+      const s = ((p.x - a.x) * v.y - (p.y - a.y) * v.x) / den
+      return s > 0.1 && s < len - 0.1 ? [s] : []
+    })
+    const ends = [0, ...cuts.sort((p, q) => p - q), len]
+    return ends.slice(1).flatMap((s2, i) => {
+      const s1 = ends[i]
+      if (!pointInPolygon(add(a, mul(dir, (s1 + s2) / 2)), pts)) return []
+      return [{ at: add(at, mul(dir, s1)), dir, out, len: s2 - s1, u0: u0 + s1, round: [round[0] && !i, round[1] && s2 === len] as [boolean, boolean] }]
+    })
+  }
+  return { room: on.room, feet: feet.flatMap(inside) }
 }
 
 /** Whether a stretch, looked at from the room, runs left to right from `a` to `b`. */

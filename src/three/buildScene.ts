@@ -13,7 +13,7 @@ import { FITTED, fittedBuilt } from '@/model/fitted'
 import { fittedLeds, fittedMade, fittedModel } from './fitted'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
-import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
+import { columnFeet, leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
 import { surroundBuilt } from '@/model/surround'
 import { doorwaySides, hasThreshold, oneFloor, thresholdOf } from '@/model/thresholds'
 import { skirtingMeshes, thresholdMeshes } from './trim'
@@ -23,8 +23,8 @@ import { doorCasing, doorFit, doorSlats, HIDDEN_LEAF, panelOver, SLAT_BACKING, s
 import type { SlatSize } from '@/model/doors'
 import type { PlanTheme } from '@/model/theme'
 import type { Floor, PlanSymbol, Point, Project, Room, Selection, Surface, WallSurface } from '@/model/types'
-import { startsAtFloor, WALL_WHITE, wallBands, wallSurfaceAt } from '@/model/finishes'
-import { aroundCuts, cutsFor, nicheDepth, wallBehind, wallOpenings, wallPatches } from '@/model/walls'
+import { WALL_WHITE, wallBands, wallSurfaceAt } from '@/model/finishes'
+import { aroundCuts, columnBack, columnWall, cutsFor, nicheDepth, wallBehind, wallOpenings, wallPatches } from '@/model/walls'
 import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
@@ -345,7 +345,7 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
     const hl = picked.has(room.id)
     const pick: PickInfo = { floorId: floor.id, kind: 'room', id: room.id }
     if (isOutdoor(room)) {
-      const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base, floor.rooms)
+      const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base, floor)
       const covered = isCovered(room)
       const middle = middleOf(room, floor, base)
       railing.traverse((o) => {
@@ -667,20 +667,11 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
     const posts = new Map<string, Foot[]>()
     for (const sym of floor.symbols) {
       if (sym.type !== 'wall-post') continue
-      const pose = symbolPose(sym, floor.rooms)
-      const at = wallBehind(pose, sym.depth, floor.rooms)
-      if (!at || startsAtFloor(wallSurfaceAt(at.room, at.edge))) continue
-      const r = (pose.rotation * Math.PI) / 180
-      const x = new THREE.Vector3(Math.cos(r), 0, Math.sin(r))
-      const out = new THREE.Vector3(-Math.sin(r), 0, Math.cos(r))
-      const o = new THREE.Vector3(pose.x, floorBase, pose.y)
-      const spot = (dx: number, dz: number) => o.clone().addScaledVector(x, dx).addScaledVector(out, dz)
-      const [w, d] = [sym.width / 2, sym.depth / 2]
-      posts.set(at.room.id, [
-        ...(posts.get(at.room.id) ?? []),
-        { at: spot(-w, -d), out: x.clone().negate(), len: sym.depth, u0: 0, round: [false, true] },
-        { at: spot(-w, d), out, len: sym.width, u0: sym.depth, round: [true, true] },
-        { at: spot(w, d), out: x, len: sym.depth, u0: sym.depth + sym.width, round: [true, false] },
+      const on = columnFeet(sym, floor)
+      if (!on) continue
+      posts.set(on.room.id, [
+        ...(posts.get(on.room.id) ?? []),
+        ...on.feet.map((f): Foot => ({ at: new THREE.Vector3(f.at.x, floorBase, f.at.y), out: new THREE.Vector3(f.out.x, 0, f.out.y), len: f.len, u0: f.u0, round: f.round })),
       ])
     }
     const openings = wallOpenings(floor)
@@ -820,7 +811,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       // and front, the finish carrying on round it as laid on the developed wall (tiles on round its corners, and its
       // own in a layout of several). Its skirting's its room's (see above).
       if (sym.type === 'wall-post') {
-        const at = wallBehind(pose, sym.depth, floor.rooms)
+        const at = columnWall(sym, floor.rooms, pose)
         const s = at && wallSurfaceAt(at.room, at.edge)
         if (s && at) {
           const w = sym.width
@@ -830,10 +821,13 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
           const dev = col ? columnFaces(cols, col) : { left: [0, d], front: [d, d + w], right: [d + w, 2 * d + w] }
           // (Outside, they meet at its corners, or the plaster under them shows as a white line in the sun.)
           const c = isOutdoor(at.room) ? 0.3 : 0
+          // Its back too, where that's past the end of the building (the rest of it's in the wall).
+          const b = c && columnBack(sym, floor.rooms, pose) ? c : 0
           const faces = [
-            { o: v3(-w / 2 - 0.3, 0, -d / 2), n: v3(-1, 0, 0), len: d + c, u0: dev.left[0] },
+            { o: v3(-w / 2 - 0.3, 0, -d / 2 - b), n: v3(-1, 0, 0), len: d + c + b, u0: dev.left[0] - b },
             { o: v3(-w / 2 - c, 0, d / 2 + 0.3), n: v3(0, 0, 1), len: w + 2 * c, u0: dev.front[0] - c },
-            { o: v3(w / 2 + 0.3, 0, d / 2 + c), n: v3(1, 0, 0), len: d + c, u0: dev.right[0] - c },
+            { o: v3(w / 2 + 0.3, 0, d / 2 + c), n: v3(1, 0, 0), len: d + c + b, u0: dev.right[0] - c },
+            ...(b ? [{ o: v3(w / 2 + c, 0, -d / 2 - b), n: v3(0, 0, -1), len: w + 2 * c, u0: dev.right[1] - c }] : []),
           ]
           for (const band of wallBands(s, floor.height)) {
             // The same material as its wall's, so the tiles line up with the wall's.
