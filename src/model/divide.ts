@@ -6,6 +6,8 @@
 import polygonClipping from 'polygon-clipping'
 import { add, crossesItself, dist, dot, inwardNormal, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
 import { isOpen, isOutdoor, symbolPose } from './project'
+import { floorsThrough } from './thresholds'
+import { hasMix } from './tiles'
 import type { Floor, Point, Room } from './types'
 
 const cross = (a: Point, b: Point) => a.x * b.y - a.y * b.x
@@ -63,11 +65,62 @@ export function connectedRooms(room: Room, rooms: Room[]): Room[] {
   return [...seen.values()]
 }
 
-/** Where a room's floor pattern starts: the corner of the whole space it's part of, so tiles run on across. */
-export function floorOrigin(room: Room, rooms: Room[]): Point {
-  const all = room.openEdges?.length ? connectedRooms(room, rooms) : [room]
-  const pts = all.flatMap((r) => r.points)
+/** The corner of the space these rooms make. */
+function cornerOf(rooms: Room[]): Point {
+  const pts = rooms.flatMap((r) => r.points)
   return { x: Math.min(...pts.map((p) => p.x)), y: Math.min(...pts.map((p) => p.y)) }
+}
+
+/** Where a room's floor starts by itself, whatever's through its doors: its corner, or the corner of all it's open to. */
+const ownOrigin = (room: Room, rooms: Room[]) => cornerOf(room.openEdges?.length ? connectedRooms(room, rooms) : [room])
+
+/** Where the layout starts that a room's tiles were placed on one by one. */
+const placedFrom = (room: Room, rooms: Room[]) => add(ownOrigin(room, rooms), room.floor?.from ?? { x: 0, y: 0 })
+
+/**
+ * Where each room's floor pattern starts, by its id: the corner of the whole space its floor runs on through, so tiles
+ * run on across. That's the rooms it's open to, and those through a doorway with the same floor and nothing over the joint
+ * (see floorsThrough), and so on from each of them. Tiles placed one by one stay where they are, and the floors that run
+ * on from them go by them.
+ */
+export function floorOrigins(floor: Floor): Map<string, Point> {
+  const { rooms } = floor
+  const next = new Map<string, string[]>(rooms.map((r) => [r.id, []]))
+  const link = (a: string, b: string) => {
+    next.get(a)?.push(b)
+    next.get(b)?.push(a)
+  }
+  for (const r of rooms) for (const n of openNeighbors(r, rooms)) link(r.id, n.room.id)
+  for (const [a, b] of floorsThrough(floor)) link(a, b)
+
+  const out = new Map<string, Point>()
+  for (const room of rooms) {
+    if (out.has(room.id)) continue
+    const ids = new Set([room.id])
+    for (const id of ids) for (const n of next.get(id) ?? []) ids.add(n)
+    const space = rooms.filter((r) => ids.has(r.id))
+    const placed = space.find((r) => hasMix(r.floor))
+    const start = placed ? placedFrom(placed, rooms) : cornerOf(space)
+    for (const r of space) out.set(r.id, hasMix(r.floor) ? placedFrom(r, rooms) : start)
+  }
+  return out
+}
+
+/** Where one room's floor pattern starts (see floorOrigins). */
+export const floorOrigin = (room: Room, floor: Floor): Point => floorOrigins(floor).get(room.id) ?? ownOrigin(room, floor.rooms)
+
+/**
+ * Changes which tiles are placed where on a room's floor (`change`), with its layout staying where it is: once some are
+ * placed it no longer goes by the rooms through its doors.
+ */
+export function placeTiles(room: Room, floor: Floor, change: () => void) {
+  const start = floorOrigin(room, floor)
+  change()
+  if (!room.floor) return
+  delete room.floor.from
+  if (!hasMix(room.floor)) return
+  const from = sub(start, ownOrigin(room, floor.rooms))
+  if (Math.hypot(from.x, from.y) > 0.01) room.floor.from = from
 }
 
 /** The outline with `p` made a corner of it (if it's on it), and which corner it is. */

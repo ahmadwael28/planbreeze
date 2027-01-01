@@ -224,7 +224,7 @@ export function measured(p: Project, floor: Floor, room?: Room): string {
   list('Panelling', panelTotals(mine).map((s) => `${s.look ?? 'boards'} in ${s.stuff}: ${m2(s.area)}`))
   if (!room) {
     list('Skirting', skirtingTotals(floor).map((s) => `${s.look.of}, ${s.look.height} cm high: ${(s.length / 100).toFixed(1)} m`))
-    list('Metal strips in doorways', stripTotals(floor).map((s) => `${s.metal.id}: ${(s.length / 100).toFixed(1)} m in ${s.count}`))
+    list('Metal strips in doorways', stripTotals(floor).map((s) => `${s.metal.id}, ${s.kind === 'cover' ? `over the tiles, ${s.wide} cm wide` : 'between the tiles'}: ${(s.length / 100).toFixed(1)} m in ${s.count}`))
   }
   lines.push('(Exact, with nothing added for waste.)')
   return lines.join('\n')

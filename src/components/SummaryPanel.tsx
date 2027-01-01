@@ -12,7 +12,7 @@ import { SYMBOL_MAP } from '@/model/symbols'
 import { spotCounts, spotLine } from './SpotProps'
 import { isCovered } from '@/model/project'
 import { finishTotals, panelTotals, roomSurfaces, skirtingTotals, stoneTotals, stripTotals } from '@/model/takeoff'
-import { formatArea, formatLength } from '@/model/units'
+import { formatArea, formatLength, formatSmall } from '@/model/units'
 import { useEditor, useFloor } from '@/store/editor'
 import { SKIRTINGS } from '@/model/skirting'
 import { THRESHOLDS } from '@/model/thresholds'
@@ -299,10 +299,10 @@ export function SummaryPanel() {
             <Table>
               <TableBody>
                 {strips.map((s) => (
-                  <TableRow key={`${s.kind}|${s.metal.id}`}>
+                  <TableRow key={`${s.kind}|${s.metal.id}|${s.wide}`}>
                     <TableCell className="whitespace-normal">
                       <div>{t(s.metal.name)}</div>
-                      <div className="text-xs text-muted-foreground">{t(THRESHOLDS[s.kind].name)}</div>
+                      <div className="text-xs text-muted-foreground">{[t(THRESHOLDS[s.kind].name), s.kind === 'cover' && formatSmall(s.wide, units)].filter(Boolean).join(' · ')}</div>
                     </TableCell>
                     <TableCell className="text-end align-top tabular-nums">
                       {formatLength(s.length, units)}

@@ -7,7 +7,7 @@
 - walls up to the ceiling, less openings, plus columns, niches, reveals and boxes;
 - ceilings, with gypsum levels, bulkhead sides, coves, pockets, gaps, boxes and beams;
 - stair openings (`stairOpenings`: stairs that reach the floor above), off the ceiling below and the floor above, with the gypsum faces round them; `takeoff(floor, below, above)` needs the floors round it;
-- the floor in doorways (`doorwayFloor`, `model/thresholds.ts`): each side's room's own up to the middle of the wall, or a slab of stone across it; metal strips over the joint are `stripTotals`;
+- the floor in doorways (`doorwayFloor`, `model/thresholds.ts`): each side's room's own up to the middle of the wall, or a slab of stone across it; metal strips over the joint are `stripTotals`, each metal, kind and width by itself;
 - skirting (`skirting`, `skirtingTotals`), from the same stretches the 3D view builds (`skirtingRuns` in `model/skirting.ts`). It's usually in its floor's own finish, whatever that is, but round a carpet (`skirtingOf`): tiles as strips, planks as boards 2.4 m long (`SKIRTING_BOARD`), so a new floor finish needs to look right as skirting too;
 - stone (place `'stone'`): worktops, vanity and bench tops, door thresholds, niche sills, and the shelves on toilet boxes and half walls. Each piece is counted in its stone (a `WORKTOPS` id, or `SHELF_STONE`), with its front-edge length.
 
@@ -71,6 +71,13 @@ What can be chosen about a sink, a stove, a fridge or a base unit is worked out 
 - **A unit with nothing chosen is built exactly as before.** `three/kitchen.test.ts` has their measures: a change to one on purpose changes those.
 - **A sink's hole in the worktop is one opening** however many bowls it has, so the stone's the same.
 - **A pull-out opens in 3D as a washer cabinet's doors do** (`userData.door` with `slideZ`), so `counter` has `opens`; whether one does is `opensAt` in `Viewer3D.tsx`.
+
+## Floors through doorways: one layout
+
+Where a floor's pattern starts is `floorOrigins` (`model/divide.ts`), for the plan, the 3D view, the doorways and the tile layout dialog alike. Never work it out from a room's own corner.
+- **The same floor runs on** through open edges and through each doorway with nothing over the joint (threshold `floor`) and the same floor on both sides (`oneFloor` in `model/thresholds.ts`): all those rooms start at one corner. The joint's line is drawn only between two floors. `connectedRooms` is open edges only: moving rooms and the lights go by it.
+- **Tiles placed one by one never move.** Change `cells` through `placeTiles`: where the layout ran on from another room, it notes where it starts (`from`), as it goes by itself from then on.
+- **A metal strip's size** comes from `stripOf`, its widths from `COVERS`; the usual one's left out (`coverWide`).
 
 ## Lengths and room shapes
 

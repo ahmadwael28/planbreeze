@@ -48,7 +48,7 @@ import type { ResolvedPose } from './project'
 import { leftToRight, skirtingOf, skirtingRuns } from './skirting'
 import type { SkirtingLook } from './skirting'
 import { alcoveOpenings, CEILING_AC, hasWorktop, partitionTop, stoneSill, styleOf, SYMBOL_MAP, SYMBOLS, tankBoxDepth, vanitySinks, worktopOf } from './symbols'
-import { doorwayDepth, doorwaySides, hasThreshold, thresholdOf, thresholdStone } from './thresholds'
+import { doorwayDepth, doorwaySides, hasThreshold, stripOf, thresholdOf, thresholdStone } from './thresholds'
 import { vanityBasin } from './vanity'
 import { doorFit, doorSlats, doorStuff, HIDDEN_LEAF, hiddenLeaf, panelOver, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
 import { bedsideOf } from './bedside'
@@ -1023,18 +1023,30 @@ export function skirtingTotals(floor: Floor): { look: SkirtingLook; length: numb
   return [...out.values()].sort((a, b) => b.length - a.length)
 }
 
-/** The metal strips where floors meet in doorways: how long each metal of each kind is over the floor (cm), and how many there are. */
-export function stripTotals(floor: Floor): { kind: 'strip' | 'cover'; metal: Metal; length: number; count: number }[] {
-  const out = new Map<string, { kind: 'strip' | 'cover'; metal: Metal; length: number; count: number }>()
+/** One sort of metal strip to buy: its kind, its metal, how wide it is, how long it all is (cm), and how many there are. */
+export interface StripTotal {
+  kind: 'strip' | 'cover'
+  metal: Metal
+  wide: number
+  length: number
+  count: number
+}
+
+/** The metal strips where floors meet in doorways: each metal of each kind and width, over the floor. */
+export function stripTotals(floor: Floor): StripTotal[] {
+  const out = new Map<string, StripTotal>()
   for (const sym of floor.symbols) {
     if (!hasThreshold(sym) || !doorwaySides(sym, floor).length) continue
-    const { kind, metal } = thresholdOf(sym, floor)
+    const th = thresholdOf(sym, floor)
+    const { kind } = th
     if (kind !== 'strip' && kind !== 'cover') continue
-    const m = metalOf(metal)
-    const e = out.get(`${kind}|${m.id}`) ?? { kind, metal: m, length: 0, count: 0 }
+    const metal = metalOf(th.metal)
+    const { wide } = stripOf(th)
+    const key = `${kind}|${metal.id}|${wide}`
+    const e = out.get(key) ?? { kind, metal, wide, length: 0, count: 0 }
     e.length += sym.width
     e.count++
-    out.set(`${kind}|${m.id}`, e)
+    out.set(key, e)
   }
   return [...out.values()].sort((a, b) => b.length - a.length)
 }

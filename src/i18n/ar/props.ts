@@ -670,6 +670,8 @@ export default {
   'A slim profile set in the joint, level with the tiles: only its edge shows.': 'قطاع رفيع مثبت تحت البلاط في الفاصل وبمستواه: لا يظهر منه إلا حافته.',
   'Metal strip over the tiles': 'شريط معدني فوق البلاط',
   'A flat bar fixed over the joint, on top of both floors: it hides cut edges, and can go on after the tiles.': 'شريط مسطح يُثبت فوق الفاصل على الأرضيتين: يخفي حواف القص، ويمكن تركيبه بعد البلاط.',
+  'A flat T profile: its leg goes down into the joint, and its top is about 1 mm thick.': 'قطاع مسطح على شكل حرف T: ساقه داخل الفاصل، وسُمك سطحه حوالي 1 مم.',
+  'A wide bar, 4 mm thick.': 'شريط عريض بسُمك 4 مم.',
   'Its top': 'سطحها',
   'Level with the floors': 'بمستوى الأرضيات',
   'Standing up': 'بارزة',

@@ -26,7 +26,8 @@ import { SPOT_INSIDES, SPOT_KINDS, remade } from '@/model/spots'
 import type { SpotChange, SpotKind } from '@/model/spots'
 import { CABINETS, givesLight, hasWorktop, STYLES, SYMBOL_MAP, tvSize, WORKTOPS } from '@/model/symbols'
 import type { FrameColor } from '@/model/symbols'
-import type { PlanSymbol, TrackModule } from '@/model/types'
+import type { PlanSymbol, Threshold, TrackModule } from '@/model/types'
+import { coverWide } from '@/model/thresholds'
 import { chooseBasin } from '@/model/vanity'
 import { Trouble } from './where'
 
@@ -210,8 +211,12 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
   },
   threshold: {
     of: (t) => t.startsWith('door') || t === 'opening',
-    says: 'the floor in the doorway: the two floors meeting, a slab of stone (`top`), or a metal strip',
-    shape: z.object({ kind: oneOf('floor', 'slab', 'strip', 'cover'), top: idOf(WORKTOPS).optional(), raise: cm(0, 10).optional(), metal: metal.optional() }),
+    says: 'the floor in the doorway: the two floors meeting ("floor": the same tiles run on through it as one layout), a slab of stone (`top`), or a metal strip: between the tiles ("strip"), or over them ("cover", `width` cm wide: 1.4 or 2.5 is a flat T profile, 4 a bar, the usual)',
+    shape: z.object({ kind: oneOf('floor', 'slab', 'strip', 'cover'), top: idOf(WORKTOPS).optional(), raise: cm(0, 10).optional(), metal: metal.optional(), width: z.union([z.literal(1.4), z.literal(2.5), z.literal(4)]).optional() }),
+    set: (s, v: Threshold) => {
+      if (v.width && v.kind !== 'cover') throw new Trouble('threshold.width: only a strip over the tiles ("cover") comes in widths')
+      s.threshold = coverWide(v, v.width)
+    },
   },
   leaves: { of: ['door-barn', 'door-pocket'], says: 'two leaves, parting', shape: z.literal(2) },
   fan: {

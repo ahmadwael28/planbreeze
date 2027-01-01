@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 import { finishOf, wallSurfaceAt } from '@/model/finishes'
 import type { Place } from '@/model/finishes'
 import { bbox, dist, polygonPath } from '@/model/geometry'
-import { floorOrigin } from '@/model/divide'
+import { floorOrigin, placeTiles } from '@/model/divide'
 import { uid } from '@/model/project'
 import { borderCells, cellAt, cellCenter, cellKey, cellRect, cellsOn, checker, cutPieces, parseKey, randomMix, tileGrid, tileIndex, tileStyle, toGrid } from '@/model/tiles'
 import type { Cell, CutSide, Span, TileGrid } from '@/model/tiles'
@@ -48,7 +48,7 @@ function surfaceFor(target: Target, rooms: Room[], floorHeight: number, floor: R
   if (!room) return null
   if (target.edge === undefined) {
     if (!room.floor) return null
-    const o = floorOrigin(room, rooms)
+    const o = floorOrigin(room, floor)
     const pts = room.points.map((p) => ({ x: p.x - o.x, y: p.y - o.y }))
     return { room, place: 'floor', surface: room.floor, areas: [pts], frame: pts }
   }
@@ -104,26 +104,27 @@ function editSurface(target: Target, recipe: (s: Surface, d: Project) => void) {
   useEditor.getState().commit((d) => {
     const r = draftFloor(d).rooms.find((x) => x.id === target.roomId)
     if (!r) return
-    let s: Surface | undefined
-    if (target.edge === undefined) s = r.floor
-    else {
-      if (!r.wallFinishes?.[target.edge]) {
-        if (!r.walls) return
-        const list = r.points.map((_, k) => r.wallFinishes?.[k] ?? null)
-        list[target.edge] = JSON.parse(JSON.stringify(r.walls))
-        r.wallFinishes = list
+    const change = (s: Surface) => {
+      recipe(s, d)
+      // Only what's other than the surface's own tile.
+      if (s.cells) {
+        const n = s.mix?.length ?? 0
+        for (const [k, v] of Object.entries(s.cells)) if (!(v > 0 && v <= n)) delete s.cells[k]
+        if (!Object.keys(s.cells).length) delete s.cells
       }
-      s = r.wallFinishes![target.edge]!
+      if (s.mix && !s.mix.length) delete s.mix
     }
-    if (!s) return
-    recipe(s, d)
-    // Only what's other than the surface's own tile.
-    if (s.cells) {
-      const n = s.mix?.length ?? 0
-      for (const [k, v] of Object.entries(s.cells)) if (!(v > 0 && v <= n)) delete s.cells[k]
-      if (!Object.keys(s.cells).length) delete s.cells
+    if (target.edge === undefined) {
+      if (r.floor) placeTiles(r, draftFloor(d), () => change(r.floor!))
+      return
     }
-    if (s.mix && !s.mix.length) delete s.mix
+    if (!r.wallFinishes?.[target.edge]) {
+      if (!r.walls) return
+      const list = r.points.map((_, k) => r.wallFinishes?.[k] ?? null)
+      list[target.edge] = JSON.parse(JSON.stringify(r.walls))
+      r.wallFinishes = list
+    }
+    change(r.wallFinishes![target.edge]!)
   })
 }
 

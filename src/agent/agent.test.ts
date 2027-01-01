@@ -294,6 +294,17 @@ describe('furniture', () => {
     await expect(ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'square' } } }] })).rejects.toThrow('it has no fan')
   })
 
+  it('is a door with a metal strip over the joint, as wide as it’s asked for', async () => {
+    await ask('place_items', { items: [{ type: 'door', options: { threshold: { kind: 'cover', metal: 'brass', width: 1.4 } }, place: { between: ['Living', 'Bedroom'] } }] })
+    const { id } = of('door')[0]
+    expect(of('door')[0].threshold).toEqual({ kind: 'cover', metal: 'brass', width: 1.4 })
+    expect(await ask('measure', {})).toContain('brass, over the tiles, 1.4 cm wide: 0.9 m in 1')
+    // As usual, it's left out; and the other kinds have none.
+    await ask('edit_items', { changes: [{ id, options: { threshold: { kind: 'cover', metal: 'brass', width: 4 } } }] })
+    expect(of('door')[0].threshold).toStrictEqual({ kind: 'cover', metal: 'brass' })
+    await expect(ask('edit_items', { changes: [{ id, options: { threshold: { kind: 'strip', width: 2.5 } } }] })).rejects.toThrow('only a strip over the tiles')
+  })
+
   it('with a wrong option isn’t placed, and why is said', async () => {
     await expect(ask('place_items', { items: [{ type: 'sofa', options: { doors: 'sliding' }, place: { room: 'Living' } }] })).rejects.toThrow('sofa has no option "doors"')
     await expect(ask('place_items', { items: [{ type: 'toilet', options: { mount: 'ceiling' }, place: { room: 'Bath' } }] })).rejects.toThrow('"floor" | "wall" | "back"')

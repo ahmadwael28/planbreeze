@@ -52,6 +52,12 @@ export interface TileMix {
 
 export interface RoomFloor extends Surface {
   finish: FloorFinish
+  /**
+   * With tiles placed one by one (`cells`): where their layout starts, from the corner it would start at by itself. Left
+   * out if that's where it does: there's one where they were placed on a layout running on from another room (see
+   * placeTiles in model/divide), so they stay where they were put.
+   */
+  from?: Point
 }
 
 export interface WallSurface extends Surface {
@@ -340,6 +346,8 @@ export interface Threshold {
   raise?: number
   /** A strip: which metal (see METALS). */
   metal?: string
+  /** One over the tiles: how wide it is (cm), if not 4 (see COVERS in model/thresholds). */
+  width?: 1.4 | 2.5
 }
 
 export type OutdoorKind = 'balcony' | 'terrace'

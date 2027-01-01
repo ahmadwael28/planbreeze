@@ -242,6 +242,19 @@ describe('takeoff', () => {
       ])
     })
 
+    it('counts each width of the strips over the tiles by itself', () => {
+      // Two doors of 90 and 80 with one 1.4 wide, one of 70 with one 2.5 wide and one of 60 with the usual: all of steel.
+      const f = joined({ threshold: { kind: 'cover', width: 1.4 } })
+      f.symbols.push({ ...onWall('door', f.rooms[0], 0, 150), width: 80, height: 210, threshold: { kind: 'cover', metal: 'steel', width: 1.4 } })
+      f.symbols.push({ ...onWall('door', f.rooms[1], 0, 150), width: 70, height: 210, threshold: { kind: 'cover', width: 2.5 } })
+      f.symbols.push({ ...onWall('door', f.rooms[1], 2, 150), width: 60, height: 210, threshold: { kind: 'cover' } })
+      expect(stripTotals(f).map((s) => [s.kind, s.metal.id, s.wide, s.length, s.count])).toEqual([
+        ['cover', 'steel', 1.4, 170, 2],
+        ['cover', 'steel', 2.5, 70, 1],
+        ['cover', 'steel', 4, 60, 1],
+      ])
+    })
+
     it('has none under a window', () => {
       const f = floorOf(rectPoints(0, 0, 300, 200))
       f.symbols.push(onWall('window', f.rooms[0], 0, 150))

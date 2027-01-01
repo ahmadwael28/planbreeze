@@ -20,7 +20,7 @@ import { aroundColumns, developed, wallColumns } from '@/model/developed'
 import { cellRect, hasMix, parseKey, tileGrid, tileIndex, tileStyle } from '@/model/tiles'
 import { ceilingLight, ceilingRoom, ceilingZones, coveRuns, lightHex, nearestOnStrip, onCeilingJoin, pocketWidth, SHADOW_GAP, WIRE_COLORS } from '@/model/lighting'
 import { dimensionPoints, isOpen, isOutdoor, railingRuns, roomOuter, symbolPose } from '@/model/project'
-import { floorOrigin } from '@/model/divide'
+import { floorOrigins } from '@/model/divide'
 import { FITTED, fittedBuilt } from '@/model/fitted'
 import type { Fitted } from '@/model/fitted'
 import { PANEL, panelBuilt, seated } from '@/model/panelling'
@@ -29,7 +29,7 @@ import { bottomUp, flueRun } from '@/model/stacking'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { shortSwitchLabel, switchRoom } from '@/model/switches'
 import { metalOf } from '@/model/metals'
-import { hasThreshold, STRIPS, thresholdOf, thresholdStone } from '@/model/thresholds'
+import { hasThreshold, stripOf, thresholdOf, thresholdStone } from '@/model/thresholds'
 import type { PlanTheme } from '@/model/theme'
 import { formatArea, formatLength } from '@/model/units'
 import type { Dimension, Floor, PlanLayer, PlanSymbol, Point, ProjectImage, Room, Units } from '@/model/types'
@@ -410,7 +410,7 @@ function Thresholds({ floor, theme, fade }: { floor: Floor; theme: PlanTheme; fa
             {th.kind === 'slab' ? (
               <rect x={-w / 2} y={-deep / 2} width={w} height={deep} fill={thresholdStone(th).color} fillOpacity={0.55} stroke={theme.ink} strokeOpacity={0.5} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
             ) : (
-              <line x1={-w / 2} y1={0} x2={w / 2} y2={0} stroke={metalOf(th.metal).hex} strokeWidth={STRIPS[th.kind].wide} />
+              <line x1={-w / 2} y1={0} x2={w / 2} y2={0} stroke={metalOf(th.metal).hex} strokeWidth={stripOf(th).wide} />
             )}
           </g>
         )
@@ -787,6 +787,7 @@ export function PlanLayers({
   // (What hangs on a wall with panelling on it, on its face.)
   const floor = seated(planned)
   const lighting = layer === 'lighting'
+  const origins = lighting || forPrint ? null : floorOrigins(floor)
   const fadedSet = new Set(faded)
   const fade = (s: PlanSymbol) => fadedSet.has(SYMBOL_MAP.get(s.type)?.category ?? '')
   const isFixture = (s: PlanSymbol) => !!SYMBOL_MAP.get(s.type)?.fixture
@@ -813,7 +814,7 @@ export function PlanLayers({
             fillOpacity={lighting ? 0.55 : 1}
           />
         ))}
-        {!lighting && !forPrint && floor.rooms.map((r) => <FloorFinish key={r.id} room={r} origin={floorOrigin(r, floor.rooms)} theme={theme} scale={scale} images={images} />)}
+        {origins && floor.rooms.map((r) => <FloorFinish key={r.id} room={r} origin={origins.get(r.id)!} theme={theme} scale={scale} images={images} />)}
         {!lighting && floor.rooms.map((r) => <WallFinishes key={r.id} room={r} floor={floor} theme={theme} images={images} />)}
         {!lighting && <DoorSlatStrips floor={floor} theme={theme} />}
       </g>

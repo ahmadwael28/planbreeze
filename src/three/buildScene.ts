@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { add, cutOut, dist, dot, inwardNormal, labelPoint, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from '@/model/geometry'
 import { isSelected } from '@/model/items'
 import { houseRuns, isCovered, isOpen, isOutdoor, railingRuns, roomOuter, SLAB, stairOpenings, symbolPose, wallEnds } from '@/model/project'
-import { floorOrigin } from '@/model/divide'
+import { floorOrigins } from '@/model/divide'
 import { CEILING_AC, NICHES, partitionTop, styleOf, SYMBOL_MAP } from '@/model/symbols'
 import { heaterHung, upperCabinets, vanityCeiling } from '@/model/stacking'
 import { bedAsBuilt } from '@/model/bedside'
@@ -14,7 +14,7 @@ import { fittedLeds, fittedMade, fittedModel } from './fitted'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
-import { doorwaySides, hasThreshold, thresholdOf } from '@/model/thresholds'
+import { doorwaySides, hasThreshold, oneFloor, thresholdOf } from '@/model/thresholds'
 import { skirtingMeshes, thresholdMeshes } from './trim'
 import type { Foot } from './trim'
 import { HEATER } from '@/model/heater'
@@ -595,6 +595,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
     }
     // (Each room's floor, for the doorways it runs on into.)
     const floorMats = new Map<string, THREE.Material>()
+    const origins = floorOrigins(floor)
     for (const room of floor.rooms) {
       if (room.points.length < 3) continue
       // Facing up: the outline mirrored (plan y runs down the screen, three.js z toward the viewer), laid flat. Its
@@ -610,8 +611,8 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
       geo.translate(0, floorBase + 0.3, 0)
       // Its finish (tiles, planks…), or what's usual there.
       const mat = room.floor
-        ? floorMaterial(room, photoOf(room.floor), floorOrigin(room, floor.rooms), photos)
-        : floorMaterial({ ...room, floor: usualFloor(room, floor) }, undefined, floorOrigin(room, floor.rooms))
+        ? floorMaterial(room, photoOf(room.floor), origins.get(room.id), photos)
+        : floorMaterial({ ...room, floor: usualFloor(room, floor) }, undefined, origins.get(room.id))
       floorMats.set(room.id, mat)
       const top = mesh(geo, mat, { floorId: floor.id, kind: 'room', id: room.id })
       top.userData.floorOf = room.id
@@ -762,7 +763,7 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
         const r = (pose.rotation * Math.PI) / 180
         const [mine, theirs] = [sides[0]?.reach ?? 0, sides[1]?.reach ?? 0]
         const shutAt = Math.max(-theirs, Math.min(mine, ((obj.userData.shutAt as number | undefined) ?? 0) * (sym.flipY ? -1 : 1)))
-        const joins = sides[0]?.floorOf !== sides[1]?.floorOf
+        const joins = sides.length > 1 && !oneFloor(sides[0].floorOf, sides[1].floorOf, floor)
         for (const { face, room, floorOf, reach } of sides) {
           const deep = reach - shutAt * face
           const floorMat = floorMats.get(floorOf.id)

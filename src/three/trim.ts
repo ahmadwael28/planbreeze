@@ -7,7 +7,7 @@ import type { Metal } from '@/model/metals'
 import { metalOf } from '@/model/metals'
 import { SHADOW_LINE, SKIRTING_THICK } from '@/model/skirting'
 import type { SkirtingLook } from '@/model/skirting'
-import { STRIPS, thresholdStone } from '@/model/thresholds'
+import { stripOf, thresholdStone } from '@/model/thresholds'
 import type { Surface, Threshold } from '@/model/types'
 import type { Materials } from './furniture'
 import { worktopMaterial } from './worktops'
@@ -133,7 +133,7 @@ export interface HalfWay {
   deep: number
   /** The floor that goes on into it. */
   floor: THREE.Material
-  /** Its floor's another one than the other half's: there's a joint to be seen between them. */
+  /** Its floor's another one than the other half's (see oneFloor): there's a joint to be seen between them. */
   joins: boolean
 }
 
@@ -168,10 +168,11 @@ export function thresholdMeshes(th: Threshold, h: HalfWay, mats: Materials): THR
     if (h.joins) put(flat(0.05, 0, 0.12), mats.get('#8b8780', false, 'matte'))
     return out
   }
-  const { wide, proud } = STRIPS[th.kind]
+  const { wide, proud } = stripOf(th)
   const half = Math.min(wide / 2, h.deep)
   const m = metal(metalOf(th.metal), mats)
-  const slim = Math.min(0.6, half / 2)
+  // (A thin one's edge is only just taken off.)
+  const slim = Math.min(0.6, half / 2, proud * 1.5)
   const strip = flat(proud + 0.06, 0, proud ? half - slim : half)
   if (proud) {
     // Fixed over the tiles: its edge slopes down to them.

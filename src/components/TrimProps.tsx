@@ -8,9 +8,9 @@ import { METALS, metalOf } from '@/model/metals'
 import { SKIRTING_WHITE, SKIRTING_WOODS, SKIRTINGS, skirtingOf } from '@/model/skirting'
 import type { SkirtingLook } from '@/model/skirting'
 import { WORKTOPS } from '@/model/symbols'
-import { hasThreshold, THRESHOLDS, thresholdMaterial, thresholdOf, thresholdStone } from '@/model/thresholds'
+import { COVERS, coverWide, hasThreshold, sameThreshold, stripOf, THRESHOLDS, thresholdMaterial, thresholdOf, thresholdStone } from '@/model/thresholds'
 import type { Floor, PlanSymbol, Project, Room, Skirting, SkirtingStyle, Threshold, ThresholdKind, Units } from '@/model/types'
-import { formatLength } from '@/model/units'
+import { formatLength, formatSmall } from '@/model/units'
 import { keepColor } from '@/store/palette'
 import { draftFloor, useEditor, useFloor } from '@/store/editor'
 import { Choice } from './Choice'
@@ -198,7 +198,7 @@ export function SkirtingSection({ room, units }: { room: Room; units: Units }) {
 export function thresholdSummary(sym: PlanSymbol, floor: Floor, units: Units) {
   const th = thresholdOf(sym, floor)
   const of = thresholdMaterial(th)
-  return [t(THRESHOLDS[th.kind].name), of && t(of), th.kind === 'slab' && th.raise ? t('{height} up', { height: formatLength(th.raise, units) }) : undefined].filter(Boolean).join(' · ')
+  return [t(THRESHOLDS[th.kind].name), of && t(of), th.kind === 'cover' && formatSmall(stripOf(th).wide, units), th.kind === 'slab' && th.raise ? t('{height} up', { height: formatLength(th.raise, units) }) : undefined].filter(Boolean).join(' · ')
 }
 
 /** The floor in a doorway: the rooms' floors meeting, a slab across it, or a metal strip over the joint; and of what. */
@@ -210,7 +210,7 @@ export function ThresholdSection({ sym, units }: { sym: PlanSymbol; units: Units
       const s = draftFloor(d).symbols.find((x) => x.id === sym.id)
       if (s) s.threshold = next
     })
-  const others = floor.symbols.filter((s) => s.id !== sym.id && hasThreshold(s) && JSON.stringify(thresholdOf(s, floor)) !== JSON.stringify(th))
+  const others = floor.symbols.filter((s) => s.id !== sym.id && hasThreshold(s) && !sameThreshold(thresholdOf(s, floor), th))
   const raise = th.raise ?? 0
   return (
     <>
@@ -239,6 +239,16 @@ export function ThresholdSection({ sym, units }: { sym: PlanSymbol; units: Units
         </>
       )}
       {(th.kind === 'strip' || th.kind === 'cover') && <Swatches label={t('Metal')} items={METAL_ITEMS} value={metalOf(th.metal).id} onChange={(metal) => set({ ...th, metal })} />}
+      {th.kind === 'cover' && (
+        <Choice
+          label={t('Width')}
+          value={`${stripOf(th).wide}`}
+          onChange={(v) => set(coverWide(th, Number(v)))}
+          options={COVERS.map(({ wide }) => ({ value: `${wide}`, label: <bdi>{formatSmall(wide, units)}</bdi>, text: formatSmall(wide, units) }))}
+        >
+          <p className="text-xs text-muted-foreground">{stripOf(th).proud < 0.2 ? t('A flat T profile: its leg goes down into the joint, and its top is about 1 mm thick.') : t('A wide bar, 4 mm thick.')}</p>
+        </Choice>
+      )}
       {others.length > 0 && (
         <Everywhere
           onClick={() =>
