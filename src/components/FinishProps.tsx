@@ -537,6 +537,45 @@ export function FloorSection({ room, units }: { room: Room; units: Units }) {
   )
 }
 
+/** What the building's wall outside comes in: every wall finish but wallpaper. */
+const OUTER_GROUPS = WALL_GROUPS.map(([name, list]): [string, WallFinish[]] => [name, list.filter((f) => FINISHES[f].kind !== 'paper')])
+
+/** The finish of the building's wall as it's seen from a balcony: its columns, its railing and the surrounds go by it. */
+export function OuterWallSection({ room, units }: { room: Room; units: Units }) {
+  const s = room.outerWall
+  const set = (next: WallSurface | null, also?: (d: Project) => void, live?: boolean) => {
+    const recipe = (d: Project) => {
+      also?.(d)
+      const r = draftFloor(d).rooms.find((x) => x.id === room.id)
+      if (!r) return
+      if (next) r.outerWall = next
+      else delete r.outerWall
+    }
+    const st = useEditor.getState()
+    if (live) st.mutate(recipe)
+    else st.commit(recipe)
+  }
+  return (
+    <div className="space-y-2.5">
+      <div className="space-y-2.5 rounded-lg bg-muted/60 p-3">
+        <Field label={t('Finish')}>
+          {(id) => (
+            <FinishSelect<WallFinish>
+              id={id}
+              value={s?.finish}
+              groups={OUTER_GROUPS}
+              none="Plain white"
+              onChange={(v) => set(v ? { finish: v, image: s && FINISHES[v].kind === FINISHES[s.finish].kind ? s.image : undefined } : null)}
+            />
+          )}
+        </Field>
+        {s && <SurfaceControls surface={s} place="wall" units={units} set={(patch, also, live) => set({ ...s, ...patch }, also, live)} />}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('As it’s seen from here. Columns on it are finished like it; a stone railing, and the plaster round its doors and windows, are in its color unless they’re given their own.')}</p>
+    </div>
+  )
+}
+
 /**
  * A room's wall finishes: one for all its walls (paint, wallpaper, tiles…), and a different one on any wall picked on
  * the little plan, e.g. an accent wall or tiles behind a sink.

@@ -22,11 +22,13 @@ import { METALS } from '@/model/metals'
 import { moveMirror, widenMirror } from '@/model/mirrors'
 import { PANEL, PANEL_LOOKS, wearLook } from '@/model/panelling'
 import { keepBack, uid } from '@/model/project'
+import { RAILING_COLORS } from '@/model/railing'
 import { SPOT_INSIDES, SPOT_KINDS, remade } from '@/model/spots'
 import type { SpotChange, SpotKind } from '@/model/spots'
 import { CABINETS, givesLight, hasWorktop, STYLES, SYMBOL_MAP, tvSize, WORKTOPS } from '@/model/symbols'
 import type { FrameColor } from '@/model/symbols'
-import type { PlanSymbol, Threshold, TrackModule } from '@/model/types'
+import { canSurround, changeSurround, PILASTER } from '@/model/surround'
+import type { PlanSymbol, Surround, Threshold, TrackModule } from '@/model/types'
 import { coverWide } from '@/model/thresholds'
 import { chooseBasin } from '@/model/vanity'
 import { Trouble } from './where'
@@ -216,6 +218,21 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
     set: (s, v: Threshold) => {
       if (v.width && v.kind !== 'cover') throw new Trouble('threshold.width: only a strip over the tiles ("cover") comes in widths')
       s.threshold = coverWide(v, v.width)
+    },
+  },
+  surround: {
+    of: canSurround,
+    says: `plaster round it on the outside of the building (only in an outside wall, or one on a balcony): pilasters at both sides, \`width\` cm wide (${PILASTER.width.usual} as usual) and standing \`out\` cm (${PILASTER.out.usual}), flat or fluted, from a plinth on the floor; and a head over it, with a cornice unless \`cornice\` is false. {} is as usual. In the color of the wall there unless it has its own`,
+    shape: z.object({
+      width: cm(PILASTER.width.min, PILASTER.width.max).optional(),
+      out: cm(PILASTER.out.min, PILASTER.out.max).optional(),
+      fluted: z.boolean().optional(),
+      cornice: z.boolean().optional(),
+      color: color(RAILING_COLORS).optional(),
+    }),
+    set: (s, v: Partial<Record<keyof Surround, unknown>>) => {
+      delete s.surround
+      changeSurround(s, v)
     },
   },
   leaves: { of: ['door-barn', 'door-pocket'], says: 'two leaves, parting', shape: z.literal(2) },

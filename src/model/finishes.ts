@@ -522,9 +522,9 @@ export function floorAreas(rooms: Room[], area: (r: Room) => number) {
   )
 }
 
-/** The finish on one of a room's walls: its own, or the room's. */
+/** The finish on one of a room's walls: its own, or the room's; round a balcony, the building's wall's as it's seen from there. */
 export function wallSurfaceAt(room: Room, edge: number): WallSurface | undefined {
-  return room.wallFinishes?.[edge] ?? room.walls
+  return (room.kind && room.outerWall) || (room.wallFinishes?.[edge] ?? room.walls)
 }
 
 /** Plain white walls: what's under the paint above tiles, and walls with no finish. */

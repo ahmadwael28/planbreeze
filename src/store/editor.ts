@@ -15,6 +15,7 @@ import {
 import { add, bbox, crossesItself, dist, dot, inwardNormal, labelPoint, mul, normalize, pointInPolygon, signedArea, sub } from '@/model/geometry'
 import { allRefs, clipFootprint, clipSize, copyFloor, copyItems, deleteItems, exists, moveItems, pasteItems, refKey, refsOf, rotateItems, selectionOf, setGroup } from '@/model/items'
 import { standClear } from '@/model/panelling'
+import { clearOfSurrounds } from '@/model/surround'
 import { newSwitchLabel, switchRoom } from '@/model/switches'
 import { arrange, arrangeable } from '@/model/arrange'
 import type { Arrangement } from '@/model/arrange'
@@ -913,11 +914,11 @@ function heal(p: Project): Project {
   return next
 }
 
-/** What stands against wall panelling kept off it, and up against it, as it changes (see standClear). */
+/** What stands against wall panelling, or the pilasters round a door outside, kept off it and up against it as it changes (see standClear, clearOfSurrounds). */
 function standOff(before: Project, after: Project): Project {
   const floors = after.floors.map((f) => {
     const was = before.floors.find((q) => q.id === f.id)
-    return was ? standClear(was, f) : f
+    return was ? clearOfSurrounds(was, standClear(was, f)) : f
   })
   return floors.some((f, i) => f !== after.floors[i]) ? { ...after, floors } : after
 }

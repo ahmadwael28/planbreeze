@@ -314,6 +314,55 @@ describe('takeoff', () => {
       expect(ceiling({ kind: 'terrace' })).toBe(0)
       expect(ceiling({ kind: 'terrace', covered: true })).toBe(3.875)
     })
+
+    it('with a classic railing, loses the floor its posts stand on, and the skirting there', () => {
+      const { f, b } = withBalcony({ wallThickness: 15, railing: { style: 'classic', height: 105 } })
+      // Posts 25 wide, 15 of it over the railing's base: 10 × 10 in each corner, 10 × 25 at each end: 700 off 36000.
+      // The slab over it: 36000, and 540 cm of railing 15 thick with its two corners: 8100 + 450.
+      expect(surfaces(f, b)).toEqual({ floor: 3.53, walls: 0, ceiling: 4.455 })
+      expect(skirting(f).get(b.id)).toBeCloseTo(280, 0)
+      const plain = withBalcony({ wallThickness: 15, railing: { style: 'classic', height: 105, posts: 0 } })
+      expect(surfaces(plain.f, plain.b).floor).toBe(3.6)
+    })
+
+    it('counts the building’s wall where it’s given a finish there, on over the railing’s ends', () => {
+      const outerWall = { finish: 'paint' as const, color: '#c9ad82' }
+      const { f, b } = withBalcony({ outerWall })
+      // 300 cm and the railing's 5 at each end, 250 high.
+      expect(surfaces(f, b).walls).toBe(7.75)
+      f.symbols.push({ ...onWall('opening', f.rooms[0], 2, 150), width: 90, height: 210 })
+      // Less a doorway, 90 × 210.
+      expect(surfaces({ ...f }, b).walls).toBe(5.86)
+      // A classic one's 15 thick, but the building's wall ends 10 past the balcony: 320 × 250, less its two end posts (20 of each against it, 105 high).
+      const classic = withBalcony({ outerWall, wallThickness: 15, railing: { style: 'classic', height: 105 } })
+      expect(surfaces(classic.f, classic.b).walls).toBe(7.58)
+      // A column on it, 30 × 20: in its finish, both sides and its front (70 × 250), in place of 30 cm of it.
+      const post = withBalcony({ outerWall })
+      post.f.symbols.push({ ...newSymbol('wall-post', 150, 220), width: 30, depth: 20 })
+      expect(surfaces(post.f, post.b).walls).toBe(8.75)
+      const column = takeoff(post.f).find((p) => p.what === 'Column sides')!
+      expect([column.surface, column.area]).toEqual([outerWall, 17500])
+    })
+
+    it('counts the plaster round a window outside, in place of the wall there', () => {
+      const { f, b } = withBalcony()
+      const w = { ...onWall('window', f.rooms[0], 2, 150), width: 120, height: 120, elevation: 90, surround: {} }
+      f.symbols.push(w)
+      // Two pilasters 20 wide and 5 out, up to 210: 2 × 30 × 210. The head over all 160 of it, a band 18 high and a 9 cm
+      // cornice: 170 × 27, and its underside over the window, 120 × 5.
+      const plaster = 12600 + 4590 + 600
+      expect(surfaces(f, b).walls).toBeCloseTo(plaster / 10000, 3)
+      // The skirting's broken by both.
+      expect(skirting(f).get(b.id)).toBeCloseTo(260, 0)
+      // On a finish there: 310 × 250 less the window, and what's behind the pilasters and the head.
+      const painted = { ...f, rooms: [f.rooms[0], { ...b, outerWall: { finish: 'paint' as const, color: '#c9ad82' } }] }
+      expect(surfaces(painted, painted.rooms[1]).walls).toBeCloseTo((77500 - 14400 - 8400 - 4320 + plaster) / 10000, 3)
+      expect(takeoff(painted).find((p) => p.what === 'Plaster round doors and windows, outside')!.surface!.color).toBe('#c9ad82')
+      // None between two rooms.
+      const inside = floorOf(rectPoints(0, 0, 300, 200), rectPoints(0, 210, 300, 200))
+      inside.symbols.push({ ...w, wall: { ...w.wall!, roomId: inside.rooms[0].id } })
+      expect(takeoff(inside).filter((p) => p.what.startsWith('Plaster'))).toEqual([])
+    })
   })
 
   describe('a door flush to the wall', () => {

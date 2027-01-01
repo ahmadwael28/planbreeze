@@ -591,7 +591,7 @@ export function stoppedBy(b: PanelBuilt): string {
 // ---------- What stands against it ----------
 
 /** Whether something stands on the floor, so it can't be where panelling is. */
-function stands(s: PlanSymbol): boolean {
+export function stands(s: PlanSymbol): boolean {
   const def = SYMBOL_MAP.get(s.type)
   return !!def && !s.wall && !s.room && !def.wall && !def.fixture && !hangs(s) && !NOT_ON.has(s.type) && !['label', 'person', 'column', 'partition', 'beam', 'gypsum-box'].includes(s.type)
 }

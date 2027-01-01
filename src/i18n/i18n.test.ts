@@ -42,6 +42,8 @@ const LISTS: Record<string, RegExp[]> = {
   'model/templates.ts': [/\.(?:room|outdoor)\('([^']+)'/g, /name: '([^']+)', build/g],
   'components/PropertiesPanel.tsx': [/\[count\('\w+'\), t\('[^']+'\), '([^']+)'\]/g],
   'model/metals.ts': [/name: '([^']+)'/g],
+  'model/railing.ts': [/name: '([^']+)'/g],
+  'components/OutsideProps.tsx': [/says: '([^']+)'/g],
   'model/skirting.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
   'model/thresholds.ts': [/name: '([^']+)'/g, /hint: '([^']+)'/g],
   'model/takeoff.ts': [/stone\(ctx, [^'\n]+, '([^']+)'/g, /what: '([^']+)'/g, /push\('([^']+)'/g, /'([A-Z][^']*)' :/g, /: '([A-Z][^']*)'(?:,|$| \})/gm],

@@ -2,7 +2,7 @@
 import polygonClipping from 'polygon-clipping'
 import { add, area, bbox, dist, dot, inwardNormal, mul, normalize, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
 import { wallBands, wallSurfaceAt } from './finishes'
-import { isOpen, isOutdoor, roomOuter, symbolPose } from './project'
+import { houseRuns, isOpen, isOutdoor, roomOuter, symbolPose } from './project'
 import { NICHES, SYMBOL_MAP } from './symbols'
 import type { Floor, Point, Room, WallSurface } from './types'
 
@@ -219,6 +219,26 @@ export function roomFaces(room: Room, rooms: Room[]): WallFace[] {
   return faces
 }
 
+/**
+ * The building's walls as they're seen from a balcony, measured as a room's own are: each on its wall's outer face, from
+ * the balcony's corner. They go on over its railing, as far as that's thick and there's a wall there.
+ */
+export function outerFaces(room: Room, rooms: Room[]): WallFace[] {
+  const house = rooms.filter((r) => r.id !== room.id && !isOutdoor(r) && r.points.length >= 3).map(roomOuter)
+  return houseRuns(room, rooms).map((r) => {
+    const from = dot(sub(r.a, room.points[r.edge]), r.dir)
+    const a = sub(r.a, mul(r.dir, from))
+    const to = from + dist(r.a, r.b)
+    const wall = (s: number) => house.some((p) => pointInPolygon(add(add(a, mul(r.dir, s)), mul(r.inward, -1)), p)) && !house.some((p) => pointInPolygon(add(add(a, mul(r.dir, s)), r.inward), p))
+    const past = (s: number, way: 1 | -1) => {
+      let n = 0
+      while (n < room.wallThickness && wall(s + way * (n + 0.25))) n = Math.min(room.wallThickness, n + 0.5)
+      return s + way * n
+    }
+    return { edge: r.edge, a, dir: r.dir, inward: r.inward, s1: past(from, -1), s2: past(to, 1), t: r.t }
+  })
+}
+
 /** One finished stretch of a room's wall: the finish, and the parts of it around doors and windows. */
 export interface WallPatch {
   room: Room
@@ -231,12 +251,12 @@ export interface WallPatch {
   parts: [number, number, number, number][]
 }
 
-/** The finished parts of the walls of the rooms on a floor, up to `top(room)` (the ceiling). */
+/** The finished parts of the walls of the rooms on a floor (and of the building's, from a balcony that's set their finish), up to `top(room)` (the ceiling). */
 export function wallPatches(floor: Floor, top: (room: Room) => number, openings = wallOpenings(floor)): WallPatch[] {
   const out: WallPatch[] = []
   for (const room of floor.rooms) {
-    if (room.points.length < 3 || isOutdoor(room) || (!room.walls && !room.wallFinishes)) continue
-    for (const f of roomFaces(room, floor.rooms)) {
+    if (room.points.length < 3 || (isOutdoor(room) ? !room.outerWall : !room.walls && !room.wallFinishes)) continue
+    for (const f of isOutdoor(room) ? outerFaces(room, floor.rooms) : roomFaces(room, floor.rooms)) {
       const s = wallSurfaceAt(room, f.edge)
       if (!s || f.s2 - f.s1 < 1) continue
       // A niche in the neighbor's side of the wall leaves this side whole.

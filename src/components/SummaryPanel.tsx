@@ -1,4 +1,4 @@
-import { t } from '@/i18n'
+import { t, tc } from '@/i18n'
 import { Fragment, useMemo, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { Separator } from '@/components/ui/separator'
@@ -107,7 +107,7 @@ export function SummaryPanel() {
               <TableHeader>
                 <TableRow>
                   <TableHead>{t('Room')}</TableHead>
-                  <TableHead className="text-end">{t('Floor')}</TableHead>
+                  <TableHead className="text-end">{tc('finish', 'Floor')}</TableHead>
                   <TableHead className="text-end">{t('Walls')}</TableHead>
                   <TableHead className="text-end">{t('Ceiling')}</TableHead>
                 </TableRow>

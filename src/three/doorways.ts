@@ -6,6 +6,7 @@ import * as THREE from 'three'
 import { wallFaces } from '@/model/doors'
 import { inwardNormal, pointInPolygon, signedArea } from '@/model/geometry'
 import { isCovered, isOutdoor, railingRuns, symbolPose } from '@/model/project'
+import { railingShuts } from '@/model/railing'
 import { SYMBOL_MAP } from '@/model/symbols'
 import type { Floor, PlanSymbol, Point, Room } from '@/model/types'
 import type { Doorway } from './lamps'
@@ -19,9 +20,8 @@ export function openSides(floor: Floor, base: number): Doorway[] {
   const out: Doorway[] = []
   for (const room of floor.rooms) {
     if (isOutdoor(room)) {
-      // A covered balcony's a room that's open to the outside over its railing (through one of glass or bars, too).
-      const { style = 'glass', height = 105 } = room.railing ?? {}
-      const bottom = base + (style === 'solid' ? height : 0)
+      // A covered balcony's a room that's open to the outside over its railing (through one of glass, bars or balusters, too).
+      const bottom = base + railingShuts(room)
       for (const { a, b } of isCovered(room) ? railingRuns(room, floor.rooms) : []) out.push({ rooms: [room.id, null], a: seen(a), b: seen(b), bottom: bottom * CM, top: (base + floor.height) * CM })
       continue
     }

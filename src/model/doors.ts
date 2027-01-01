@@ -215,7 +215,7 @@ interface InWall {
  * What else is in a door's wall (its pose, `t` thick) and shows on its `face`: the other doors, windows and openings, and
  * niches cut into that face.
  */
-function inWall(sym: PlanSymbol, floor: Floor, pose: { x: number; y: number; rotation: number }, t: number, face: 1 | -1): InWall[] {
+export function inWall(sym: PlanSymbol, floor: Floor, pose: { x: number; y: number; rotation: number }, t: number, face: 1 | -1): InWall[] {
   const r = (pose.rotation * Math.PI) / 180
   const out: InWall[] = []
   for (const o of floor.symbols) {

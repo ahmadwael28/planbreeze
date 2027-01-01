@@ -12,8 +12,9 @@ import { copyItems, deleteItems, moveItems, selectionOf } from '@/model/items'
 import { CEILING_STYLES, pruneControls } from '@/model/lighting'
 import { METALS } from '@/model/metals'
 import { personDepth } from '@/model/people'
-import { DEFAULT_RAILING, isOutdoor, isOpen, moveWall, newOutdoor, newProject, newRoom, rectPoints, symbolPose } from '@/model/project'
+import { isOutdoor, isOpen, moveWall, newOutdoor, newProject, newRoom, rectPoints, symbolPose } from '@/model/project'
 import { resizeItem } from '@/model/choices'
+import { changeRailing, isMasonry, POSTS, RAILING_COLORS } from '@/model/railing'
 import { WORKTOPS } from '@/model/symbols'
 import { projectFromTemplate, TEMPLATES } from '@/model/templates'
 import type { Floor, ItemRef, PlanSymbol, Point, Project, Room, RoomFloor, Surface, WallSurface } from '@/model/types'
@@ -164,7 +165,7 @@ const wallSurfaceOf = (s: SurfaceSpec): WallSurface => ({
 
 type RoomLook = Pick<
   Args<'edit_rooms'>['changes'][number],
-  'use' | 'floor' | 'walls' | 'wall_finishes' | 'ceiling' | 'ceiling_color' | 'shadow_gaps' | 'curtain_pockets' | 'skirting' | 'covered' | 'railing'
+  'use' | 'floor' | 'walls' | 'wall_finishes' | 'ceiling' | 'ceiling_color' | 'shadow_gaps' | 'curtain_pockets' | 'skirting' | 'covered' | 'railing' | 'outer_wall'
 >
 
 const edges = (room: Room, walls: (string | number)[]) => {
@@ -178,6 +179,21 @@ function skirtingOf(s: NonNullable<RoomLook['skirting']>): Room['skirting'] {
   const metal = s.of === 'metal' && which !== undefined ? METALS.find((m) => m.id === which)?.id : undefined
   if (which !== undefined && !top && !metal) throw new Trouble(`Skirting "which" is for stone (${WORKTOPS.map((w) => w.id).join(', ')}) or metal (${METALS.map((m) => m.id).join(', ')}).`)
   return { ...rest, ...(color && { color: colorIn(s.of === 'wood' ? 'hdf' : 'paint', color) }), ...(top && { top }), ...(metal && { metal }) }
+}
+
+/** A balcony with its railing changed: that, and how thick it is. */
+function railed(room: Room, { thickness, color, coping, posts, scrolls, ...rest }: NonNullable<RoomLook['railing']>): Pick<Room, 'railing' | 'wallThickness'> {
+  const r = { ...room }
+  changeRailing(r, rest)
+  const { style } = r.railing!
+  if (coping !== undefined && !isMasonry(style)) throw new Trouble(`A ${style} railing has no coping: only solid and classic ones do.`)
+  if ((posts !== undefined || scrolls !== undefined) && style !== 'classic') throw new Trouble(`A ${style} railing has no posts or scrolls: only a classic one does.`)
+  if (color && (style === 'glass' || style === 'none')) throw new Trouble(`A ${style} railing has no color.`)
+  if (thickness) r.wallThickness = Math.min(thickness, 60)
+  const hex = color && (RAILING_COLORS.find((c) => c.name.toLowerCase() === color.trim().toLowerCase())?.hex ?? (HEX.test(color) ? color.toLowerCase() : undefined))
+  if (color && !hex) throw new Trouble(`Railings don't come in "${color}". Their colors: ${RAILING_COLORS.map((c) => c.name).join(', ')}; or any as #rrggbb.`)
+  changeRailing(r, { ...(color !== undefined && { color: hex ?? undefined }), ...(coping !== undefined && { coping }), ...(posts !== undefined && { posts: posts > 0 ? Math.min(POSTS.max, Math.max(POSTS.min, posts)) : 0 }), ...(scrolls !== undefined && { scrolls }) })
+  return { railing: r.railing, wallThickness: r.wallThickness }
 }
 
 /** What a room's for, and its finishes and ceiling: all checked first, so it's all done or none of it. */
@@ -196,9 +212,10 @@ function dress(id: string, look: RoomLook) {
   if (look.shadow_gaps) patch.shadowGaps = edges(room, look.shadow_gaps)
   if (look.curtain_pockets) patch.curtainPockets = edges(room, look.curtain_pockets)
   if (look.skirting !== undefined) patch.skirting = look.skirting === null ? undefined : skirtingOf(look.skirting)
-  if ((look.covered !== undefined || look.railing) && !isOutdoor(room)) throw new Trouble(`${room.name} is a room: only balconies and terraces are covered, or have a railing.`)
+  if ((look.covered !== undefined || look.railing || look.outer_wall !== undefined) && !isOutdoor(room)) throw new Trouble(`${room.name} is a room: only balconies and terraces are covered, or have a railing or the building's wall outside.`)
   if (look.covered !== undefined) patch.covered = look.covered
-  if (look.railing) patch.railing = { ...DEFAULT_RAILING, ...room.railing, ...look.railing }
+  if (look.outer_wall !== undefined) patch.outerWall = look.outer_wall === null ? undefined : wallSurfaceOf(look.outer_wall)
+  if (look.railing) Object.assign(patch, railed(room, look.railing))
   if (Object.keys(patch).length) {
     editor().commit((d) => {
       const r = draftFloor(d).rooms.find((x) => x.id === room.id) as unknown as Record<string, unknown>

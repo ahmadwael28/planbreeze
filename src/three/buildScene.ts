@@ -14,6 +14,7 @@ import { fittedLeds, fittedMade, fittedModel } from './fitted'
 import { washerCabinetHeight } from '@/model/cabinets'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from '@/model/built'
 import { leftToRight, skirtingOf, skirtingRuns } from '@/model/skirting'
+import { surroundBuilt } from '@/model/surround'
 import { doorwaySides, hasThreshold, oneFloor, thresholdOf } from '@/model/thresholds'
 import { skirtingMeshes, thresholdMeshes } from './trim'
 import type { Foot } from './trim'
@@ -27,6 +28,7 @@ import { aroundCuts, cutsFor, nicheDepth, wallBehind, wallOpenings, wallPatches 
 import { roomUVs } from './worktops'
 import type { Opening } from '@/model/walls'
 import { readyImage } from '@/lib/images'
+import { surroundModel } from './mouldings'
 import { laid } from './surfaces'
 import { cabinetLeds, COLORS, doorFinish, personModel, railingModel, symbolModel, woodFinish } from './furniture'
 import { isKept, ModelStore } from './modelStore'
@@ -343,7 +345,7 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
     const hl = picked.has(room.id)
     const pick: PickInfo = { floorId: floor.id, kind: 'room', id: room.id }
     if (isOutdoor(room)) {
-      const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base)
+      const railing = railingModel(room, railingRuns(room, floor.rooms), mats, hl, base, floor.rooms)
       const covered = isCovered(room)
       const middle = middleOf(room, floor, base)
       railing.traverse((o) => {
@@ -353,7 +355,8 @@ function wallsOf(floor: Floor, base: number, mats: Materials, unseen: THREE.Mate
         if (covered && o instanceof THREE.Mesh) rooted(o, middle)
       })
       out.push(railing)
-      const house = covered ? balconyWalls(room, floor, openings, base) : null
+      // (Given a finish there, they're built with it: see wallFinishMeshes.)
+      const house = covered && !room.outerWall ? balconyWalls(room, floor, openings, base) : null
       if (house) {
         const w = rooted(mesh(house, mats.get(COLORS.wall, hl, 'plaster'), pick), middle)
         w.castShadow = false
@@ -825,10 +828,12 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
           const cols = wallColumns(floor, at.room, at.edge)
           const col = cols.find((c) => c.id === sym.id)
           const dev = col ? columnFaces(cols, col) : { left: [0, d], front: [d, d + w], right: [d + w, 2 * d + w] }
+          // (Outside, they meet at its corners, or the plaster under them shows as a white line in the sun.)
+          const c = isOutdoor(at.room) ? 0.3 : 0
           const faces = [
-            { o: v3(-w / 2 - 0.3, 0, -d / 2), n: v3(-1, 0, 0), len: d, u0: dev.left[0] },
-            { o: v3(-w / 2, 0, d / 2 + 0.3), n: v3(0, 0, 1), len: w, u0: dev.front[0] },
-            { o: v3(w / 2 + 0.3, 0, d / 2), n: v3(1, 0, 0), len: d, u0: dev.right[0] },
+            { o: v3(-w / 2 - 0.3, 0, -d / 2), n: v3(-1, 0, 0), len: d + c, u0: dev.left[0] },
+            { o: v3(-w / 2 - c, 0, d / 2 + 0.3), n: v3(0, 0, 1), len: w + 2 * c, u0: dev.front[0] - c },
+            { o: v3(w / 2 + 0.3, 0, d / 2 + c), n: v3(1, 0, 0), len: d + c, u0: dev.right[0] - c },
           ]
           for (const band of wallBands(s, floor.height)) {
             // The same material as its wall's, so the tiles line up with the wall's.
@@ -969,6 +974,19 @@ function* buildSteps(project: Project, opts: BuildOptions, models = new ModelSto
             if (wood.length) add(mesh(laid(wood), woodMat))
           }
           obj.add(slats)
+        }
+      }
+      // The plaster round a door or window outside (see surroundBuilt), lit by what's on that side; as seen, too.
+      const surround = surroundBuilt(sym, floor)
+      if (surround) {
+        const geo = surroundModel(surround, pose.wallThickness ?? sym.depth, -(sym.elevation ?? def?.sill ?? 0))
+        if (geo) {
+          const m = mesh(geo, mats.get(surround.color ?? COLORS.wall, hl, 'plaster'))
+          onSide(m, surround.face, { n: [0, 0, 1], at: [0, 0, 0], fixed: true })
+          const as = new THREE.Group()
+          as.scale.set(sym.flipX ? -1 : 1, 1, sym.flipY ? -1 : 1)
+          as.add(m)
+          obj.add(as)
         }
       }
       // What's built against a wall (a wall-hung toilet's tank box, a shower bench) is finished like the wall behind

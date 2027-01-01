@@ -108,6 +108,25 @@ describe('rooms', () => {
     expect(room('Living').wallFinishes?.map((s) => s?.finish)).toEqual([undefined, undefined, undefined, 'slats'])
   })
 
+  it('are balconies with a classic railing, and the building’s wall in a color', async () => {
+    await home()
+    await ask('add_rooms', { rooms: [{ name: 'Balcony', kind: 'balcony', width: 344, length: 84, beside: { room: 'Living', side: 'south' } }] })
+    const dress = (look: object) => ask('edit_rooms', { changes: [{ room: 'Balcony', ...look }] })
+    const said = await dress({ railing: { style: 'classic', coping: 30, scrolls: true }, outer_wall: { finish: 'paint', color: '#c9ad82' } })
+    expect(room('Balcony')).toMatchObject({ wallThickness: 15, railing: { style: 'classic', height: 105, coping: 30, scrolls: true }, outerWall: { finish: 'paint', color: '#c9ad82' } })
+    expect(said).not.toContain('To put right')
+    expect(await ask('get_plan', {})).toContain('railing classic, 105 cm high, 15 thick, its coping 30 wide, posts 25 wide, iron scrolls')
+    // A color by name or as #rrggbb; what's as usual is left out; and no wider than they come.
+    await dress({ railing: { color: 'white', posts: 90, coping: 25, scrolls: false } })
+    expect(room('Balcony').railing).toEqual({ style: 'classic', height: 105, posts: 40, color: '#f3f1ec' })
+    await dress({ railing: { color: null, posts: 0 }, outer_wall: null })
+    expect(room('Balcony').railing).toEqual({ style: 'classic', height: 105, posts: 0 })
+    expect(room('Balcony').outerWall).toBeUndefined()
+    await expect(dress({ railing: { color: 'mauve' } })).rejects.toThrow('Cream stone, White')
+    await expect(dress({ railing: { style: 'glass', posts: 20 } })).rejects.toThrow('only a classic one does')
+    await expect(ask('edit_rooms', { changes: [{ room: 'Living', outer_wall: { finish: 'paint' } }] })).rejects.toThrow('is a room')
+  })
+
   it('open to each other and close again', async () => {
     await home()
     await ask('place_items', { items: [{ type: 'door', place: { between: ['Living', 'Bedroom'] } }] })
@@ -292,6 +311,16 @@ describe('furniture', () => {
     await ask('edit_items', { changes: [{ id, options: { fan: null } }] })
     expect(of('window')[0]).not.toHaveProperty('fanOf')
     await expect(ask('edit_items', { changes: [{ id, options: { fanOf: { kind: 'square' } } }] })).rejects.toThrow('it has no fan')
+  })
+
+  it('is a window with plaster round it outside', async () => {
+    await ask('place_items', { items: [{ type: 'window', options: { surround: { width: 30, fluted: true } }, place: { room: 'Living', wall: 'west' } }] })
+    const { id } = of('window')[0]
+    expect(of('window')[0].surround).toEqual({ width: 30, fluted: true })
+    await ask('edit_items', { changes: [{ id, options: { surround: { width: 20, fluted: false, cornice: false } } }] })
+    expect(of('window')[0].surround).toEqual({ cornice: false })
+    await ask('edit_items', { changes: [{ id, options: { surround: null } }] })
+    expect(of('window')[0]).not.toHaveProperty('surround')
   })
 
   it('is a door with a metal strip over the joint, as wide as it’s asked for', async () => {

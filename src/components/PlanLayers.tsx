@@ -25,13 +25,16 @@ import { FITTED, fittedBuilt } from '@/model/fitted'
 import type { Fitted } from '@/model/fitted'
 import { PANEL, panelBuilt, seated } from '@/model/panelling'
 import type { PanelBuilt } from '@/model/panelling'
+import { classicRailing, onRun, postOutline, railingOf } from '@/model/railing'
 import { bottomUp, flueRun } from '@/model/stacking'
+import { surroundOutlines } from '@/model/surround'
 import { SYMBOL_MAP } from '@/model/symbols'
 import { shortSwitchLabel, switchRoom } from '@/model/switches'
 import { metalOf } from '@/model/metals'
 import { hasThreshold, stripOf, thresholdOf, thresholdStone } from '@/model/thresholds'
 import type { PlanTheme } from '@/model/theme'
 import { formatArea, formatLength } from '@/model/units'
+import { outerFaces } from '@/model/walls'
 import type { Dimension, Floor, PlanLayer, PlanSymbol, Point, ProjectImage, Room, Units } from '@/model/types'
 
 interface Props {
@@ -139,13 +142,74 @@ const SymbolGraphic = memo(function SymbolGraphic({
   )
 })
 
+/** A classic railing from above: its base, the edges of its coping, each baluster, its iron scrolls as a thin bar, and its posts. */
+function ClassicRailing({ room, rooms, theme }: { room: Room; rooms: Room[]; theme: PlanTheme }) {
+  const look = railingOf(room)
+  const { runs, posts, baluster } = classicRailing(room, rooms)
+  const t = look.thick
+  const b = baluster / 2
+  return (
+    <g data-kind="room" data-id={room.id} stroke={theme.ink} strokeWidth={0.9}>
+      {runs.map((r, i) => {
+        // Across it from one side of something to the other, its ends cut as the run's are.
+        const strip = (o0: number, o1: number) => [onRun(r, r.from + r.turnFrom * o0, o0), onRun(r, r.to + r.turnTo * o0, o0), onRun(r, r.to + r.turnTo * o1, o1), onRun(r, r.from + r.turnFrom * o1, o1)]
+        const over = look.coping / 2
+        return (
+          <g key={i}>
+            <path d={polygonPath(strip(t / 2 - over, t / 2 + over))} fill={theme.paper} strokeWidth={0.5} strokeOpacity={0.55} vectorEffect="non-scaling-stroke" />
+            <path d={polygonPath(strip(0, t))} fill={theme.paper} vectorEffect="non-scaling-stroke" />
+            <path
+              d={r.balusters.map((s) => polygonPath([onRun(r, s - b, t / 2 - b), onRun(r, s + b, t / 2 - b), onRun(r, s + b, t / 2 + b), onRun(r, s - b, t / 2 + b)])).join('')}
+              fill={theme.wall}
+              stroke="none"
+            />
+            {r.scrolls && (
+              <path
+                d={polygonPath([onRun(r, r.scrolls[0] + 2, t / 2 - 1), onRun(r, r.scrolls[1] - 2, t / 2 - 1), onRun(r, r.scrolls[1] - 2, t / 2 + 1), onRun(r, r.scrolls[0] + 2, t / 2 + 1)])}
+                fill={theme.ink}
+                stroke="none"
+              />
+            )}
+          </g>
+        )
+      })}
+      {posts.map((p, i) => (
+        <path key={i} d={polygonPath(postOutline(p))} fill={theme.wall} strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
+      ))}
+    </g>
+  )
+}
+
+/** What's round doors and windows on the outside: their pilasters on the wall, and the head over them (overhead), dashed. */
+function Surrounds({ floor, theme }: { floor: Floor; theme: PlanTheme }) {
+  const list = floor.symbols.filter((s) => s.surround)
+  if (!list.length) return null
+  return (
+    <g pointerEvents="none" stroke={theme.ink}>
+      {list.map((sym) => {
+        const o = surroundOutlines(sym, floor)
+        if (!o) return null
+        return (
+          <g key={sym.id}>
+            {o.head && <path d={polygonPath(o.head)} fill="none" strokeWidth={0.8} strokeOpacity={0.6} strokeDasharray="5 4" vectorEffect="non-scaling-stroke" />}
+            {o.pilasters.map((p, i) => (
+              <path key={i} d={polygonPath(p)} fill={o.color ?? theme.paper} strokeWidth={0.9} vectorEffect="non-scaling-stroke" />
+            ))}
+          </g>
+        )
+      })}
+    </g>
+  )
+}
+
 /**
- * A balcony's or terrace's open edges: a thin railing band (a filled one for a solid parapet), or
- * just a dashed edge when there's no railing.
+ * A balcony's or terrace's open edges: a thin railing band (a filled one for a solid parapet, a classic one's
+ * parts), or just a dashed edge when there's no railing.
  */
 function Railings({ room, rooms, theme }: { room: Room; rooms: Room[]; theme: PlanTheme }) {
   const sa = signedArea(room.points)
   const style = room.railing?.style
+  if (style === 'classic') return <ClassicRailing room={room} rooms={rooms} theme={theme} />
   const solid = style === 'solid'
   const runs = railingRuns(room, rooms)
   if (style === 'none') {
@@ -321,7 +385,21 @@ const WALL_STRIP = 5
 
 /** A room's wall finishes on the plan: a strip of each one's color along the inside of the walls, with tile joints. */
 function WallFinishes({ room, floor, theme, images }: { room: Room; floor: Floor; theme: PlanTheme; images?: ProjectImage[] }) {
-  if (isOutdoor(room) || (!room.walls && !room.wallFinishes)) return null
+  // Round a balcony, the building's wall's, where it's been given one there.
+  if (isOutdoor(room)) {
+    const s = room.outerWall
+    if (!s) return null
+    const color = (s.image && images?.find((m) => m.id === s.image)?.tone) || finishOf(s, 'wall').color
+    return (
+      <g pointerEvents="none">
+        {outerFaces(room, floor.rooms).map((f) => {
+          const [p, q] = [f.s1, f.s2].map((d) => add(add(f.a, mul(f.dir, d)), mul(f.inward, WALL_STRIP / 2)))
+          return <line key={`${f.edge}|${f.s1}`} x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke={color} strokeWidth={WALL_STRIP} />
+        })}
+      </g>
+    )
+  }
+  if (!room.walls && !room.wallFinishes) return null
   const pts = room.points
   const sa = signedArea(pts)
   return (
@@ -840,6 +918,7 @@ export function PlanLayers({
           .map((r) => (
             <path key={r.id} data-kind="room" data-id={r.id} d={wallPath(r)} fill={theme.wall} fillRule="evenodd" />
           ))}
+        {!lighting && <Surrounds floor={floor} theme={theme} />}
         {/* No wall between rooms open to each other: a dashed line where one ends and the other starts. */}
         <g pointerEvents="none" stroke={theme.ink} strokeOpacity={0.45} strokeWidth={1.2} strokeDasharray="7 5">
           {floor.rooms.flatMap((r) =>

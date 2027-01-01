@@ -6,6 +6,7 @@ import { FINISHES, finishOf, FLOOR_GROUPS, WALL_GROUPS } from '@/model/finishes'
 import { area, bbox, dot, pointInPolygon, sub } from '@/model/geometry'
 import { thresholdOf, hasThreshold } from '@/model/thresholds'
 import { isCovered, symbolPose } from '@/model/project'
+import { isMasonry, railingOf } from '@/model/railing'
 import { styleOf, SYMBOL_MAP, SYMBOLS } from '@/model/symbols'
 import { finishTotals, panelTotals, roomSurfaces, SHELF_STONE, skirtingTotals, stoneTotals, stripTotals, takeoff } from '@/model/takeoff'
 import type { Floor, PlanSymbol, Project, Room, Surface, WallSurface } from '@/model/types'
@@ -96,6 +97,21 @@ function itemLines(items: PlanSymbol[], floor: Floor, full: boolean): string[] {
 
 const inside = (s: PlanSymbol, r: Room) => (s.room ? s.room === r.id : !s.wall && pointInPolygon(s, r.points))
 
+/** A balcony's railing, in words: what about it isn't as usual too. */
+function railingWords(room: Room) {
+  const r = railingOf(room)
+  return [
+    `railing ${r.style}`,
+    r.style !== 'none' && `${n(r.height)} cm high`,
+    isMasonry(r.style) && `${n(r.thick)} thick, its coping ${n(r.coping)} wide`,
+    r.posts > 0 && `posts ${n(r.posts)} wide`,
+    r.scrolls && 'iron scrolls',
+    room.railing?.color && r.color,
+  ]
+    .filter(Boolean)
+    .join(', ')
+}
+
 export function roomSaid(room: Room, floor: Floor, full: boolean): string {
   const b = bbox(room.points)
   const square = room.points.length === 4 && Math.abs(area(room.points) - (b.maxX - b.minX) * (b.maxY - b.minY)) < 1
@@ -109,7 +125,8 @@ export function roomSaid(room: Room, floor: Floor, full: boolean): string {
     room.walls && `walls ${surfaceSaid(room.walls, 'wall')}`,
     room.ceiling && `ceiling ${room.ceiling.style}, ${room.ceiling.drop} cm down${room.ceiling.band ? `, band ${room.ceiling.band}` : ''}`,
     room.ceilingColor && `ceiling paint ${room.ceilingColor}`,
-    room.railing && `railing ${room.railing.style}`,
+    room.railing && railingWords(room),
+    room.outerWall && `the building’s wall there ${surfaceSaid(room.outerWall, 'wall')}`,
   ].filter(Boolean)
   if (look.length) lines.push(`  finishes: ${look.join('; ')}`)
   const items = floor.symbols.filter((s) => inside(s, room))

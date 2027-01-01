@@ -10,6 +10,8 @@ import { metalOf } from './metals'
 import type { Metal } from './metals'
 import { panelBuilt, panelPoint, panels } from './panelling'
 import { houseRuns, isOutdoor } from './project'
+import { railingPosts } from './railing'
+import { pilasterFeet } from './surround'
 import { WORKTOPS } from './symbols'
 import type { Worktop } from './symbols'
 import type { Floor, Point, Room, Skirting, SkirtingStyle, Surface } from './types'
@@ -107,6 +109,18 @@ const coveredBy = (floor: Floor) => {
       .map(([s1, s2]) => ({ s1, s2 }))
 }
 
+/** The stretches of the building's wall that a balcony's own things stand against: its railing's posts, and the pilasters round its doors and windows. */
+const stoodOn = (floor: Floor, room: Room) => {
+  const feet = [...railingPosts(room, floor.rooms), ...pilasterFeet(floor, room).map((p) => [p.a, p.b])]
+  return (a: Point, dir: Point, inward: Point) =>
+    feet.flatMap((ring) => {
+      const off = ring.map((p) => dot(sub(p, a), inward))
+      if (Math.min(...off) > 1 || Math.max(...off) < -1) return []
+      const along = ring.map((p) => dot(sub(p, a), dir))
+      return [{ s1: Math.min(...along), s2: Math.max(...along) }]
+    })
+}
+
 /** Where a room's skirting runs: along its walls but where they're tiled (or slatted) down to the floor, broken at doorways and panelling. On a balcony, along the building's. */
 export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wallOpenings(floor)): SkirtRun[] {
   const pts = room.points
@@ -118,10 +132,11 @@ export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wal
     return (u.x * v.y - u.y * v.x) * sa < -1
   })
   const faces = isOutdoor(room)
-    ? houseRuns(room, floor.rooms).map((r) => ({ edge: r.edge, a: r.a, dir: r.dir, inward: r.inward, s1: 0, s2: dist(r.a, r.b), t: r.t }))
+    ? (startsAtFloor(room.outerWall) ? [] : houseRuns(room, floor.rooms)).map((r) => ({ edge: r.edge, a: r.a, dir: r.dir, inward: r.inward, s1: 0, s2: dist(r.a, r.b), t: r.t }))
     : roomFaces(room, floor.rooms).filter((f) => !startsAtFloor(wallSurfaceAt(room, f.edge)))
   const out: SkirtRun[] = []
   const covered = coveredBy(floor)
+  const stood = isOutdoor(room) ? stoodOn(floor, room) : () => []
   for (const f of faces) {
     if (f.s2 - f.s1 < 5) continue
     const piece = (s1: number, s2: number) => {
@@ -131,8 +146,8 @@ export function skirtingRuns(room: Room, floor: Floor, openings: Opening[] = wal
       out.push({ a, b, inward: f.inward, edge: f.edge, from: f.a, dir: f.dir, s1, s2, round: [turns(a), turns(b)] })
     }
     let cur = f.s1
-    // What it's broken at: doorways (windows don't reach the floor), and panelling down to the floor.
-    const gaps = [...cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2).filter((c) => c.bottom <= 1), ...covered(room, f.a, f.dir, f.inward)].sort((p, q) => p.s1 - q.s1)
+    // What it's broken at: doorways (windows don't reach the floor), panelling down to the floor, and what stands on a balcony's.
+    const gaps = [...cutsFor(openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2).filter((c) => c.bottom <= 1), ...covered(room, f.a, f.dir, f.inward), ...stood(f.a, f.dir, f.inward)].sort((p, q) => p.s1 - q.s1)
     for (const c of gaps) {
       if (c.s1 >= f.s2) break
       piece(cur, c.s1)

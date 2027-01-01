@@ -9,6 +9,8 @@
  *   box, a shower's half wall, a bench, a tiled vanity…
  * - Ceilings: the slab, or the gypsum (its bands, bulkhead sides, cove, panel edges, pockets and gaps, boxes, beams;
  *   a beam in a room tiled up to it is tiled like the walls, and counted with them).
+ * - Outside: round a balcony, the building's wall, where it's been given a finish there; and the plaster round doors and
+ *   windows on their wall's outer face. A classic railing's posts are taken off its floor.
  * - Stone: worktops, a vanity's or a bench's stone top, niches' sills, the shelves on toilets' boxes and half walls;
  *   each in its stone (one of WORKTOPS, or the light stone shelves are), with the length of its front edge.
  * - Panelling: a bed wall's, a TV wall's faces, each look in what it's made of, its headboard and the boards along its
@@ -22,7 +24,7 @@ import polygonClipping from 'polygon-clipping'
 import { beamFinish, builtBox, halfWallBoxes, hangDepth } from './built'
 import { aroundColumns, wallColumns } from './developed'
 import { finishOf, FINISHES, WALL_WHITE, wallBands, wallSurfaceAt } from './finishes'
-import { add, area, bbox, dist, inwardNormal, mul, overlapArea, pointInPolygon, projectOnSegment, signedArea } from './geometry'
+import { add, area, bbox, dist, dot, inwardNormal, mul, overlapArea, pointInPolygon, projectOnSegment, signedArea, sub } from './geometry'
 import {
   bandEdge,
   ceilingColor,
@@ -55,8 +57,10 @@ import { bedsideOf } from './bedside'
 import { areaOf, fittedBuilt } from './fitted'
 import { panelBuilt, partRelief } from './panelling'
 import { stuff } from './joinery'
+import { railingPosts } from './railing'
+import { surroundBuilt } from './surround'
 import type { Ceiling, CeilingStyle, FaceLook, Floor, PlanSymbol, Point, Room, Stuff, Surface, WallSurface } from './types'
-import { aroundCuts, cutsFor, nicheDepth, roomFaces, wallBehind, wallOpenings } from './walls'
+import { aroundCuts, cutsFor, nicheDepth, outerFaces, roomFaces, wallBehind, wallOpenings } from './walls'
 import type { Opening } from './walls'
 
 export type TakeoffPlace = 'floor' | 'wall' | 'ceiling' | 'stone' | 'panel'
@@ -272,12 +276,16 @@ function roomParts(ctx: Ctx, room: Room) {
   ctx.out.push({ room: room.id, place: 'floor', what: 'Floor', surface: room.floor, area: floorArea(room, floor.rooms) })
   const hole = Math.max(0, overlapArea(room.points, ctx.under) - roomsInside(room, floor.rooms).reduce((s, r) => s + overlapArea(roomOuter(r), ctx.under), 0))
   if (hole > 0.5) ctx.out.push({ room: room.id, place: 'floor', what: 'Stair opening', surface: room.floor, area: -hole })
-  if (isOutdoor(room)) return isCovered(room) ? ceilingParts(ctx, room) : undefined
+  const outside = isOutdoor(room)
+  const posts = outside ? railingPosts(room, floor.rooms) : []
+  const under = overlapArea(room.points, posts)
+  if (under > 0.5) ctx.out.push({ room: room.id, place: 'floor', what: 'Covered by what’s built on it', surface: room.floor, area: -under })
 
   // Its walls, as the 3D view finishes them: each face round the room up to its ceiling, around its doors and windows
-  // (a niche's opening too: its lining's its own part) and the columns standing on it.
+  // (a niche's opening too: its lining's its own part) and the columns standing on it. Round a balcony, the building's,
+  // where they've been given a finish there, less what its railing's posts stand against.
   const gaps = hiddenGapWalls(floor, room)
-  for (const f of roomFaces(room, floor.rooms)) {
+  for (const f of outside ? (room.outerWall ? outerFaces(room, floor.rooms) : []) : roomFaces(room, floor.rooms)) {
     if (f.s2 - f.s1 < 1) continue
     const top = wallTop(ctx, room, f.edge, gaps)
     const cuts = cutsFor(ctx.openings, f.a, f.dir, mul(f.inward, -1), f.t, f.s2).filter((c) => c.side !== 'outer')
@@ -289,10 +297,16 @@ function roomParts(ctx: Ctx, room: Room) {
         const [w1, w2] = [sign * s1, sign * s2].sort((x, y) => x - y)
         a += aroundColumns(cols, w1, w2).reduce((t, [p, q]) => t + q - p, 0) * (z1 - z0)
       }
-      if (a > 0.5) ctx.out.push({ room: room.id, place: 'wall', what: 'Walls', surface: band.surface, area: a })
+      if (a > 0.5) ctx.out.push({ room: room.id, place: 'wall', what: outside ? 'The building’s wall' : 'Walls', surface: band.surface, area: a })
+    }
+    for (const ring of posts) {
+      const off = ring.map((p) => dot(sub(p, f.a), f.inward))
+      if (Math.min(...off) > 1) continue
+      const along = ring.map((p) => dot(sub(p, f.a), f.dir))
+      clad(ctx, { room: room.id, what: 'Hidden behind what’s built' }, wallOf(room, f.edge), Math.min(f.s2, Math.max(...along)) - Math.max(f.s1, Math.min(...along)), 0, Math.min(top, room.railing!.height), -1)
     }
   }
-  ceilingParts(ctx, room)
+  if (isCovered(room)) ceilingParts(ctx, room)
 }
 
 /** The length of a ceiling's edge (`poly`'s sides), but where it runs on into the next room's ceiling. */
@@ -761,6 +775,31 @@ function doorwayFloor(sym: PlanSymbol, ctx: Ctx) {
 }
 
 /**
+ * The plaster round a door or window outside (see surroundBuilt), in its paint, as a painter measures it: the front and both
+ * sides of each pilaster, the front, the two ends and the underside (over the opening) of the head, its mouldings taken as
+ * flat. Off the wall behind it, where that's a finish to buy: on a balcony that's been given one.
+ */
+function surroundParts(sym: PlanSymbol, ctx: Ctx) {
+  const b = surroundBuilt(sym, ctx.floor)
+  if (!b) return
+  const room = b.room?.id ?? ''
+  const part = { room, what: 'Plaster round doors and windows, outside', from: sym.id }
+  const paint: WallSurface = { finish: 'paint', color: b.color ?? WALL_WHITE }
+  const wall = b.room?.outerWall
+  const behind = { room, what: 'Hidden behind what’s built', from: sym.id }
+  const each = b.pilasters.reduce((s, p) => s + p.x1 - p.x0, 0)
+  for (const p of b.pilasters) {
+    clad(ctx, part, paint, p.x1 - p.x0 + 2 * b.out, p.y0, p.y1)
+    if (wall) clad(ctx, behind, wall, p.x1 - p.x0, p.y0, p.y1, -1)
+  }
+  const h = b.head
+  if (!h) return
+  clad(ctx, part, paint, h.x1 - h.x0 + 2 * b.out, h.y0, h.y1)
+  cladFlat(ctx, part, paint, (h.x1 - h.x0 - each) * b.out, h.y0)
+  if (wall) clad(ctx, behind, wall, h.x1 - h.x0, h.y0, h.y1, -1)
+}
+
+/**
  * What each kind of item does to the finished surfaces round it. Doors, windows and niches (items set in a wall) also
  * have their openings taken off the walls (see roomParts).
  */
@@ -935,6 +974,7 @@ export function takeoff(floor: Floor, below?: Floor, above = false): TakeoffPart
     const rule = RULES[sym.type]
     if (rule) rule(sym, ctx, symbolPose(sym, floor.rooms))
     doorwayFloor(sym, ctx)
+    surroundParts(sym, ctx)
   }
   cache.set(floor, { below, above, parts: ctx.out })
   return ctx.out

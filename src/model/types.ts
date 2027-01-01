@@ -308,6 +308,11 @@ export interface Room {
   /** An outdoor space: whether there's a ceiling over it (a balcony has one if left out, a terrace doesn't: see isCovered). */
   covered?: boolean
   railing?: Railing
+  /**
+   * An outdoor space: the finish of the building's wall as it's seen from there (plain white if left out). Its columns,
+   * a masonry railing and the surrounds of the doors and windows in that wall are in its color, unless they've their own.
+   */
+  outerWall?: WallSurface
   /** Items with the same group id are selected and moved together. */
   groupId?: string
 }
@@ -352,12 +357,33 @@ export interface Threshold {
 
 export type OutdoorKind = 'balcony' | 'terrace'
 
-export type RailingStyle = 'glass' | 'metal' | 'solid' | 'none'
+export type RailingStyle = 'glass' | 'metal' | 'solid' | 'classic' | 'none'
 
+/** A balcony's railing (see model/railing): what's as usual for its style is left out. */
 export interface Railing {
   style: RailingStyle
   /** Height above the balcony floor. */
   height: number
+  /** The color (hex) of all of it; glass has none. */
+  color?: string
+  /** A parapet's or a classic one's: how wide the coping on it is (cm). */
+  coping?: number
+  /** A classic one's: how wide the posts at its corners, and its ends against the house, are (cm; 0: none). */
+  posts?: number
+  /** A classic one's: wrought-iron scrolls in the middle of its long runs. */
+  scrolls?: boolean
+}
+
+/** What's round a door or window on the outside of the building (see model/surround): what's as usual is left out. */
+export interface Surround {
+  /** Its pilasters: how wide they are, and how far they stand out from the wall (cm). */
+  width?: number
+  out?: number
+  fluted?: boolean
+  /** The head over it: with a cornice on top, unless this is false. */
+  cornice?: false
+  /** Its color (hex). */
+  color?: string
 }
 
 /** Where a room's hidden LED strip runs. */
@@ -719,6 +745,8 @@ export interface PlanSymbol {
    * in the door's own finish instead of slats (`plain`: see panelOver).
    */
   slats?: { width: number; side?: 'other' | 'both'; color?: string; style?: 'over' | 'beside' | 'wall'; look?: 'battens' | 'fluted' | 'wide' | 'fine' | 'plain' }
+  /** Doors, openings and windows in an outside wall: pilasters and a head round them on its outer face (see model/surround). */
+  surround?: Surround
   /** Built-in furniture: what it's made of and how its fronts look (see model/joinery). */
   joinery?: Joinery
   /** A corner dressing table's, and a TV unit with a desk's, own choices (see model/fitted). */

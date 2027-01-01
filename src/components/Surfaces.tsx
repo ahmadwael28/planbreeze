@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { BrickWall, ChevronRight, Columns4, Gem, Grid2x2, PanelTop } from 'lucide-react'
-import { t } from '@/i18n'
+import { t, tc } from '@/i18n'
 import { finishLabel, panelName, stoneName, useTakeoff } from '@/hooks/use-takeoff'
 import { cn } from '@/lib/utils'
 import { isCovered } from '@/model/project'
@@ -54,8 +54,9 @@ export function RoomSurfaces({ room, units }: { room: Room; units: Units }) {
   const [open, setOpen] = useState(false)
   const s = roomSurfaces(parts, room.id)
   const rows: [string, number][] = [
-    [t('Floor'), s.floor],
-    ...(room.kind ? [] : ([[t('Walls'), s.walls]] as [string, number][])),
+    [tc('finish', 'Floor'), s.floor],
+    // (A balcony's: the building's, where it's been given a finish there, and the plaster round its doors and windows.)
+    ...(room.kind && s.walls < 0.5 ? [] : ([[t('Walls'), s.walls]] as [string, number][])),
     ...(isCovered(room) ? ([[t('Ceiling'), s.ceiling]] as [string, number][]) : []),
   ]
   return (

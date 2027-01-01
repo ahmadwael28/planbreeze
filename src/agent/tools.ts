@@ -94,7 +94,19 @@ const RoomLook = {
     .nullable()
     .optional(),
   covered: z.boolean().optional().describe('A balcony or terrace: with a ceiling over it.'),
-  railing: z.object({ style: z.enum(['glass', 'metal', 'solid', 'none']), height: size.optional() }).optional().describe('A balcony’s or terrace’s.'),
+  railing: z
+    .object({
+      style: z.enum(['glass', 'metal', 'solid', 'classic', 'none']).optional().describe('classic: a moulded stone base, square balusters and a coping.'),
+      height: size.optional(),
+      color: Color.nullable().optional().describe('Of all of it, but glass: Cream stone, White, Beige, Sand, Grey, Charcoal, Black, or #rrggbb. null: as usual (classic: cream stone, or the building’s wall’s color there).'),
+      thickness: size.optional().describe('How thick it is, a classic one’s base (cm).'),
+      coping: size.optional().describe('solid, classic: how wide the coping on it is (10 to 40 cm).'),
+      posts: cm.optional().describe('classic: how wide the posts at its corners and its ends are (15 to 40 cm, usually 25). 0: none.'),
+      scrolls: z.boolean().optional().describe('classic: wrought-iron scrolls in the middle of long runs, three balusters each side.'),
+    })
+    .optional()
+    .describe('A balcony’s or terrace’s.'),
+  outer_wall: WallSurface.nullable().optional().describe('A balcony’s or terrace’s: the finish of the building’s wall as it’s seen from there. Columns on it, a stone railing and the surrounds of doors and windows are in its color unless they have their own. null: plain white.'),
 }
 
 const Points = z.array(z.object({ x: cm, y: cm })).min(3).max(100)

@@ -61,6 +61,7 @@ import { personLook, restOn } from '@/model/people'
 import { nicheDepth } from '@/model/walls'
 import { BENCH_TOP, FLOATING_BENCH, vanityClear, VANITY_TOP } from '@/model/built'
 import { tiledBasin, vanityBasin, wallSpout } from '@/model/vanity'
+import { classicModel } from './mouldings'
 import { worktopMaterial } from './worktops'
 import {
   chairsAlong,
@@ -109,6 +110,7 @@ import { bowlsOf, DISPENSER, dispenserAt, DIVIDER, fridgeDoors, frontKnobs, gasH
 import type { GasHob } from '@/model/kitchen'
 import { flueRun } from '@/model/stacking'
 import { MIRROR_FRAMES, mirrorCut, WALL_MIRROR, wallMirrorLight } from '@/model/mirrors'
+import { classicRailing, railingOf } from '@/model/railing'
 import type { MirrorShape, PlanSymbol, Point, Room } from '@/model/types'
 
 /** How much more light frosted glass gives a room than it's seen to, as the sky does (see Stage's SKY_LIGHT and SKY_SEEN). */
@@ -5297,16 +5299,26 @@ function windowUnit(k: Kit, sym: PlanSymbol, w: number, h: number, wallT: number
 
 /**
  * A balcony's railing along the given runs (its open edges), in world position. Glass panels on a
- * metal shoe, metal balusters, or a solid parapet with a coping stone.
+ * metal shoe, metal balusters, a solid parapet with a coping stone, or a classic one (built whole, from
+ * its own model: see classicRailing). In its color, if it's been given one.
  */
-export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: Materials, hl: boolean, base: number): THREE.Group {
+export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: Materials, hl: boolean, base: number, rooms: Room[] = [room]): THREE.Group {
   const g = new THREE.Group()
-  const style = room.railing?.style ?? 'glass'
+  const look = railingOf(room)
+  const { style, height: h, thick: t, color } = look
   if (style === 'none') return g
-  const h = room.railing?.height ?? 105
-  const t = room.wallThickness
   const sa = signedArea(room.points)
   const q = (color: string, finish?: Finish) => mats.get(color, hl, finish)
+  if (style === 'classic') {
+    const { stone, iron } = classicModel(classicRailing(room, rooms), look, base)
+    for (const [geo, mat] of [[stone, q(color!, 'plaster')], [iron, q(COLORS.dark, 'satin')]] as const) {
+      if (!geo) continue
+      const m = mesh(geo, mat)
+      m.userData.laid = true
+      g.add(m)
+    }
+    return g
+  }
   for (const { a, b } of runs) {
     const L = Math.hypot(b.x - a.x, b.y - a.y)
     if (L < 2) continue
@@ -5320,15 +5332,16 @@ export function railingModel(room: Room, runs: { a: Point; b: Point }[], mats: M
       seg.add(box(L - 0.5, h - 13, 1.2, 0, 8, 0, mats.glass()))
       seg.add(rbox(L, 4.5, t + 1, 1.8, 0, h - 5, 0, q(COLORS.chrome, 'chrome')))
     } else if (style === 'metal') {
-      const metal = q(COLORS.dark, 'metal')
+      // (In a color, it's painted.)
+      const metal = color ? q(color, 'satin') : q(COLORS.dark, 'metal')
       seg.add(rbox(L, 4, t + 1, 1.5, 0, h - 4, 0, metal))
       seg.add(box(L, 3, 3, 0, 8, 0, metal))
       for (const e of [-1, 1]) seg.add(box(4, h - 4, 4, e * (L / 2 - 2), 0, 0, metal))
       const count = Math.max(1, Math.round(L / 12))
       for (let i = 1; i < count; i++) seg.add(box(1.6, h - 15, 1.6, -L / 2 + (i * L) / count, 11, 0, metal))
     } else {
-      seg.add(box(L, h - 5, t, 0, 0, 0, q(COLORS.wall)))
-      seg.add(rbox(L + 1, 5, t + 5, 1, 0, h - 5, 0, q(COLORS.stone, 'satin')))
+      seg.add(box(L, h - 5, t, 0, 0, 0, color ? q(color, 'plaster') : q(COLORS.wall)))
+      seg.add(rbox(L + 1, 5, look.coping, 1, 0, h - 5, 0, color ? q(color, 'satin') : q(COLORS.stone, 'satin')))
     }
     g.add(seg)
   }

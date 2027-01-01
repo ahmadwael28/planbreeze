@@ -85,7 +85,7 @@ import { FINISHES } from '@/model/finishes'
 import { beamFinish, vanityClear } from '@/model/built'
 import { roomSurfaces } from '@/model/takeoff'
 import { finishLabel, useTakeoff } from '@/hooks/use-takeoff'
-import { DEFAULT_RAILING, isCovered, isOpen, isOutdoor, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
+import { isCovered, isOpen, isOutdoor, ledgeNear, linedUp, OUTDOOR, RAILING_THICKNESS, ROOM_COLORS, roomOuter, setWallLength, symbolPose } from '@/model/project'
 import { wallAcross } from '@/model/divide'
 import { beamSpan } from '@/model/beams'
 import { ALCOVE_SILL, alcoveOpenings, stoneSill, CABINETS, curtainLayers, frameOf, givesLight, hasGlass, LEDGE_HEIGHT, LEDGE_RANGE, ledgeHeight, NICHES, SKIN_TONES, TANK_BOX_RANGE, tankBoxDepth, vanityLight, vanitySinks, vanityUnderlit, STYLES, styleOf, SYMBOL_MAP, tvInches, tvSize, windowOpens, WORKTOPS, worktopOf, hasWorktop } from '@/model/symbols'
@@ -109,9 +109,10 @@ import { washerCabinetHeight } from '@/model/cabinets'
 import { addDryer, chooseStyle, chooseTankBox, deepenTankBox, DOOR_DEFAULT, mountToilet, raiseLedge, resizeItem, setUpperKind, shapeUpper, shapeWasherCabinet, upperKind, washerUnder } from '@/model/choices'
 import type { UpperKind } from '@/model/choices'
 import type { FrameColor } from '@/model/symbols'
+import { canSurround, outerFace, surroundSaid } from '@/model/surround'
 import { formatArea, formatLength } from '@/model/units'
 import { PERSON, PERSON_PRESETS, personLook, personSupport, POSE_NAMES } from '@/model/people'
-import type { Dimension, Floor, ItemRef, OutdoorKind, PlanSymbol, Project, RailingStyle, Room, RoomUse, SavedView, Surface, Units } from '@/model/types'
+import type { Dimension, Floor, ItemRef, OutdoorKind, PlanSymbol, Project, Room, RoomUse, SavedView, Surface, Units } from '@/model/types'
 import {
   arrangeSelection,
   autoDimension,
@@ -167,7 +168,8 @@ import { Choice } from './Choice'
 import { ColorInput } from './ColorInput'
 import { CORNER_SHOWERS, cutLine, doorRun, doorsOf, fittingPlace, HEAD_FACE, headOf, headPoint, RAIN_LOWEST, rainDrop, showerFittings, showerGlass, showerRuns, NEO, startsLeft, wayIn } from '@/model/shower'
 import type { WallPlace, WallPoint } from '@/model/shower'
-import { CeilingColor, FloorSection, WallsSection } from './FinishProps'
+import { CeilingColor, FloorSection, OuterWallSection, WallsSection } from './FinishProps'
+import { RailingControls, railingSaid, SurroundControls } from './OutsideProps'
 import { worktopSwatch } from './swatches'
 import { skirtingOf } from '@/model/skirting'
 import { hasThreshold } from '@/model/thresholds'
@@ -428,6 +430,7 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
       } else {
         r.kind = undefined
         delete r.covered
+        delete r.outerWall
         r.wallThickness = defaultWall
       }
     })
@@ -463,7 +466,7 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
       kind={<Badge variant="secondary">{room.kind ? t(OUTDOOR[room.kind].name) : t('Room')}</Badge>}
       actions={<ItemActions />}
     >
-      <Panel id="room" icon={House} title={room.kind ? t(OUTDOOR[room.kind].name) : t('Room')} summary={[use ? t(use.name) : undefined, formatArea(a, units)].filter(Boolean).join(' · ')} open>
+      <Panel id="room" icon={House} title={room.kind ? t(OUTDOOR[room.kind].name) : t('Room')} summary={[use ? t(use.name) : undefined, formatArea(a, units), balcony ? railingSaid(room, units) : undefined].filter(Boolean).join(' · ')} open>
         <Field label={t('Name')}>{(id) => <TextInput id={id} value={room.name} onChange={(v) => renameRoom(room.id, v)} />}</Field>
         <Choice
           label={t('Type')}
@@ -479,44 +482,7 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         {!balcony && <OpenSpaceControls room={room} />}
         {balcony && (
           <>
-            <Field label={t('Railing')}>
-              {() => (
-                <Select
-                  value={room.railing?.style ?? DEFAULT_RAILING.style}
-                  onValueChange={(v) =>
-                    updateRoom(room.id, (r) => {
-                      r.railing = { ...(r.railing ?? DEFAULT_RAILING), style: v as RailingStyle }
-                      // A parapet is a wall; railings are slim.
-                      if (v === 'solid' && r.wallThickness < 10) r.wallThickness = 15
-                      if (v !== 'solid' && r.wallThickness >= 10) r.wallThickness = RAILING_THICKNESS
-                    })
-                  }
-                >
-                  <SelectTrigger size="sm" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="glass">{t('Glass panels')}</SelectItem>
-                    <SelectItem value="metal">{t('Metal balusters')}</SelectItem>
-                    <SelectItem value="solid">{t('Solid wall (parapet)')}</SelectItem>
-                    <SelectItem value="none">{t('No railing')}</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-            {room.railing?.style !== 'none' && (
-              <Field label={t('Railing height')}>
-                {(id) => (
-                  <LengthInput
-                    id={id}
-                    value={room.railing?.height ?? DEFAULT_RAILING.height}
-                    units={units}
-                    min={30}
-                    onChange={(v) => updateRoom(room.id, (r) => void (r.railing = { ...(r.railing ?? DEFAULT_RAILING), height: v }))}
-                  />
-                )}
-              </Field>
-            )}
+            <RailingControls room={room} units={units} />
             <p className="text-xs text-muted-foreground">{t("There's no railing where it meets the house. Put a door in the house wall to step out onto it.")}</p>
             <label className="flex items-center justify-between gap-2 text-sm">
               <span>{t('Ceiling over it')}</span>
@@ -538,7 +504,7 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         />
       </Panel>
 
-      <Panel id="room-floor" icon={Grid2x2} title={t('Floor')} summary={finish(room.floor, 'floor')}>
+      <Panel id="room-floor" icon={Grid2x2} title={tc('finish', 'Floor')} summary={finish(room.floor, 'floor')}>
         <FloorSection room={room} units={units} />
         <Field label={room.floor ? t('Plan color') : t('Floor color')}>
           {() => (
@@ -560,6 +526,11 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
       {!balcony && (
         <Panel id="room-walls" icon={Paintbrush} title={t('Wall finishes')} summary={room.wallFinishes?.some(Boolean) ? `${wallFinish} · ${t('some walls their own')}` : wallFinish}>
           <WallsSection room={room} units={units} />
+        </Panel>
+      )}
+      {balcony && (
+        <Panel id="room-walls" icon={Paintbrush} title={t('The building’s wall')} summary={room.outerWall ? finish(room.outerWall, 'wall') : t('Plain white')}>
+          <OuterWallSection room={room} units={units} />
         </Panel>
       )}
 
@@ -708,9 +679,9 @@ function RoomProps({ room, units }: { room: Room; units: Units }) {
         title={t('Surfaces to finish')}
         summary={
           balcony
-            ? [`${t('Floor')} ${formatArea(surfaces.floor, units)}`, covered ? `${t('Ceiling')} ${formatArea(surfaces.ceiling, units)}` : ''].filter(Boolean).join(' · ')
+            ? [`${tc('finish', 'Floor')} ${formatArea(surfaces.floor, units)}`, surfaces.walls > 0.5 ? `${t('Walls')} ${formatArea(surfaces.walls, units)}` : '', covered ? `${t('Ceiling')} ${formatArea(surfaces.ceiling, units)}` : ''].filter(Boolean).join(' · ')
             : [
-                `${t('Floor')} ${formatArea(surfaces.floor, units)}`,
+                `${tc('finish', 'Floor')} ${formatArea(surfaces.floor, units)}`,
                 `${t('Walls')} ${formatArea(surfaces.walls, units)}`,
                 `${t('Ceiling')} ${formatArea(surfaces.ceiling, units)}`,
                 surfaces.stone > 0.5 ? `${t('Stone')} ${formatArea(surfaces.stone, units)}` : '',
@@ -3023,6 +2994,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
     })
   }
 
+  if (canSurround(sym.type) && (sym.surround || outerFace(sym, floor))) options.push({ key: 'surround', said: surroundSaid(sym, units), node: <SurroundControls sym={sym} floor={floor} units={units} /> })
   if (isGas(sym)) options.push({ key: 'flue', said: flueSaid(sym), node: <HeaterFlue sym={sym} floor={floor} units={units} /> })
 
   // Its look: its style, its finish (frame), its worktop or stone top. (A heater's kind is with its size, which goes by it.)

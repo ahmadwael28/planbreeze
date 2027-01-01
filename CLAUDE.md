@@ -79,6 +79,13 @@ Where a floor's pattern starts is `floorOrigins` (`model/divide.ts`), for the pl
 - **Tiles placed one by one never move.** Change `cells` through `placeTiles`: where the layout ran on from another room, it notes where it starts (`from`), as it goes by itself from then on.
 - **A metal strip's size** comes from `stripOf`, its widths from `COVERS`; the usual one's left out (`coverWide`).
 
+## Balconies from outside: railing, surrounds, the building's wall
+
+- **A railing goes by `railingOf`** (`model/railing.ts`), never by `room.railing` itself: what's usual for its style is in there and left out of the plan, and it's changed through `changeRailing`. A style from before there was a classic one is built as it always was (`three/mouldings.test.ts` has its measures) unless it's given a color. Where a classic one's parts go is `classicRailing`; its posts stand into the balcony, so the floor, the skirting and the surrounds stop at them (`railingPosts`).
+- **The plaster round a door or window outside** (`surround`, `model/surround.ts`) is on the one face of its wall with no room behind it (`outerFace`). `surroundBuilt` keeps it to the wall there is, and the 3D view, the plan, the takeoff and the skirting go by it. Furniture is moved clear of it, or back, by `clearOfSurrounds`, after every change (`standOff` in the store).
+- **The building's wall as a balcony sees it** is the balcony's `outerWall`, never its `walls` (agents may have set those, and they did nothing). `wallSurfaceAt` and `wallPatches` read it, so columns are clad in it; a stone railing and the surrounds take its color (`outerWallColor`) unless they've their own. With none set, it's `balconyWalls`, as it always was.
+- **Mouldings are made in `three/mouldings.ts`**: flat faces and a few sides to each round, all one shape for the stone and one for the iron.
+
 ## Lengths and room shapes
 
 - **Typed lengths** go through `parseLength(text, units, near)` (`src/model/units.ts`). It reads Arabic digits and units. A plain number is metres or centimetres, whichever is nearer `near`: the field's current value, or the length being drawn. A new length field uses `LengthInput` (which shows how the text reads as it's typed), not a number input.
