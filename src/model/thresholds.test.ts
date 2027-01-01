@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 import { connectedRooms, floorOrigin, floorOrigins, placeTiles } from './divide'
 import { newFloor, newRoom, newSymbol, rectPoints } from './project'
-import { coverWide, oneFloor, sameThreshold, stripOf } from './thresholds'
+import { METALS, metalOf } from './metals'
+import { coverWide, oneFloor, sameThreshold, stripOf, thresholdMaterial } from './thresholds'
 import type { Floor, PlanSymbol, Point, RoomFloor, Threshold } from './types'
 
 const OAK: RoomFloor = { finish: 'parquet', color: '#c09466', pattern: 'herringbone', size: [9, 60] }
@@ -117,6 +118,14 @@ describe('a metal strip', () => {
     expect(stripOf({ kind: 'cover', width: 2.5 })).toEqual({ wide: 2.5, proud: 0.12 })
     // Between them it's as it was.
     expect(stripOf({ kind: 'strip', metal: 'brass' })).toEqual({ wide: 1.2, proud: 0 })
+  })
+
+  it('comes in these metals, of steel unless another’s chosen', () => {
+    expect(METALS.map((m) => m.id)).toEqual(['steel', 'steel-polished', 'aluminium', 'brass', 'champagne', 'rose-gold', 'bronze', 'black'])
+    expect(metalOf(undefined).id).toBe('steel')
+    expect(metalOf('champagne')).toMatchObject({ hex: '#c3a577', look: 'metal' })
+    expect(metalOf('rose-gold')).toMatchObject({ hex: '#c48c78', look: 'metal' })
+    expect(thresholdMaterial({ kind: 'cover', metal: 'rose-gold' })).toBe('Rose gold')
   })
 
   it('has its usual width left out', () => {

@@ -305,6 +305,13 @@ describe('furniture', () => {
     await expect(ask('edit_items', { changes: [{ id, options: { threshold: { kind: 'strip', width: 2.5 } } }] })).rejects.toThrow('only a strip over the tiles')
   })
 
+  it('is trimmed in champagne or rose gold, as strips and skirting are', async () => {
+    await ask('place_items', { items: [{ type: 'door', options: { threshold: { kind: 'strip', metal: 'champagne' } }, place: { between: ['Living', 'Bedroom'] } }] })
+    expect(of('door')[0].threshold).toEqual({ kind: 'strip', metal: 'champagne' })
+    await ask('edit_rooms', { changes: [{ room: 'Living', skirting: { of: 'metal', which: 'rose-gold' } }] })
+    expect(room('Living').skirting).toEqual({ of: 'metal', metal: 'rose-gold' })
+  })
+
   it('with a wrong option isn’t placed, and why is said', async () => {
     await expect(ask('place_items', { items: [{ type: 'sofa', options: { doors: 'sliding' }, place: { room: 'Living' } }] })).rejects.toThrow('sofa has no option "doors"')
     await expect(ask('place_items', { items: [{ type: 'toilet', options: { mount: 'ceiling' }, place: { room: 'Bath' } }] })).rejects.toThrow('"floor" | "wall" | "back"')

@@ -12,6 +12,8 @@ export const METALS: Metal[] = [
   { id: 'steel-polished', name: 'Polished stainless steel', hex: '#dddfe2', look: 'chrome' },
   { id: 'aluminium', name: 'Aluminium', hex: '#c4c7cc', look: 'metal' },
   { id: 'brass', name: 'Brass (gold)', hex: '#c9a45c', look: 'metal' },
+  { id: 'champagne', name: 'Champagne', hex: '#c3a577', look: 'metal' },
+  { id: 'rose-gold', name: 'Rose gold', hex: '#c48c78', look: 'metal' },
   { id: 'bronze', name: 'Bronze', hex: '#7a5a3a', look: 'metal' },
   { id: 'black', name: 'Matt black', hex: '#26272a', look: 'metal' },
 ]

@@ -163,6 +163,7 @@ export default {
   'Polished stainless steel': 'ستانلس لامع',
   'Aluminium': 'ألومنيوم',
   'Brass (gold)': 'نحاس (ذهبي)',
+  'Rose gold': 'روز جولد',
   'Matt black': 'أسود مطفي',
   // Takeoff
   'In doorways': 'عند فتحات الأبواب',
