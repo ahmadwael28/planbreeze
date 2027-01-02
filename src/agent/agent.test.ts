@@ -334,6 +334,31 @@ describe('furniture', () => {
     await expect(ask('edit_items', { changes: [{ id, options: { threshold: { kind: 'strip', width: 2.5 } } }] })).rejects.toThrow('only a strip over the tiles')
   })
 
+  it('is a TV unit and a display cabinet in the doors’ oak', async () => {
+    const oak = 'wood:#c19a6b'
+    const said = await ask('describe_item', { type: 'tv-stand' })
+    expect(said).toContain('- joinery: what it’s made of')
+    expect(said).toContain('Materials, wood: ')
+    expect(said).toContain('Materials, stone: ')
+    // (A cornice isn't of stone.)
+    expect(await ask('describe_item', { type: 'display-cabinet' })).not.toContain('Materials, stone: ')
+    await ask('place_items', {
+      items: [
+        { type: 'tv-stand', width: 300, options: { joinery: { body: oak, front: { look: 'panels', stuff: oak } } }, place: { room: 'Living', wall: 'north' } },
+        { type: 'display-cabinet', place: { room: 'Living', wall: 'south' } },
+      ],
+    })
+    // (Its fronts are like its body, so that's all there is to say.)
+    expect(of('tv-stand')[0].joinery).toEqual({ body: oak })
+    const { id } = of('display-cabinet')[0]
+    await ask('edit_items', { changes: [{ id, options: { joinery: { body: 'wood:#C19A6B', front: { look: 'fine', stuff: 'wood:Walnut' }, handle: 'bar', metal: 'black' } } }] })
+    expect(of('display-cabinet')[0].joinery).toEqual({ body: oak, front: { look: 'fine', stuff: 'wood:#6a4a32' }, handle: 'bar', metal: 'black' })
+    await expect(ask('edit_items', { changes: [{ id, options: { joinery: { top: 'stone:galala' } } }] })).rejects.toThrow('joinery: top')
+    await expect(ask('edit_items', { changes: [{ id, options: { joinery: { base: 'legs' } } }] })).rejects.toThrow('base')
+    await ask('edit_items', { changes: [{ id, options: { joinery: null } }] })
+    expect(of('display-cabinet')[0]).not.toHaveProperty('joinery')
+  })
+
   it('is trimmed in champagne or rose gold, as strips and skirting are', async () => {
     await ask('place_items', { items: [{ type: 'door', options: { threshold: { kind: 'strip', metal: 'champagne' } }, place: { between: ['Living', 'Bedroom'] } }] })
     expect(of('door')[0].threshold).toEqual({ kind: 'strip', metal: 'champagne' })

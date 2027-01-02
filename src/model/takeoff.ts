@@ -55,6 +55,7 @@ import { vanityBasin } from './vanity'
 import { doorFit, doorSlats, doorStuff, HIDDEN_LEAF, hiddenLeaf, panelOver, SLATTED_DOORS, slatLook, slatsOnFace, slatSurface, wallFaces } from './doors'
 import { bedsideOf } from './bedside'
 import { areaOf, fittedBuilt } from './fitted'
+import { livingOf } from './living'
 import { panelBuilt, partRelief } from './panelling'
 import { stuff } from './joinery'
 import { railingColumns, railingPosts } from './railing'
@@ -602,6 +603,13 @@ const niche: Rule = (sym, ctx, pose) => {
   if (stoneSill(sym)) stone(ctx, room, 'Niche sills', worktopOf(sym).id, (w + 1) * (r + 1.5), w + 1, sym.id)
 }
 
+/** A TV unit's, a TV table's or a sideboard's top, in stone: as big as it is. */
+const livingTop: Rule = (sym, ctx, pose) => {
+  const room = roomAt(ctx.floor, pose)
+  const { top } = livingOf(sym)
+  if (room && top.kind === 'stone') stone(ctx, room, 'Furniture tops', top.id, sym.width * sym.depth, sym.width, sym.id)
+}
+
 /** A corner dressing table's top, a TV unit's with a desk: in stone, as big as they're cut. */
 const fittedTops: Rule = (sym, ctx, pose) => {
   const room = roomAt(ctx.floor, pose)
@@ -897,6 +905,9 @@ const RULES: Record<string, Rule> = {
     const a = b.style === 'pedestal' ? Math.PI * b.corner ** 2 : sym.width * sym.depth - (1 - Math.PI / 4) * b.corner ** 2
     stone(ctx, room, 'Furniture tops', b.topOf.id, a, sym.width, sym.id)
   },
+  'tv-unit': livingTop,
+  'tv-stand': livingTop,
+  sideboard: livingTop,
   // Built to fit: their stone tops, by the shape they're cut to (round a column, too).
   'dressing-corner': fittedTops,
   'tv-desk': fittedTops,
@@ -938,8 +949,8 @@ const RULES: Record<string, Rule> = {
 const UNTOUCHED = new Set([
   'door-barn', 'door-pocket',
   'curtain', 'blind',
-  'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'tv-unit', 'display-cabinet', 'sideboard', 'coffee-corner',
-  'tv-stand', 'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
+  'sofa', 'sofa-corner', 'armchair', 'coffee-table', 'sofa-table', 'display-cabinet', 'coffee-corner',
+  'tv', 'dining-table', 'round-table', 'chair', 'bookshelf', 'plant',
   'bed-double', 'bed-padded', 'bed-single', 'wardrobe', 'wardrobe-corner', 'dressing-table', 'desk', 'desk-corner',
   'wall-cabinet', 'range-hood', 'oven-tower', 'fridge', 'washer-cabinet',
   'washbasin', 'towel-rail', 'towel-radiator', 'shower-quadrant', 'shower-neo',

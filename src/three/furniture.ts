@@ -43,9 +43,11 @@ import { figure } from './person'
 import type { Stuff } from './person'
 import { bent, cover, cushion, drapery, leaf, pillow, piping, taper, tube } from './shapes'
 import type { CushionLook } from './shapes'
-import { bedside, headboard, stuffMat } from './joinery'
+import { bedside, frontOn, headboard, stuffMat } from './joinery'
 import { bedsideOf, headCloth, headPieces, hasLamp, BED_HEAD } from '@/model/bedside'
-import { stuffOf } from '@/model/joinery'
+import { slatRelief, stuffOf } from '@/model/joinery'
+import { livingOf } from '@/model/living'
+import type { Living } from '@/model/living'
 import { HEADS } from '@/model/panelling'
 import { fanShapes } from './fans'
 import type { FanPart, FanStuff } from './fans'
@@ -451,7 +453,7 @@ function blob(r: number, x: number, y: number, z: number, mat: Mat, sy = 1) {
 }
 
 /** Deterministic pseudo-random numbers, so a model looks the same every time it's built. */
-function random(seed: string) {
+export function random(seed: string) {
   let h = 2166136261
   for (let i = 0; i < seed.length; i++) h = Math.imul(h ^ seed.charCodeAt(i), 16777619)
   return () => {
@@ -1334,16 +1336,24 @@ function front(
   y: number,
   z: number,
   color: string,
-  pull: 'bar' | 'post' | 'knob' | 'none',
-  pullAt: 'top' | 'middle' | 'side' | 'bottom' = 'top',
+  pull: Pull,
+  pullAt: PullAt = 'top',
   side = 1,
 ) {
   g.add(box(w, h, 1.9, x, y, z, k.q(color, frontFinish(color))))
+  pullOn(k, g, w, h, x, y, z + 0.95, pull, pullAt, side)
+}
+
+type Pull = 'bar' | 'post' | 'knob' | 'none'
+type PullAt = 'top' | 'middle' | 'side' | 'bottom'
+
+/** A front's handle, on its face at z, in its usual metal or another; `edge`: how far from the front's edge, where it's by one. */
+function pullOn(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number, pull: Pull, pullAt: PullAt, side: number, metal?: Mat, edge = pullAt === 'side' ? 4.5 : 5.5) {
   if (pull === 'none') return
-  const hz = z + 0.95
-  if (pull === 'knob') knob(k, g, x, y + h / 2, hz)
-  else if (pull === 'bar') barHandle(k, g, Math.min(w * 0.5, 32), x, pullAt === 'top' ? y + h - 5.5 : pullAt === 'bottom' ? y + 5.5 : y + h / 2, hz)
-  else barHandle(k, g, Math.min(h * 0.4, 36), pullAt === 'side' ? x + side * (w / 2 - 4.5) : x, y + h / 2, hz, true)
+  const by = pullAt === 'side' ? x + side * (w / 2 - edge) : x
+  if (pull === 'knob') knob(k, g, by, y + h / 2, z, metal)
+  else if (pull === 'bar') barHandle(k, g, Math.min(w * 0.5, 32), x, pullAt === 'top' ? y + h - edge : pullAt === 'bottom' ? y + edge : y + h / 2, z, false, metal)
+  else barHandle(k, g, Math.min(h * 0.4, 36), by, y + h / 2, z, true, metal)
 }
 
 function nightstand(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
@@ -1378,9 +1388,8 @@ interface WardrobeOpts {
   blind?: number
 }
 
-function glassDoor(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number) {
-  const frame = k.q('#2b2a29', 'metal')
-  const f = 2
+/** A glass door in a frame `f` wide: slim and of dark metal, as usual, or another. */
+function glassDoor(k: Kit, g: THREE.Group, w: number, h: number, x: number, y: number, z: number, frame: Mat = k.q('#2b2a29', 'metal'), f = 2) {
   for (const s of [-1, 1]) g.add(box(f, h, 2, x + s * (w / 2 - f / 2), y, z, frame))
   for (const yy of [y, y + h - f]) g.add(box(w - 2 * f, f, 2, x, yy, z, frame))
   g.add(box(w - 2 * f, h - 2 * f, 0.4, x, y + f, z, k.tinted()))
@@ -1488,34 +1497,42 @@ function wardrobe(k: Kit, w: number, d: number, h: number, o: WardrobeOpts) {
 
 const ORNAMENT_COLORS = ['#f1ece2', '#33475e', '#b99a62', '#8fa394', '#a4674c', '#ddd5c6', '#434a52', '#6b3a2a']
 
-/** Ornaments along a shelf from x0 to x1 at height y (up to maxH tall), in a cabinet `d` deep: vases, bowls, plates, figures. */
-function ornaments(k: Kit, g: THREE.Group, rand: () => number, x0: number, x1: number, y: number, d: number, maxH: number) {
+/**
+ * Ornaments along a shelf from x0 to x1 at height y (up to maxH tall), in a cabinet `d` deep: vases, bowls, plates,
+ * figures. The last is made smaller where there's less room left for it, or left out where it'd be too small for what it is.
+ */
+export function ornaments(k: Kit, g: THREE.Group, rand: () => number, x0: number, x1: number, y: number, d: number, maxH: number) {
   let x = x0 + 3
   while (x < x1 - 8) {
     const kind = Math.floor(rand() * 4)
     const mat = k.q(ORNAMENT_COLORS[Math.floor(rand() * ORNAMENT_COLORS.length)], 'ceramic')
     const z = -d * 0.12 + (rand() - 0.5) * d * 0.15
+    /** As big as there's room for: half of what's left before the end of the shelf. */
+    const fit = (r: number) => Math.min(r, (x1 - x) / 2)
     if (kind === 0) {
       // A vase.
       const vh = Math.min(maxH - 2, 12 + rand() * 18)
-      const r = 2.5 + rand() * 3
+      const r = fit(2.5 + rand() * 3)
       g.add(lathe([[0.1, 0], [r * 0.6, 0], [r * 0.68, vh * 0.03], [r * 0.95, vh * 0.22], [r, vh * 0.38], [r * 0.82, vh * 0.58], [r * 0.45, vh * 0.78], [r * 0.4, vh * 0.88], [r * 0.6, vh], [r * 0.5, vh], [r * 0.32, vh * 0.86], [0.1, vh * 0.7]], x + r, y, z, mat, 32))
       x += 2 * r + 4 + rand() * 4
     } else if (kind === 1) {
       // A bowl.
-      const r = 5 + rand() * 4
+      const r = fit(5 + rand() * 4)
+      if (r < 4.5) break
       g.add(lathe([[0.1, 0], [r * 0.42, 0], [r * 0.45, 0.6], [r * 0.8, r * 0.26], [r, r * 0.55], [r * 0.95, r * 0.55], [r * 0.74, r * 0.3], [r * 0.4, 1.2], [0.1, 1]], x + r, y, z, mat, 36))
       x += 2 * r + 4
     } else if (kind === 2) {
       // A plate on its edge, leaning on the back.
-      const r = Math.min(maxH / 2 - 1, 7 + rand() * 4)
+      const full = Math.min(maxH / 2 - 1, 7 + rand() * 4)
+      const r = fit(full)
+      if (r < Math.min(full, 6)) break
       const plate = cylinder(r, 0.8, 0, 0, 0, mat, 1, r, 28)
       plate.rotation.x = Math.PI / 2 - 0.15
       plate.position.set(x + r, y + r, -d / 2 + 5)
       g.add(plate)
       x += 2 * r + 3
     } else {
-      // A small figure: a body and a head.
+      // A small figure: a body and a head. (There's always room for one.)
       const r = 2 + rand() * 1.5
       const fh = Math.min(maxH - 5, 8 + rand() * 8)
       g.add(cylinder(r, fh, x + r, y, z, mat, 1, r * 1.2, 16))
@@ -1537,57 +1554,145 @@ function showcase(k: Kit, g: THREE.Group, seed: string, w: number, d: number, y0
   }
 }
 
+// ---------- The living room's own furniture (see model/living) ----------
+
+/** One of them in 3D: what it's made of, as materials. */
+interface LivingKit {
+  k: Kit
+  is: Living
+  body: Mat
+  front: Mat
+  top: Mat
+  metal?: Mat
+}
+
+function livingKit(kit: Kit, sym: PlanSymbol): LivingKit {
+  // (Its wood's finished as it's always been, as the doors' and the kitchen's is: to match them.)
+  const k: Kit = { ...kit, q: (color, finish) => kit.q(color, finish === 'veneer' ? 'wood' : finish) }
+  const is = livingOf(sym)
+  return { k, is, body: stuffMat(k, is.body), front: stuffMat(k, is.front.stuff), top: stuffMat(k, is.top), metal: is.metal && k.q(is.metal.hex, is.metal.look) }
+}
+
+/** How a door's handle goes on it: the usual one, and where a bar and a knob go when they're chosen. */
+type Pulls = Record<'usual' | 'bar' | 'knob', [Pull, PullAt]>
+const DRAWER_PULLS: Pulls = { usual: ['bar', 'top'], bar: ['bar', 'top'], knob: ['knob', 'middle'] }
+const DOOR_PULLS: Pulls = { usual: ['post', 'side'], bar: ['post', 'side'], knob: ['knob', 'side'] }
+const BUFFET_PULLS: Pulls = { ...DOOR_PULLS, usual: ['bar', 'top'], bar: ['bar', 'top'] }
+const CUPBOARD_PULLS: Pulls = { ...DOOR_PULLS, usual: ['knob', 'middle'], knob: ['knob', 'middle'] }
+
+/** A door (or a drawer's front) of one, over `r`, its face at z: in its look, with its handle by `side` (1: its right). */
+function livingFront({ k, is, front, metal }: LivingKit, g: THREE.Group, r: Rect, z: number, pulls: Pulls, side = 1) {
+  const [w, h, x] = [r.x1 - r.x0, r.y1 - r.y0, (r.x0 + r.x1) / 2]
+  if (is.front.look === 'panels') g.add(box(w, h, 1.9, x, r.y0, z - 0.95, front))
+  else frontOn(k, g, is.front, r, z - (is.front.slats ? slatRelief(is.front.slats) : 1.9))
+  const [pull, at] = is.handle === 'none' ? (['none', 'top'] as const) : pulls[is.handle ?? 'usual']
+  // (On a frame round a panel: in the middle of its rail, or on the panel, which is set back.)
+  const framed = is.front.look === 'frames' || is.front.look === 'cane'
+  pullOn(k, g, w, h, x, r.y0, framed && at === 'middle' ? z - 0.9 : z, pull, at, side, metal, framed ? Math.min(5.5, w * 0.2, h * 0.24) / 2 : undefined)
+}
+
+/**
+ * Where a row of n slatted doors goes in `q`, their faces at z: set into a frame of the body's, `rim` wide round them and
+ * hardly there between them, out to their faces, so what's behind the slats doesn't show at their ends.
+ */
+function slattedRow({ is, body }: LivingKit, g: THREE.Group, n: number, q: Rect, z: number, rim: number): Rect[] {
+  const deep = slatRelief(is.front.slats!)
+  const r = { x0: q.x0 + rim, x1: q.x1 - rim, y0: q.y0 + rim, y1: q.y1 - rim }
+  const bar = (x0: number, x1: number, y0: number, y1: number) => g.add(box(x1 - x0, y1 - y0, deep, (x0 + x1) / 2, y0, z - deep / 2, body))
+  if (rim) {
+    bar(q.x0, r.x0, q.y0, q.y1)
+    bar(r.x1, q.x1, q.y0, q.y1)
+    bar(r.x0, r.x1, q.y0, r.y0)
+    bar(r.x0, r.x1, r.y1, q.y1)
+  }
+  const post = 0.6
+  const each = (r.x1 - r.x0 - post * (n - 1)) / n
+  return Array.from({ length: n }, (_, i) => {
+    const x0 = r.x0 + i * (each + post)
+    if (i) bar(x0 - post, x0, r.y0, r.y1)
+    return { x0: x0 + 0.15, x1: x0 + each - 0.15, y0: r.y0 + 0.15, y1: r.y1 - 0.15 }
+  })
+}
+
+/** A row of n doors side by side, w across, 0.8 between them. */
+const doorRow = (w: number, n: number, y0: number, y1: number): Rect[] =>
+  Array.from({ length: n }, (_, i) => ({ x0: -w / 2 + (w / n) * i + 0.4, x1: -w / 2 + (w / n) * (i + 1) - 0.4, y0, y1 }))
+
+/** A glass door of one, over `r`, its middle through at z: framed in dark metal, or in what its fronts are made of. */
+function livingGlass({ k, is, front }: LivingKit, g: THREE.Group, r: Rect, z: number) {
+  const at = [r.x1 - r.x0, r.y1 - r.y0, (r.x0 + r.x1) / 2, r.y0, z] as const
+  if (is.framed) glassDoor(k, g, ...at, front, WOOD_FRAME)
+  else glassDoor(k, g, ...at)
+}
+const WOOD_FRAME = 4
+
 /** A display (China) cabinet: a cupboard below and a vitrine above, glass doors and shelves of ornaments unless solid. */
-function displayCabinet(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+function displayCabinet(kit: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
   const g = new THREE.Group()
-  const wood = k.q(COLORS.woodDark, 'wood')
+  const u = livingKit(kit, sym)
+  const { k, is, body } = u
   const plinth = 8
   const lower = Math.min(85, h * 0.42)
   g.add(box(w - 2, plinth, d - 4, 0, 0, -1, k.q(COLORS.dark, 'satin')))
-  g.add(box(w, h - plinth, 1.8, 0, plinth, -d / 2 + 0.9, wood))
-  for (const s of [-1, 1]) g.add(box(1.8, h - plinth, d, s * (w / 2 - 0.9), plinth, 0, wood))
-  g.add(box(w, 1.8, d, 0, plinth, 0, wood))
-  g.add(rbox(w + 3, 3.5, d + 2, 0.6, 0, h - 3.5, 0.5, wood)) // cornice
-  g.add(rbox(w + 1.5, 2.5, d + 1.5, 0.5, 0, lower, 0.6, wood)) // ledge between cupboard and vitrine
+  g.add(box(w, h - plinth, 1.8, 0, plinth, -d / 2 + 0.9, body))
+  for (const s of [-1, 1]) g.add(box(1.8, h - plinth, d, s * (w / 2 - 0.9), plinth, 0, body))
+  g.add(box(w, 1.8, d, 0, plinth, 0, body))
+  g.add(rbox(w + 3, 3.5, d + 2, 0.6, 0, h - 3.5, 0.5, u.top)) // cornice
+  g.add(rbox(w + 1.5, 2.5, d + 1.5, 0.5, 0, lower, 0.6, u.top)) // ledge between cupboard and vitrine
   const n = Math.max(2, Math.round(w / 55))
-  const dw = w / n
-  for (let i = 0; i < n; i++) front(k, g, dw - 0.8, lower - plinth - 2.5, -w / 2 + dw * (i + 0.5), plinth + 1.5, d / 2 - 1, COLORS.woodLight, 'knob')
+  const face = d / 2 - 0.05
+  // (Slatted, its doors go between its sides, which frame them.)
+  const doors = (y0: number, y1: number, from: number, to: number) => (is.front.slats ? slattedRow(u, g, n, { x0: -w / 2 + 1.8, x1: w / 2 - 1.8, y0: from, y1: to }, face, 0) : doorRow(w, n, y0, y1))
+  const side = (i: number) => (i % 2 ? -1 : 1)
+  doors(plinth + 1.5, lower - 1, plinth + 1.8, lower).forEach((r, i) => livingFront(u, g, r, face, CUPBOARD_PULLS, side(i)))
   const y0 = lower + 2.5
   const y1 = h - 3.5
-  const glass = hasGlass(sym)
-  if (glass) showcase(k, g, sym.id, w, d, y0, y1)
-  for (let i = 0; i < n; i++) {
-    const x = -w / 2 + dw * (i + 0.5)
-    if (glass) {
-      glassDoor(k, g, dw - 0.8, y1 - y0 - 1, x, y0 + 0.5, d / 2 - 1)
-      g.add(mesh(new THREE.SphereGeometry(1.2, 12, 8), k.q(COLORS.chrome, 'chrome')).translateX(x + (i % 2 ? -1 : 1) * (dw / 2 - 5)).translateY(y0 + 40).translateZ(d / 2 + 0.6))
-    } else front(k, g, dw - 0.8, y1 - y0 - 1, x, y0 + 0.5, d / 2 - 1, COLORS.woodLight, 'post', 'side', i % 2 ? -1 : 1)
+  if (!hasGlass(sym)) {
+    doors(y0 + 0.5, y1 - 0.5, y0, y1).forEach((r, i) => livingFront(u, g, r, face, DOOR_PULLS, side(i)))
+    return g
   }
+  showcase(k, g, sym.id, w, d, y0, y1)
+  doorRow(w, n, y0 + 0.5, y1 - 0.5).forEach((r, i) => {
+    livingGlass(u, g, r, d / 2 - 1)
+    // Its little knob: on the glass by a slim frame, on a wooden one.
+    const x = (r.x0 + r.x1) / 2 + side(i) * (is.framed ? (r.x1 - r.x0 - WOOD_FRAME) / 2 : w / n / 2 - 5)
+    if (is.handle === 'bar') barHandle(k, g, 24, x, y0 + 40, d / 2, true, u.metal)
+    else if (is.handle !== 'none') g.add(mesh(new THREE.SphereGeometry(1.2, 12, 8), u.metal ?? k.q(COLORS.chrome, 'chrome')).translateX(x).translateY(y0 + 40).translateZ(d / 2 + 0.6))
+  })
   return g
 }
 
+/** How thick a top is that's a board of its own: of wood, or of stone. */
+const boardThick = (is: Living) => (is.top.kind === 'stone' ? 2 : 3)
+
 /** A sideboard (buffet) on legs: doors, wood or glass with ornaments behind. */
-function sideboard(k: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
+function sideboard(kit: Kit, sym: PlanSymbol, w: number, d: number, h: number) {
   const g = new THREE.Group()
-  const wood = k.q(COLORS.wood, 'wood')
+  const u = livingKit(kit, sym)
+  const { k, is, body } = u
   const legH = 14
   for (const [sx, sz] of CORNERS) g.add(leg(sx * (w / 2 - 6), sz * (d / 2 - 5), legH, k.q(COLORS.dark, 'metal'), 1.4, 1))
-  const glass = hasGlass(sym)
-  const body = h - legH - 3
-  if (glass) {
-    g.add(box(w, body, 1.8, 0, legH, -d / 2 + 0.9, wood))
-    for (const s of [-1, 1]) g.add(box(1.8, body, d, s * (w / 2 - 0.9), legH, 0, wood))
-    g.add(box(w, 1.8, d, 0, legH, 0, wood))
-    showcase(k, g, sym.id, w, d, legH + 1.8, h - 3)
-  } else g.add(rbox(w, body, d - 2, 0.6, 0, legH, -1, wood))
-  g.add(rbox(w + 2, 3, d + 1.5, 0.8, 0, h - 3, 0, k.q(COLORS.woodDark, 'wood')))
+  const t = boardThick(is)
+  const high = h - legH - t
   const n = Math.max(2, Math.round(w / 50))
-  const dw = w / n
-  for (let i = 0; i < n; i++) {
-    const x = -w / 2 + dw * (i + 0.5)
-    if (glass) glassDoor(k, g, dw - 0.8, body - 1, x, legH + 0.5, d / 2 - 1)
-    else front(k, g, dw - 0.8, body - 1, x, legH + 0.5, d / 2 - 1, COLORS.woodLight, 'bar', 'top')
+  const face = d / 2 - 0.05
+  g.add(rbox(w + 2, t, d + 1.5, 0.8, 0, h - t, 0, u.top))
+  if (hasGlass(sym)) {
+    g.add(box(w, high, 1.8, 0, legH, -d / 2 + 0.9, body))
+    for (const s of [-1, 1]) g.add(box(1.8, high, d, s * (w / 2 - 0.9), legH, 0, body))
+    g.add(box(w, 1.8, d, 0, legH, 0, body))
+    showcase(k, g, sym.id, w, d, legH + 1.8, h - t)
+    doorRow(w, n, legH + 0.5, legH + high - 0.5).forEach((r, i) => {
+      livingGlass(u, g, r, d / 2 - 1)
+      if (is.handle && is.handle !== 'none') pullOn(k, g, r.x1 - r.x0, r.y1 - r.y0, (r.x0 + r.x1) / 2, r.y0, d / 2, ...DOOR_PULLS[is.handle], i % 2 ? -1 : 1, u.metal)
+    })
+    return g
   }
+  // Its doors on its front, or slatted ones set into it.
+  const front = is.front.slats ? face - slatRelief(is.front.slats) : d / 2 - 2
+  g.add(rbox(w, high, front + d / 2, 0.6, 0, legH, (front - d / 2) / 2, body))
+  const doors = is.front.slats ? slattedRow(u, g, n, { x0: -w / 2, x1: w / 2, y0: legH, y1: legH + high }, face, 0.9) : doorRow(w, n, legH + 0.5, legH + high - 0.5)
+  doors.forEach((r, i) => livingFront(u, g, r, face, BUFFET_PULLS, i % 2 ? -1 : 1))
   return g
 }
 
@@ -2095,14 +2200,22 @@ function tv(k: Kit, w: number, d: number, h: number, elevation: number) {
   return g
 }
 
-function tvUnit(k: Kit, w: number, d: number, h: number, withTv = true) {
+/** A low unit on legs under a television (a screen on it, or none): a row of fronts that fold down. */
+function tvUnit(kit: Kit, sym: PlanSymbol, w: number, d: number, h: number, withTv = true) {
   const g = new THREE.Group()
+  const u = livingKit(kit, sym)
+  const { k, is } = u
   const legH = 10
   for (const [sx, sz] of CORNERS) g.add(leg(sx * (w / 2 - 6), sz * (d / 2 - 5), legH, k.q(COLORS.dark, 'metal'), 1.4, 1.1))
-  g.add(rbox(w, h - legH, d - 1, 1, 0, legH, -0.5, k.q(COLORS.woodDark, 'wood')))
+  // Its top's in one piece with the rest of it, or a board of its own where it's of something else.
+  const t = is.alike ? 0 : boardThick(is)
+  if (t) g.add(rbox(w + 1, t, d + 1, 0.6, 0, h - t, 0.5, u.top))
   const n = Math.max(2, Math.round(w / 60))
-  const fw = w / n
-  for (let i = 0; i < n; i++) front(k, g, fw - 0.8, h - legH - 3, -w / 2 + fw * (i + 0.5), legH + 1.5, d / 2 - 0.6, COLORS.woodLight, 'bar')
+  const face = d / 2 + 0.35
+  const front = is.front.slats ? face - slatRelief(is.front.slats) : d / 2 - 1
+  g.add(rbox(w, h - t - legH, front + d / 2, 1, 0, legH, (front - d / 2) / 2, u.body))
+  const fronts = is.front.slats ? slattedRow(u, g, n, { x0: -w / 2, x1: w / 2, y0: legH, y1: h - t }, face, 0.9) : doorRow(w, n, legH + 1.5, h - t - (t ? 0.5 : 1.5))
+  for (const r of fronts) livingFront(u, g, r, face, DRAWER_PULLS)
   if (!withTv) return g
   // Television on its feet.
   const tw = Math.min(w * 0.72, 165)
@@ -5672,10 +5785,10 @@ export function symbolModel(
       g = kitchenIsland(k, sym, w, d, h)
       break
     case 'tv-unit':
-      g = tvUnit(k, w, d, h)
+      g = tvUnit(k, sym, w, d, h)
       break
     case 'tv-stand':
-      g = tvUnit(k, w, d, h, false)
+      g = tvUnit(k, sym, w, d, h, false)
       break
     case 'tv':
       g = tv(k, w, d, h, sym.elevation ?? 100)

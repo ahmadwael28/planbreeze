@@ -674,6 +674,16 @@ describe('takeoff', () => {
       expect(withItem({ ...sym, joinery: undefined }).stone).toEqual([])
     })
 
+    it('has a TV table’s or a sideboard’s stone top, and nothing of wooden ones', () => {
+      // 180 × 45 = 8100 cm².
+      for (const type of ['tv-unit', 'tv-stand', 'sideboard']) {
+        const sym = { ...newSymbol(type, 150, 22.5), width: 180, depth: 45, joinery: { body: 'wood:#c19a6b', top: 'stone:galala' } } as PlanSymbol
+        expect(withItem(sym)).toEqual({ floor: 6, walls: 25, ceiling: 6, stone: [['Furniture tops', 0.81, 180]], panels: [] })
+        expect(withItem({ ...sym, joinery: { body: 'wood:#c19a6b' } }).stone).toEqual([])
+        expect(withItem({ ...sym, joinery: undefined }).stone).toEqual([])
+      }
+    })
+
     it('has both tops of a TV unit with a desk, one lower', () => {
       const sym = { ...newSymbol('tv-desk', 150, 35), width: 294, depth: 70, height: 75, joinery: { top: 'stone:galala' }, media: { tvHeight: 45, tvDepth: 44 } } as PlanSymbol
       // 111 × 70 = 7770 and 183 × 44 = 8052.

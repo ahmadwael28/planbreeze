@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { choicesOf, FACE_GROUPS, faceOf, FACES, HANDLES, relook, stuff, STUFF_KINDS, stuffOf } from '@/model/joinery'
 import type { StuffKind } from '@/model/joinery'
 import { METALS } from '@/model/metals'
-import type { Face, FaceLook, PlanSymbol, Stuff, Units } from '@/model/types'
+import type { Face, FaceLook, Joinery, PlanSymbol, Stuff, Units } from '@/model/types'
 import { draftFloor, useEditor } from '@/store/editor'
 import { Choice } from './Choice'
 import { ColorInput } from './ColorInput'
@@ -63,6 +63,7 @@ export function StuffPicker({
   label,
   value,
   kinds,
+  also = [],
   set,
 }: {
   /** The item's. */
@@ -70,11 +71,16 @@ export function StuffPicker({
   label: string
   value: Stuff
   kinds: StuffKind[]
+  /** More to choose from, first: what it usually is, the wood the doors are in… */
+  also?: { value: Stuff; name: string; hex: string }[]
   set: (s: PlanSymbol, value: Stuff) => void
 }) {
   const now = stuffOf(value)
-  const list = choicesOf(now.kind)
-  const known = list.some((c) => c.value.toLowerCase() === value.toLowerCase())
+  const listed = choicesOf(now.kind)
+  const more = also.filter((a, i) => stuffOf(a.value).kind === now.kind && ![...listed, ...also.slice(0, i)].some((c) => c.value.toLowerCase() === a.value.toLowerCase()))
+  const list = [...more, ...listed]
+  const chosen = list.find((c) => c.value.toLowerCase() === value.toLowerCase())
+  const known = !!chosen
   const colored = now.kind === 'wood' || now.kind === 'paint' || now.kind === 'fabric'
   return (
     <div className="space-y-2">
@@ -120,18 +126,20 @@ export function StuffPicker({
           </label>
         )}
       </div>
-      <p className="text-xs text-muted-foreground">{t(now.name)}</p>
+      <p className="text-xs text-muted-foreground">{t(chosen?.name ?? now.name)}</p>
     </div>
   )
 }
 
 /** A metal, of the ones trims and strips come in. */
-export function MetalPicker({ id, label, value, set }: { id: string; label: string; value: string; set: (s: PlanSymbol, metal: string) => void }) {
+/** One of the app's metals; `plain`: the color of the one it has with none chosen, where that's none of them. */
+export function MetalPicker({ id, label, value, plain, set }: { id: string; label: string; value: string; plain?: string; set: (s: PlanSymbol, metal: string | undefined) => void }) {
+  const metals = [...(plain ? [{ id: '', name: 'Usual', hex: plain }] : []), ...METALS]
   return (
     <Row label={label} top>
       {() => (
         <div className="flex flex-wrap items-center gap-2 py-1" role="radiogroup" aria-label={label}>
-          {METALS.map((m) => (
+          {metals.map((m) => (
             <button
               key={m.id}
               type="button"
@@ -139,7 +147,7 @@ export function MetalPicker({ id, label, value, set }: { id: string; label: stri
               aria-checked={m.id === value}
               title={t(m.name)}
               aria-label={t(m.name)}
-              onClick={() => changeItem(id, (s) => set(s, m.id))}
+              onClick={() => changeItem(id, (s) => set(s, m.id || undefined))}
               className={cn('size-6 shrink-0 rounded-full border shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring', m.id === value && RING)}
               style={{ background: m.hex }}
             />
@@ -158,6 +166,7 @@ export function FacePicker({
   units,
   set,
   usual,
+  also,
 }: {
   id: string
   face: Face
@@ -167,6 +176,8 @@ export function FacePicker({
   set: (s: PlanSymbol, face: Face) => void
   /** What it's made of where the face doesn't say. */
   usual?: Stuff
+  /** More to be made of (see StuffPicker). */
+  also?: { value: Stuff; name: string; hex: string }[]
 }) {
   const f = faceOf(face)
   const value = face.stuff ?? usual ?? f.def.usual
@@ -224,24 +235,35 @@ export function FacePicker({
           ]}
         />
       )}
-      <StuffPicker id={id} label={t('Material')} value={f.def.kinds.includes(stuffOf(value).kind) ? value : f.def.usual} kinds={f.def.kinds} set={(s, v) => set(s, { ...face, stuff: v })} />
+      <StuffPicker id={id} label={t('Material')} value={f.def.kinds.includes(stuffOf(value).kind) ? value : f.def.usual} kinds={f.def.kinds} also={also} set={(s, v) => set(s, { ...face, stuff: v })} />
       {face.look === 'strips' && <MetalPicker id={id} label={t('Metal strips')} value={f.metal.id} set={(s, metal) => set(s, { ...face, metal })} />}
     </>
   )
 }
 
-/** How doors and drawers are pulled open, and their handles' metal. */
-export function HandlePicker({ sym }: { sym: PlanSymbol }) {
-  const handle = sym.joinery?.handle ?? 'none'
+/** How doors and drawers are pulled open, and their handles' metal. `usual`: what they have unless it's chosen ('': not all the same). */
+export function HandlePicker({
+  sym,
+  usual = 'none',
+  plain,
+  set = (s, change) => void (s.joinery = { ...s.joinery, ...change }),
+}: {
+  sym: PlanSymbol
+  usual?: keyof typeof HANDLES | ''
+  /** The color its handles are in with no metal chosen, where that isn't brass. */
+  plain?: string
+  set?: (s: PlanSymbol, change: Pick<Joinery, 'handle' | 'metal'>) => void
+}) {
+  const handle = sym.joinery?.handle ?? usual
   return (
     <>
       <Choice
         label={t('Handles')}
         value={handle}
-        onChange={(v) => changeItem(sym.id, (s) => void (s.joinery = { ...s.joinery, handle: v }))}
+        onChange={(v) => v && changeItem(sym.id, (s) => set(s, { handle: v }))}
         options={(Object.keys(HANDLES) as (keyof typeof HANDLES)[]).map((k) => ({ value: k, label: t(HANDLES[k].short), title: t(HANDLES[k].name) }))}
       />
-      {handle !== 'none' && <MetalPicker id={sym.id} label={t('Metal')} value={sym.joinery?.metal ?? 'brass'} set={(s, metal) => void (s.joinery = { ...s.joinery, metal })} />}
+      {handle !== 'none' && <MetalPicker id={sym.id} label={t('Metal')} value={sym.joinery?.metal ?? (plain ? '' : 'brass')} plain={plain} set={(s, metal) => set(s, { metal })} />}
     </>
   )
 }

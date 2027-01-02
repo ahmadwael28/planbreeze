@@ -15,9 +15,10 @@ import { DRESSING, FITTED, looksOf, MEDIA, wearFitted } from '@/model/fitted'
 import { FITTINGS, HAS_FITTINGS, setFittings } from '@/model/fittings'
 import { DISPENSER_FROM, dispenserFits, FIVE_BURNERS_FROM, TWO_BOWLS_FROM, twoBowlsFit } from '@/model/kitchen'
 import { GAS_HEATERS, HEATER, HEATERS, heaterSizes, isGas } from '@/model/heater'
-import { choicesOf, FACES, stuffOf } from '@/model/joinery'
+import { choicesOf, FACES, FRONT_LOOKS, stuffOf } from '@/model/joinery'
 import type { StuffKind } from '@/model/joinery'
 import { KELVIN_MAX, KELVIN_MIN, withKelvin } from '@/model/lighting'
+import { finishLiving, LIVING, LIVING_BODY, livingTops } from '@/model/living'
 import { METALS } from '@/model/metals'
 import { moveMirror, widenMirror } from '@/model/mirrors'
 import { PANEL, PANEL_LOOKS, wearLook } from '@/model/panelling'
@@ -28,7 +29,7 @@ import type { SpotChange, SpotKind } from '@/model/spots'
 import { CABINETS, givesLight, hasWorktop, STYLES, SYMBOL_MAP, tvSize, WORKTOPS } from '@/model/symbols'
 import type { FrameColor } from '@/model/symbols'
 import { canSurround, changeSurround, PILASTER } from '@/model/surround'
-import type { PlanSymbol, Surround, Threshold, TrackModule } from '@/model/types'
+import type { Joinery, PlanSymbol, Surround, Threshold, TrackModule } from '@/model/types'
 import { coverWide } from '@/model/thresholds'
 import { chooseBasin } from '@/model/vanity'
 import { Trouble } from './where'
@@ -40,7 +41,7 @@ interface Option {
   /** The kinds of item that have it. */
   of: readonly string[] | ((type: string) => boolean)
   /** What it is, for the agent. */
-  says: string
+  says: string | ((type: string) => string)
   shape: z.ZodType | ((type: string) => z.ZodType)
   /** Choosing it, when that's more than setting the field. Null: back to usual (as always, unless `clears` says it's done here). */
   set?: (s: PlanSymbol, v: never) => void
@@ -104,6 +105,27 @@ const face = z.object({
 })
 const headboard = { look: oneOf('channels', 'squares', 'plain', 'wood'), height: cm(40, 260).optional(), stuff: stuff(['fabric', 'wood']).optional() }
 const mirrorShape = oneOf('rect', 'rounded', 'cut', 'round', 'oval', 'arch', 'pill')
+
+const handle = oneOf('none', 'knob', 'bar')
+const fittedJoinery = z.object({
+  body: stuff().optional(),
+  front: face.optional(),
+  top: stuff().optional(),
+  handle: handle.optional(),
+  metal: metal.optional(),
+  base: oneOf('plinth', 'legs', 'floating').optional(),
+  drawers: z.number().int().min(1).max(6).optional(),
+  lamp: on.optional(),
+})
+/** A TV unit's, a display cabinet's, a sideboard's. */
+const livingJoinery = (type: string) =>
+  z.strictObject({
+    body: stuff(LIVING_BODY).optional(),
+    front: z.strictObject({ look: z.enum(FRONT_LOOKS as [string, ...string[]]).default('panels'), stuff: stuff(['wood', 'paint', 'metal']).optional(), across: on.optional() }).optional(),
+    top: stuff(livingTops(type)).optional(),
+    handle: handle.optional(),
+    metal: metal.optional(),
+  })
 
 const SHOWERS = ['shower', 'shower-quadrant', 'shower-neo'] as const
 const VANITY = ['bath-vanity'] as const
@@ -275,18 +297,13 @@ export const OPTIONS: Record<Exclude<keyof PlanSymbol, Elsewhere>, Option> = {
 
   // Furniture
   joinery: {
-    of: [DRESSING, MEDIA, 'nightstand'],
-    says: 'what it’s made of and how its fronts look (a ready-made `look` sets it all at once)',
-    shape: z.object({
-      body: stuff().optional(),
-      front: face.optional(),
-      top: stuff().optional(),
-      handle: oneOf('none', 'knob', 'bar').optional(),
-      metal: metal.optional(),
-      base: oneOf('plinth', 'legs', 'floating').optional(),
-      drawers: z.number().int().min(1).max(6).optional(),
-      lamp: on.optional(),
-    }),
+    of: [DRESSING, MEDIA, 'nightstand', ...LIVING],
+    says: (type) =>
+      LIVING.has(type)
+        ? `what it’s made of: \`body\`, and its \`front\` (its doors; glass ones’ frames) and \`top\`${type === 'display-cabinet' ? ' (its cornice and the ledge under its glass)' : ''}, both of the body’s material unless they’re given their own; and how its fronts look and open. All of it at once: what’s left out is as usual (dark wood, its fronts light). As the app’s wooden doors and kitchens: wood:#c19a6b (oak), wood:#6e4b33 (walnut)`
+        : 'what it’s made of and how its fronts look (a ready-made `look` sets it all at once)',
+    shape: (type) => (LIVING.has(type) ? livingJoinery(type) : fittedJoinery),
+    set: (s, v: Joinery) => (LIVING.has(s.type) ? finishLiving(s, v) : void (s.joinery = v)),
   },
   bed: {
     of: [...BEDS],
@@ -600,6 +617,7 @@ function spot(s: PlanSymbol, change: SpotChange) {
 
 const ALL: Record<string, Option> = { ...EXTRA, ...OPTIONS }
 const has = (o: Option, type: string) => (typeof o.of === 'function' ? o.of(type) : o.of.includes(type))
+const saysOf = (o: Option, type: string) => (typeof o.says === 'function' ? o.says(type) : o.says)
 const shapeOf = (o: Option, type: string) => (typeof o.shape === 'function' ? o.shape(type) : o.shape)
 /** For every item, so not said for each. */
 const COMMON = new Set(['label', 'flipX', 'flipY', 'elevation', 'keep'])
@@ -673,9 +691,9 @@ export const inShort = (shape: z.ZodType) => short(z.toJSONSchema(shape, { io: '
 
 /** A kind of item's options, in words: what each does and what it can be. */
 export function optionGuide(type: string): Record<string, string> {
-  return Object.fromEntries(optionsOf(type).flatMap((k) => (COMMON.has(k) ? [] : [[k, `${ALL[k].says}. ${inShort(shapeOf(ALL[k], type))}`]])))
+  return Object.fromEntries(optionsOf(type).flatMap((k) => (COMMON.has(k) ? [] : [[k, `${saysOf(ALL[k], type)}. ${inShort(shapeOf(ALL[k], type))}`]])))
 }
-export const COMMON_OPTIONS = Object.fromEntries([...COMMON].map((k) => [k, ALL[k].says]))
+export const COMMON_OPTIONS = Object.fromEntries([...COMMON].map((k) => [k, saysOf(ALL[k], '')]))
 
 /** What's been chosen about an item, as options. */
 export function chosen(s: PlanSymbol): Record<string, unknown> {

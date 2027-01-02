@@ -100,6 +100,7 @@ import { HAS_FITTINGS } from '@/model/fittings'
 import { HEATER, isGas } from '@/model/heater'
 import { mirrorPlace, WALL_MIRROR } from '@/model/mirrors'
 import { DRESSING, FITTED, MEDIA } from '@/model/fitted'
+import { LIVING } from '@/model/living'
 import { PANEL } from '@/model/panelling'
 import { KitchenPanel } from './KitchenProps'
 import { ToiletCabinet } from './ToiletCabinet'
@@ -161,6 +162,7 @@ import { DressingPanels, FittedLook, FittedLooks, fittedLookSummary, FittedSize,
 import { mirrorName } from './MirrorShapes'
 import { CutCorner, cutSaid, dividedSaid, Fittings, fittingsSaid, flueSaid, HeaterFlue, HeaterKind, heaterSaid, HeaterUnderCeiling, mirrorFrameName, MirrorLook, MirrorPlace, VanityRail, vanityRailSummary, WallMirrorLight, wallMirrorLit, WindowDivided, WindowGlass, sashesSaid, windowGlassSaid, WindowSashes } from './BathProps'
 import { PanelLayout, panelLightSummary, PanelLines, PanelLook, panelLookSummary, PanelSize } from './PanelProps'
+import { LivingLook, livingLookSummary } from './LivingProps'
 import { BedFrame, BedHeadPanel, BedSidesPanel, bedLookSummary, NightLook, NightLooks, nightLookSummary } from './BedsideProps'
 import { SpotBeam, SpotInside, SpotSize, spotSizeSummary, spotSummary, SpotType } from './SpotProps'
 import { insideOf, isRecessed, SPOT_INSIDES, spotOf } from '@/model/spots'
@@ -2663,6 +2665,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   const upper = upperKind(sym)
   const panelling = sym.type === PANEL
   const fitted = FITTED.has(sym.type)
+  const living = LIVING.has(sym.type)
   const corner = sym.type === DRESSING
   const media = sym.type === MEDIA
   const spot = sym.type === 'spot'
@@ -2998,14 +3001,14 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
   if (isGas(sym)) options.push({ key: 'flue', said: flueSaid(sym), node: <HeaterFlue sym={sym} floor={floor} units={units} /> })
 
   // Its look: its style, its finish (frame), its worktop or stone top. (A heater's kind is with its size, which goes by it.)
-  const look = panelling || fitted || (!!STYLES[sym.type] && !heater) || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam || wallMirror || HAS_FITTINGS.has(sym.type)
+  const look = panelling || fitted || living || (!!STYLES[sym.type] && !heater) || !!def?.frames || hasWorktop(sym) || sym.type === 'range-hood' || beam || wallMirror || HAS_FITTINGS.has(sym.type)
   // A beam: finished like the walls round it (their tiles) or plain like the ceiling, as chosen or by itself.
   const beamClad = beam ? (beamFinish(sym, floor) ? 'walls' : 'ceiling') : undefined
   // A door flush to the wall is finished like it, in no finish of its own (unless it's clad like the panel over it).
   const frameless = WOOD_DOORS.has(sym.type) && doorFit(sym) === 'wall'
   const hiddenDoor = frameless && !panelOver(sym)
   const lookSummary = [
-    panelling ? panelLookSummary(sym) : fitted ? fittedLookSummary(sym) : undefined,
+    panelling ? panelLookSummary(sym) : fitted ? fittedLookSummary(sym) : living ? livingLookSummary(sym) : undefined,
     STYLES[sym.type] && !spot ? t(STYLES[sym.type].find((p) => p.id === styleOf(sym))?.name ?? '') : undefined,
     hiddenDoor ? t('finished like the wall') : def?.frames && !unframed ? t(frameOf(sym)?.name ?? '') : undefined,
     spot ? t('{color} inside', { color: t(SPOT_INSIDES.find((c) => c.hex === insideOf(sym, frameOf(sym)?.hex ?? ''))?.name ?? 'Custom') }) : undefined,
@@ -3291,6 +3294,7 @@ function SymbolProps({ sym, units }: { sym: PlanSymbol; units: Units }) {
           {panelling && <PanelLook sym={sym} units={units} />}
           {fitted && <FittedLooks sym={sym} />}
           {fitted && <FittedLook sym={sym} units={units} />}
+          {living && <LivingLook sym={sym} floor={floor} units={units} />}
           {sym.type === 'nightstand' && <NightLooks sym={sym} />}
           {STYLES[sym.type] && !spot && (
             <Field label={t('Style')}>
